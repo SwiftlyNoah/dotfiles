@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/1",
+  "fixture": "room-fixture/3",
   "schema": "room-day/1",
   "day": "2030-01-16",
   "from": "2030-01-16T04:00:00-05:00",
@@ -22,6 +22,7 @@
     "left_for_day_at": "2030-01-16T08:40:00-05:00",
     "in_room_awake_min": 96,
     "desk_min": 41,
+    "rule_fires": {},
     "guesses": []
   },
   "lights": {
@@ -80,6 +81,7 @@
       "planned_at": "2030-01-17T07:40:00-05:00",
       "state": "planned"
     },
-    "temp_overnight_c": null
+    "temp_overnight_c": null,
+    "rule_fires": {}
   }
 }

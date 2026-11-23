@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/1",
+  "fixture": "room-fixture/3",
   "mode": "sleep",
   "result": {
     "ok": true,

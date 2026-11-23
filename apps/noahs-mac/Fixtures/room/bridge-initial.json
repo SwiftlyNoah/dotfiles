@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/1",
+  "fixture": "room-fixture/3",
   "key": "fakeBridgeKey0123456789abcdefABCDEF",
   "config": {
     "name": "Philips hue",

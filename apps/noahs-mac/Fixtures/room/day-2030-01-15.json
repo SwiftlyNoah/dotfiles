@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/1",
+  "fixture": "room-fixture/3",
   "schema": "room-day/1",
   "day": "2030-01-15",
   "from": "2030-01-15T04:00:00-05:00",
@@ -28,6 +28,11 @@
     "left_for_day_at": "2030-01-15T09:05:00-05:00",
     "in_room_awake_min": 365,
     "desk_min": 230,
+    "rule_fires": {
+      "A1": 3,
+      "A7": 1,
+      "A9": 1
+    },
     "guesses": [
       {
         "at": "2030-01-15T10:30:00-05:00",
@@ -70,11 +75,7 @@
         }
       }
     ],
-    "rule_fires": {
-      "A1": 3,
-      "A7": 1,
-      "A9": 1
-    },
+    "rule_fires": {},
     "overrides": [
       {
         "at": "2030-01-15T21:12:00-05:00",
@@ -147,6 +148,11 @@
           20.2
         ]
       ]
+    },
+    "rule_fires": {
+      "A14": 1,
+      "A15": 1,
+      "wake.5": 1
     }
   }
 }

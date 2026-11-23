@@ -446,7 +446,7 @@ struct RoomReport: Equatable {
       return RoomReport(paused: PausedChange(value: paused))
     case .resume:
       return RoomReport(paused: PausedChange(value: nil))
-    case .openPage:
+    case .wakeLights, .openPage:
       return RoomReport()
     }
   }

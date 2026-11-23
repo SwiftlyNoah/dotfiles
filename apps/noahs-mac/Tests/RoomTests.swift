@@ -173,7 +173,7 @@ final class Tester {
       equal(m.header, "Room · Evening · 70.5°F")
       equal(topTitles(m), [
         "i:Automations on · at the desk", "Focus", "Watch", "More scenes >", "Room off", "-",
-        "Leaving", "Going to bed", "Pause automations for 1 h", "-",
+        "Leaving", "Going to bed", "Pause automations for 1 h", "Wake-up lights", "-",
         "i:Next: Late at 10:00 pm", "Open Room page…",
       ])
       let leaving = items(m).first { $0.action == .leaving }
@@ -204,7 +204,8 @@ final class Tester {
         "Arrive", "Arrive late", "Focus", "Evening", "Bright", "-", "Call", "Watch", "Lilac Moon", "-",
         "Wind down", "Last call", "Lights out", "Night path", "Wake",
       ])
-      let checked = items(m).filter(\.checked).map(\.title)
+      // The scenes' checks (the wake-up lights item is checked too while they're on).
+      let checked = items(m).filter { $0.checked && $0.action != .wakeLights(false) }.map(\.title)
       equal(checked, ["Evening"])
       expect(inner.allSatisfy { if case .item(let i) = $0 { i.dot != nil && i.hotkey == nil } else { true } },
              "submenu scenes have dots and no hotkeys")
@@ -218,6 +219,27 @@ final class Tester {
       equal(RoomAction.pause.command, ["pause", "--for", "1h"])
       equal(RoomAction.resume.command, ["resume"])
       equal(RoomAction.openPage.command, nil)
+    }
+
+    await test("the wake-up lights: checked while on, a click turns them off; off until a day says so") {
+      let on = room("cli/status.json")
+      equal(on.wakeLights, RoomNow.WakeLights(on: true, until: nil))
+      let item = items(menu(.live(on))).first { $0.title == "Wake-up lights" }
+      equal(item?.action, .wakeLights(false))
+      equal(item?.checked, true)
+      equal(item?.subtitle, nil)
+      equal(topTitles(menu(.live(on))).firstIndex(of: "Wake-up lights"), topTitles(menu(.live(on))).firstIndex(of: "Pause automations for 1 h").map { $0 + 1 })
+      let off = items(menu(.live(room("status-wake-lights-off.json")))).first { $0.title == "Wake-up lights" }
+      equal(off?.action, .wakeLights(true))
+      equal(off?.checked, false)
+      equal(off?.subtitle, "Off until Sat Jan 19")
+      let always = room("status-wake-lights-off.json") { o in o["wake_lights"] = ["on": false, "until": NSNull()] }
+      equal(items(menu(.live(always))).first { $0.title == "Wake-up lights" }?.subtitle, "Off every morning")
+      // An older room service has no setting: no item.
+      let old = room("cli/status.json") { o in o.removeValue(forKey: "wake_lights") }
+      expect(!topTitles(menu(.live(old))).contains("Wake-up lights"), "no item without the setting")
+      equal(RoomAction.wakeLights(false).command, ["wake", "off"])
+      equal(RoomAction.wakeLights(true).command, ["wake", "on"])
     }
 
     await test("a hands-off pause says why, and offers Resume") {
@@ -277,7 +299,7 @@ final class Tester {
       let sleep = menu(.live(room("status-sleep.json")), now: "2030-01-16T01:00:00-05:00")
       equal(sleep.header, "Room · Sleep · 69.1°F")
       equal(infos(sleep), ["Automations on · in the room", "Next: Wake ramp at 7:40 am"])
-      equal(items(sleep).filter(\.checked).map(\.title), ["Lights out"])
+      equal(items(sleep).filter { $0.checked && $0.action != .wakeLights(false) }.map(\.title), ["Lights out"])
 
       let stale = menu(.live(room("status-bridge-stale.json")))
       equal(infos(stale).prefix(2), [
@@ -285,7 +307,7 @@ final class Tester {
       ])
 
       let halo = menu(.live(room("status-halo-on.json")))
-      equal(items(halo).filter(\.checked).map(\.title), ["Focus", "Focus"])
+      equal(items(halo).filter { $0.checked && $0.action != .wakeLights(false) }.map(\.title), ["Focus", "Focus"])
     }
 
     await test("notices show under the state line") {
@@ -327,7 +349,7 @@ final class Tester {
 
     await test("the Halo is never in the menu") {
       let statuses = try FileManager.default.contentsOfDirectory(atPath: fixtures.path).filter { $0.hasPrefix("status-") } + ["cli/status.json"]
-      expect(statuses.count == 9, "\(statuses.count) status fixtures")
+      expect(statuses.count == 10, "\(statuses.count) status fixtures")
       for path in statuses {
         let all = words(menu(.live(room(path))))
         expect(!all.contains { $0.localizedCaseInsensitiveContains("halo") }, "\(path) shows the Halo")

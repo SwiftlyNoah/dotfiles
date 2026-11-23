@@ -68,9 +68,10 @@ case $command in
     esac
     ;;
   pause | resume | leaving | bed | skip-wake) cat "$fixtures/$command.json" ;;
+  wake) cat "$fixtures/wake-lights.json" ;;
   export) cat "$(setting export /dev/null)" ;;
   *)
-    echo "usage: noah room status|watch|scene|pause|resume|leaving|bed|skip-wake|export" >&2
+    echo "usage: noah room status|watch|scene|pause|resume|leaving|bed|skip-wake|wake|export" >&2
     exit 2
     ;;
 esac

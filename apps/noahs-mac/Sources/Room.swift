@@ -16,6 +16,14 @@ struct RoomNow: Decodable, Equatable, Sendable {
   var scene: SceneNow?
   var next: Next?
   var notices: [Notice]?
+  /// The wake-up lights for every morning (noah-os contract v1.4); nil from an older room service.
+  var wakeLights: WakeLights?
+
+  struct WakeLights: Decodable, Equatable, Sendable {
+    var on: Bool?
+    /// The first morning they come back (YYYY-MM-DD), when off until a day.
+    var until: String?
+  }
 
   struct Light: Decodable, Equatable, Sendable {
     var key: String?
@@ -147,6 +155,17 @@ enum Room {
 
   // MARK: Times
 
+  /// A calendar day, YYYY-MM-DD, as noon UTC; nil for one that isn't a day.
+  static func day(_ text: String) -> Date? {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = TimeZone(identifier: "UTC")
+    f.dateFormat = "yyyy-MM-dd"
+    f.isLenient = false
+    guard text.count == 10, let d = f.date(from: text), f.string(from: d) == text else { return nil }
+    return d.addingTimeInterval(12 * 3600)
+  }
+
   static func date(_ iso: String) -> Date? {
     if let d = try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) { return d }
     return try? Date(iso, strategy: .iso8601)
@@ -226,6 +245,8 @@ enum RoomAction: Equatable, Sendable {
   case bed
   case pause
   case resume
+  /// The wake-up lights for every morning: on (true), or off until turned back on (false).
+  case wakeLights(Bool)
   case openPage
 
   /// The `noah room` arguments for it (before `--json --client menubar`), or nil when it isn't a
@@ -238,6 +259,7 @@ enum RoomAction: Equatable, Sendable {
     case .bed: ["bed"]
     case .pause: ["pause", "--for", "1h"]
     case .resume: ["resume"]
+    case .wakeLights(let on): ["wake", on ? "on" : "off"]
     case .openPage: nil
     }
   }
@@ -312,6 +334,13 @@ struct RoomMenu: Equatable, Sendable {
     } else {
       entries.append(.item(.init(title: "Pause automations for 1 h", action: .pause, enabled: live)))
     }
+    // The wake-up lights, checked while on: a click turns them off for every morning (until clicked
+    // again), or back on. Only from a room service that has the setting.
+    if let wake = room?.wakeLights {
+      let on = wake.on != false
+      entries.append(.item(.init(title: "Wake-up lights", subtitle: on ? nil : wakeOffWords(wake), action: .wakeLights(!on),
+                                 enabled: live, checked: on)))
+    }
 
     entries.append(.separator)
     if let room, let next = nextLine(room, now: now, zone: zone) {
@@ -320,6 +349,16 @@ struct RoomMenu: Equatable, Sendable {
     entries.append(.item(.init(title: "Open Room page…", action: .openPage, enabled: pageAvailable)))
 
     return RoomMenu(header: header(room), entries: entries)
+  }
+
+  /// "Off until Mon Nov 30" (back on that morning), or "Off every morning" until turned back on.
+  static func wakeOffWords(_ wake: RoomNow.WakeLights) -> String {
+    guard let until = wake.until, let day = Room.day(until) else { return "Off every morning" }
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = TimeZone(identifier: "UTC")
+    f.dateFormat = "EEE MMM d"
+    return "Off until \(f.string(from: day))"
   }
 
   /// "Room · Evening · 70.5°F"

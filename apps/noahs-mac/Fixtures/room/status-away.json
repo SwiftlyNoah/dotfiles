@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/1",
+  "fixture": "room-fixture/3",
   "schema_version": 3,
   "module": "room",
   "title": "Room",
@@ -189,6 +189,15 @@
       }
     ]
   },
+  "wake_lights": {
+    "data_classes": [
+      "health"
+    ],
+    "on": true,
+    "until": null,
+    "since": null,
+    "via": null
+  },
   "bridge": {
     "ok": true,
     "clock_ok": true,
@@ -221,6 +230,7 @@
       "left_for_day_at": "2030-01-16T08:40:00-05:00",
       "in_room_awake_min": 96,
       "desk_min": 41,
+      "rule_fires": {},
       "guesses": []
     },
     "lights": {
@@ -279,7 +289,8 @@
         "planned_at": null,
         "state": "none"
       },
-      "temp_overnight_c": null
+      "temp_overnight_c": null,
+      "rule_fires": {}
     }
   },
   "notices": []
