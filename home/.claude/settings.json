@@ -96,5 +96,6 @@
       "Merging, rebasing and committing to local branches (main included) of Noah's own repositories under ~/coding and ~/me, and removing git worktrees and branches that this session's agents created.",
       "Running Noah's own command line tools on this Mac: ~/coding/noah-os/bin/noah (status, tick, refresh, lights, front, asks, check), the module scripts under ~/me/*/scripts, uv run, npm run and node scripts in his repositories, and `claude-pool current` for nested Claude runs."
     ]
-  }
+  },
+  "cleanupPeriodDays": 36500
 }
