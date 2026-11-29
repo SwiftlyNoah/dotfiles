@@ -164,6 +164,7 @@ final class Tester {
     await iconTests()
     await outcomeTests()
     await cliTests()
+    await remoteTests()
     await feedTests()
   }
 
@@ -537,6 +538,70 @@ final class Tester {
     }
   }
 
+  /// noah-os on another Mac, through Tests/fake-ssh: the same calls, ssh's failures in words, and
+  /// noah on the host stopping when the app's end of the link closes.
+  var remote: RoomCLI {
+    let env = ProcessInfo.processInfo.environment
+    return RoomCLI(noah: fakeNoah, host: "studio", timeout: 10, ssh: URL(fileURLWithPath: env["FAKE_SSH"]!))
+  }
+
+  func remoteTests() async {
+    await test("a remote run reaches the host with the same arguments") {
+      guard case .ok(let out) = await remote.run(["status"]) else { return expect(false, "no answer") }
+      equal(out, data("cli/status.json"))
+      equal(calls, ["room status --json --client menubar"])
+      equal((try? String(contentsOf: control.appending(path: "ssh-host"), encoding: .utf8)) ?? "", "studio\n")
+    }
+
+    await test("a remote run keeps each argument whole, quotes and spaces included") {
+      _ = await remote.run(["scene", "it's a $HOME `x` scene"])
+      equal(calls, ["room scene it's a $HOME `x` scene --json --client menubar"])
+    }
+
+    await test("a remote run keeps noah's exit codes") {
+      set("state", "refused")
+      equal(await remote.run(["scene", "focus"]), .refused("room.scene is not auto in the policy"))
+      set("state", "down")
+      equal(await remote.run(["status"]), .down)
+    }
+
+    await test("an unreachable host") {
+      set("ssh-down", "")
+      equal(await remote.run(["status"]), .missing("Can't reach studio over ssh"))
+      equal(calls, [])
+    }
+
+    await test("a host without noah-os") {
+      let env = ProcessInfo.processInfo.environment
+      setenv("FAKE_SSH_HOME", scratch.appending(path: "empty-home").path, 1)
+      defer { setenv("FAKE_SSH_HOME", env["FAKE_SSH_HOME"]!, 1) }
+      equal(await remote.run(["status"]), .missing("noah-os isn't on studio"))
+    }
+
+    await test("a remote watch's lines arrive, and stopping it stops noah on the host") {
+      set("watch", fixtures.appending(path: "cli/status.json").path)
+      set("watch-hold", "30")
+      let lines = Lines()
+      let child = try remote.watch { lines.add($0) }
+      expect(await until { lines.count == 1 && watchPid != nil }, "a line and a watch")
+      guard let pid = watchPid else { return }
+      expect(alive(pid), "noah's watch runs")
+      child.terminate()
+      _ = await child.finished()
+      expect(await until(3) { !alive(pid) }, "noah's watch \(pid) is gone")
+    }
+
+    await test("a remote run that hangs is stopped, and noah on the host with it") {
+      set("watch-hold", "30")
+      var slow = remote
+      slow.timeout = 1
+      let outcome = await slow.run(["watch"])
+      equal(outcome, .failed("noah room watch didn't answer in 1 s"))
+      guard let pid = watchPid else { return expect(false, "no watch pid") }
+      expect(await until(3) { !alive(pid) }, "noah's watch \(pid) is gone")
+    }
+  }
+
   func feedTests() async {
     func feed() -> RoomFeed { RoomFeed(cli: cli, backoff: [0.05, 0.1, 0.2], settled: 0.3) }
 
@@ -734,4 +799,12 @@ final class Tester {
     change(&object)
     return object
   }
+}
+
+/// Lines from a child, collected across threads.
+final class Lines: @unchecked Sendable {
+  private let lock = NSLock()
+  private var lines: [String] = []
+  func add(_ line: String) { lock.withLock { lines.append(line) } }
+  var count: Int { lock.withLock { lines.count } }
 }

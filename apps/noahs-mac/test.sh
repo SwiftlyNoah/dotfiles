@@ -18,4 +18,9 @@ swiftc -parse-as-library -swift-version 6 -warnings-as-errors -target "$target" 
 swiftc -parse-as-library -swift-version 6 -warnings-as-errors -target "$target" \
   -o "$stage/room-tests" "$here/Sources/Room.swift" "$here/Sources/RoomCLI.swift" "$here"/Tests/*.swift
 
-ROOM_FIXTURES="$here/Fixtures/room" FAKE_NOAH="$here/Tests/fake-noah" TEST_SCRATCH="$stage" "$stage/room-tests"
+# The remote tests' host: a home whose noah-os is the fake, reached through Tests/fake-ssh.
+mkdir -p "$stage/ssh-home/coding/noah-os/bin" "$stage/empty-home"
+ln -s "$here/Tests/fake-noah" "$stage/ssh-home/coding/noah-os/bin/noah"
+
+ROOM_FIXTURES="$here/Fixtures/room" FAKE_NOAH="$here/Tests/fake-noah" TEST_SCRATCH="$stage" \
+  FAKE_SSH="$here/Tests/fake-ssh" FAKE_SSH_HOME="$stage/ssh-home" "$stage/room-tests"

@@ -1,0 +1,16 @@
+#!/bin/sh
+# A stand-in for /usr/bin/ssh in the menu bar's tests (test.sh): drops ssh's -o options, notes the
+# host in $FAKE_NOAH_DIR/ssh-host, and runs the remote command in zsh (the host's login shell)
+# with HOME=$FAKE_SSH_HOME, whose coding/noah-os/bin/noah is Tests/fake-noah. Its stdin is the
+# app's, as ssh's would reach the host. A file $FAKE_NOAH_DIR/ssh-down makes it fail like an
+# unreachable host: a message on stderr and exit 255.
+set -eu
+while [ "${1:-}" = -o ]; do shift 2; done
+host=$1
+shift
+printf '%s\n' "$host" > "${FAKE_NOAH_DIR:?}/ssh-host"
+if [ -f "$FAKE_NOAH_DIR/ssh-down" ]; then
+  echo "ssh: connect to host $host port 22: Operation timed out" >&2
+  exit 255
+fi
+HOME=${FAKE_SSH_HOME:?} exec /bin/zsh -c "$1"

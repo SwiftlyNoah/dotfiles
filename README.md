@@ -51,8 +51,10 @@ to the chimes.
   my portal is up, with Open Portal (⌘O) and Copy Link; AirDrop on for 10, 30 or 60 minutes
   (the moon turns into radio waves while it's on); and the wallpaper following the sun or
   held at any of its twelve times, each shown as a thumbnail. Built from source with
-  `swiftc` on every rebuild that changes it, and started at login. `test.sh` builds it
-  without installing it and runs the room's tests against a fake `noah`.
+  `swiftc` on every rebuild that changes it, and started at login. On a Mac without noah-os
+  (my laptop), the Room section runs the same `noah room` commands on the Mac named by
+  `roomHost` in my settings, over ssh. `test.sh` builds it without installing it and runs the
+  room's tests against a fake `noah` (and a fake `ssh`).
 - **One sound for "something needs me":** "Lilac", two soft falling marimba notes, both
   when an agent has a question and as the Mac's alert.
 - **A quiet [herdr](https://herdr.dev) sidebar:** one line per agent (a gold dot while it
@@ -212,7 +214,9 @@ fine way to start.
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), and the folders whose data must never leave this Mac,
   where `claude-deepseek` refuses to start (`privateFolders`), and the folders Finder's sidebar
-  lists under Favorites, in order (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone).
+  lists under Favorites, in order (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
+  and the ssh host whose noah-os the menu bar's Room section uses on a Mac without its own
+  (`roomHost`, such as `studio`; `null` for none).
 - **`CLAUDE.md`**: notes for your agents that shouldn't be public, such as what each
   browser is signed in to. `claude-setup` imports it into `~/.claude/CLAUDE.md`.
 

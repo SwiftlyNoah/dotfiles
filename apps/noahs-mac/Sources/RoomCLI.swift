@@ -2,6 +2,9 @@
 // a socket), so the menu works when the portal is down. One `noah room watch` child keeps the
 // menu live; every action is one `noah room <command> --json --client menubar` run, read by its
 // exit code: 0 done, 1 failed, 2 usage, 3 refused by the policy, 4 the room service isn't running.
+//
+// On a Mac without noah-os (a laptop), `roomHost` in local/config.json names the Mac that has it
+// (an ssh host, `studio`), and the same commands run there over ssh, under that Mac's policy.
 import Foundation
 
 /// How one `noah room` run ended.
@@ -18,13 +21,51 @@ enum RoomOutcome: Equatable, Sendable {
 
 struct RoomCLI: Sendable {
   var noah: URL
+  /// The ssh host whose noah-os runs the commands (at ~/coding/noah-os/bin/noah there), or nil
+  /// for `noah` on this Mac.
+  var host: String? = nil
   /// How long a status or action run may take before it is stopped.
   var timeout: Double = 60
+  var ssh = URL(fileURLWithPath: "/usr/bin/ssh")
 
   static let defaultNoah = FileManager.default.homeDirectoryForCurrentUser
     .appending(path: "coding/noah-os/bin/noah")
 
   static let notInstalled = "noah room isn't installed yet"
+
+  /// noah-os on this Mac when it's here, else on local/config.json's `roomHost`.
+  static func configured() -> RoomCLI {
+    if FileManager.default.isExecutableFile(atPath: defaultNoah.path) { return RoomCLI(noah: defaultNoah) }
+    let config = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".dotfiles/local/config.json")
+    guard let data = try? Data(contentsOf: config),
+          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let host = object["roomHost"] as? String, !host.isEmpty else { return RoomCLI(noah: defaultNoah) }
+    return RoomCLI(noah: defaultNoah, host: host)
+  }
+
+  /// ssh's options: never a prompt (a menu bar app has no terminal), and a dropped link (the
+  /// laptop slept or left the network) ends the run in about 45 s, so the feed reconnects.
+  static let sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+                           "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
+
+  /// The command the host's shell runs. `noah` keeps no stdin, and a reader of ssh's stdin stops
+  /// it when that closes: this app holds the other end, so when the app or ssh dies, or the link
+  /// drops, noah on the host stops too instead of watching forever. 127: no noah-os there.
+  static func remoteCommand(_ args: [String]) -> String {
+    let words = args.map { "'" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }.joined(separator: " ")
+    return #"n="$HOME/coding/noah-os/bin/noah"; [ -x "$n" ] || exit 127; "# +
+      #""$n" \#(words) </dev/null & p=$!; ( cat; kill $p ) >/dev/null 2>&1 & w=$!; "# +
+      #"wait $p; c=$?; kill $w 2>/dev/null; exit $c"#
+  }
+
+  /// A child running `noah <args>` here, or on `host` over ssh.
+  func child(_ args: [String], onLine: (@Sendable (String) -> Void)?) -> Child {
+    guard let host else { return Child(noah, args, onLine: onLine) }
+    return Child(ssh, Self.sshOptions + [host, Self.remoteCommand(args)], onLine: onLine, holdStdin: true)
+  }
+
+  /// Where noah-os is, in words: "this Mac (~/...)" or the host.
+  var place: String { host.map { "noah-os isn't on \($0)" } ?? "noah-os isn't on this Mac (\(Self.tilde(noah.path)))" }
 
   /// `noah room <command> --json --client menubar`.
   func run(_ command: [String]) async -> RoomOutcome {
@@ -39,15 +80,15 @@ struct RoomCLI: Sendable {
 
   /// Starts `noah room watch --client menubar`, which prints one RoomNow per line until it exits.
   func watch(onLine: @escaping @Sendable (String) -> Void) throws -> Child {
-    let child = Child(noah, ["room", "watch", "--client", "menubar"], onLine: onLine)
+    let child = child(["room", "watch", "--client", "menubar"], onLine: onLine)
     try child.start()
     return child
   }
 
   private func once(_ args: [String]) async -> RoomOutcome {
-    let child = Child(noah, args, onLine: nil)
+    let child = child(args, onLine: nil)
     do { try child.start() } catch {
-      return .missing("noah-os isn't on this Mac (\(Self.tilde(noah.path)))")
+      return .missing(place)
     }
     let timer = DispatchWorkItem { child.terminate() }
     DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
@@ -56,6 +97,14 @@ struct RoomCLI: Sendable {
     if end.killed {
       logLine("room: noah room \(args[1]) didn't answer in \(Int(timeout)) s and was stopped")
       return .failed("noah room \(args[1]) didn't answer in \(Int(timeout)) s")
+    }
+    if let host {
+      // ssh's own failure (no route, a refused key, the host asleep) is 255; 127 is no noah there.
+      if end.code == 255 {
+        if let line = Self.lastLine(end.stderr) { logLine("room: ssh \(host): \(line)") }
+        return .missing("Can't reach \(host) over ssh")
+      }
+      if end.code == 127 { return .missing(place) }
     }
     return Self.outcome(code: end.code, stdout: end.stdout, stderr: end.stderr, command: args[1])
   }
@@ -121,16 +170,20 @@ final class Child: @unchecked Sendable {
   private var stdout = Data()
   private var stderr = Data()
   private var killed = false
+  /// With `holdStdin`, the child's stdin stays open (never written) until it exits, so it can
+  /// tell when this process is gone: the end held here closes with it.
+  private let stdin: Pipe?
 
-  init(_ executable: URL, _ args: [String], onLine: (@Sendable (String) -> Void)?) {
+  init(_ executable: URL, _ args: [String], onLine: (@Sendable (String) -> Void)?, holdStdin: Bool = false) {
     process.executableURL = executable
     process.arguments = args
     self.onLine = onLine
+    stdin = holdStdin ? Pipe() : nil
   }
 
   func start() throws {
     let out = Pipe(), err = Pipe()
-    process.standardInput = FileHandle.nullDevice
+    if let stdin { process.standardInput = stdin } else { process.standardInput = FileHandle.nullDevice }
     process.standardOutput = out
     process.standardError = err
     exited.enter()
@@ -159,7 +212,10 @@ final class Child: @unchecked Sendable {
         }
       }
     }
-    process.terminationHandler = { [self] _ in exited.leave() }
+    process.terminationHandler = { [self] _ in
+      try? stdin?.fileHandleForWriting.close()
+      exited.leave()
+    }
     do {
       try process.run()
     } catch {

@@ -100,7 +100,7 @@
           ''
             cd ${./.}
             gitleaks dir . --redact --no-banner --log-level warn
-            shellcheck bootstrap.sh rebuild.sh wallpaper/build.sh wallpaper/new-displays.sh home/.claude/hooks/*.sh home/.claude/statusline.sh home/.config/git/hooks/dispatch apps/noahs-mac/Tests/fake-noah
+            shellcheck bootstrap.sh rebuild.sh wallpaper/build.sh wallpaper/new-displays.sh home/.claude/hooks/*.sh home/.claude/statusline.sh home/.config/git/hooks/dispatch apps/noahs-mac/Tests/fake-noah apps/noahs-mac/Tests/fake-ssh
             # Each script in the language its first line names (menubar-hidden is Python).
             for f in home/bin/* home/lib/*.zsh; do
               case "$(head -n 1 "$f")" in

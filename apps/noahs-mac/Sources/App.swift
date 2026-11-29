@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private var statusItem: NSStatusItem!
   private let portal = Portal()
-  private let room = RoomFeed(cli: RoomCLI(noah: RoomCLI.defaultNoah))
+  private let room = RoomFeed(cli: RoomCLI.configured())
   private var roomScenes: RoomScenes?
   private var scenesTriedAt: Date?
   private var hotkeysRegistered = false
