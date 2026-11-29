@@ -101,7 +101,13 @@
             cd ${./.}
             gitleaks dir . --redact --no-banner --log-level warn
             shellcheck bootstrap.sh rebuild.sh wallpaper/build.sh wallpaper/new-displays.sh home/.claude/hooks/*.sh home/.claude/statusline.sh home/.config/git/hooks/dispatch apps/noahs-mac/Tests/fake-noah
-            for f in home/bin/* home/lib/*.zsh; do zsh -n "$f"; done
+            # Each script in the language its first line names (menubar-hidden is Python).
+            for f in home/bin/* home/lib/*.zsh; do
+              case "$(head -n 1 "$f")" in
+                *python*) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" ;;
+                *) zsh -n "$f" ;;
+              esac
+            done
             nixfmt --check ./*.nix
             deadnix --fail .
             statix check .
