@@ -24,7 +24,7 @@ import IOKit.hid
 
 // Noah's modes, in the order the keyboard's lighting key steps through them: three Lilac Moon modes,
 // three classic RGB ones, then off. Hue and saturation are the firmware's 0 to 255. The Lilac Moon
-// purple is Noah's own, the per-key color he set in Keychron's app: hue 183 (the website's
+// purple is Noah's own, from the per-key color he set in Keychron's app: hue 183 (the website's
 // keyboardBacklight, #5a1fd6), never a pastel. Where q1-light sets the color itself it uses full
 // saturation, so the LEDs' green stays off and nothing tints toward white, even at a breath's peak
 // or a ring's tail; lighter lavender is only ever a brief accent on a press. Speed is the firmware's
@@ -49,12 +49,11 @@ let presets: [Preset] = [
   // Breathing: the board swells and settles in the purple, one breath about every 6.5 s (the
   // firmware's breath is speed/8 turns of its sine per 256 ms), a little dimmer than "press".
   Preset(name: "chill", about: "Lilac Moon: slow deep purple breathing, dim", effect: 2, hue: purpleHue, sat: 255, speed: 40, brightness: 110),
-  // Effect 23, Keychron's per-key RGB, showing the colors Noah set in Keychron's app (hue 183, sat 218;
-  // q1-light never changes them): his resting look. Every stock reactive effect is dark between
-  // presses, so on stock firmware this mode has no reaction; on the Lilac Ripple build (effect 25,
-  // which takes the hue and saturation below) a pressed key flashes lavender and a ring runs out
-  // from it, settling back to the same purple.
-  Preset(name: "press", about: "Lilac Moon: steady deep purple (keys flash and ripple on the Lilac Ripple firmware)", effect: 23, lilacEffect: 25, hue: purpleHue, sat: 218, speed: 128, brightness: 132),
+  // Solid deep purple, full saturation (Noah, 2026-11-30: his per-key colors read paler than chill).
+  // Every stock reactive effect is dark between presses, so on stock firmware this mode has no
+  // reaction; on the Lilac Ripple build (effect 25, the website's keyboard: this purple steady
+  // underneath, a pressed key flashing lavender and rings running out from it) it reacts.
+  Preset(name: "press", about: "Lilac Moon: steady deep purple (keys flash and ripple on the Lilac Ripple firmware)", effect: 1, lilacEffect: 25, hue: purpleHue, sat: 255, speed: 128, brightness: 132),
   // Splash: the website's ring, as close as the stock firmware gets, dark between presses. A ring
   // leaves the pressed key at the site's speed (13 keys a second: speed 48) in the purple, its tail
   // shifting toward pink as it fades over about 1.3 s. One ring at a time.
