@@ -25,6 +25,19 @@ if [ -e ~/.dotfiles ] && [ ! -L ~/.dotfiles ]; then
 fi
 ln -sfn "$DIR" ~/.dotfiles
 
+# What Nix builds from: the repo's files (tracked, or new and not ignored) and local/config.json,
+# copied to a private folder. Nix copies a flake's source into its store, which every account on
+# the Mac can read, so a `path:` flake of the repo itself would publish all of local/ (your
+# private notes for agents, scripts, tests) to them. config.json is the only part a build reads.
+SRC="$(mktemp -d -t dotfiles-src)"
+trap 'rm -rf "$SRC"' EXIT
+git -C "$DIR" ls-files -z --cached --others --exclude-standard |
+  (cd "$DIR" && rsync -a --from0 --files-from=- ./ "$SRC/")
+if [ -f "$DIR/local/config.json" ]; then
+  mkdir -p "$SRC/local"
+  cp "$DIR/local/config.json" "$SRC/local/config.json"
+fi
+
 # An account on a Mac whose system another account manages (a friend's account on my
 # Studio) applies only its home part, home.nix, as itself: no sudo, and Homebrew, the apps
 # and the system settings stay as that account's darwin switch made them. Its flake.nix
@@ -36,8 +49,9 @@ if ! "$DIR/home/bin/mac-system-owner" --me; then
     exit 1
   fi
   echo "This Mac's system belongs to $("$DIR/home/bin/mac-system-owner"), so this applies only your home (home.nix)." >&2
-  exec "$(command -v nix)" run --inputs-from "path:$DIR" home-manager -- \
-    switch -b hm-bak --flake "path:$DIR#$me"
+  "$(command -v nix)" run --inputs-from "path:$SRC" home-manager -- \
+    switch -b hm-bak --flake "path:$SRC#$me"
+  exit
 fi
 
 # Without a terminal (an agent's shell, a script), sudo can't ask for Touch ID or a password,
@@ -82,14 +96,15 @@ fi
 
 # "path:" rather than a git flake ref: nix-darwin runs the switch as root, and git refuses
 # a repo owned by another user ("repository path ... is not owned by current user").
-# A side effect: untracked files are part of the build.
-FLAKE="path:$DIR#$HOST"
+# New files git does not ignore are part of the build too (SRC above).
+FLAKE="path:$SRC#$HOST"
 
 # sudo resets PATH, so resolve each command to an absolute path first.
 if DARWIN_REBUILD="$(command -v darwin-rebuild)"; then
-  exec sudo "$DARWIN_REBUILD" switch --flake "$FLAKE"
+  sudo "$DARWIN_REBUILD" switch --flake "$FLAKE"
+  exit
 fi
 
 # First switch: darwin-rebuild isn't installed yet. Run the one this flake.lock pins.
 NIX="$(command -v nix)"
-exec sudo "$NIX" run --inputs-from "path:$DIR" nix-darwin#darwin-rebuild -- switch --flake "$FLAKE"
+sudo "$NIX" run --inputs-from "path:$SRC" nix-darwin#darwin-rebuild -- switch --flake "$FLAKE"
