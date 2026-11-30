@@ -284,9 +284,10 @@ final class Tester {
         return expect(false, "no time submenus")
       }
       let titles = { (entries: [RoomEntry]) in entries.compactMap { if case .item(let i) = $0 { i.title } else { nil } } }
-      equal(titles(every.entries).count, 17)
+      equal(titles(every.entries).count, 25)
       equal(titles(every.entries).first, "6:00 am")
-      equal(titles(every.entries).last, "10:00 am")
+      equal(titles(every.entries).last, "12:00 pm")
+      equal(items(m).first { $0.action == .wakeTime("12:00", tomorrow: false) }?.title, "12:00 pm")
       equal(titles(every.entries)[6], "7:30 am")
       equal(once.subtitle, "Wed Jan 16")
       expect(items(m).filter { if case .wakeTime(_?, _) = $0.action { $0.checked } else { false } }.isEmpty, "no time checked by the sleep schedule")
@@ -314,7 +315,7 @@ final class Tester {
       equal(submenu("Wake-up time", in: em.entries)?.subtitle, "5:45 am every morning")
       guard let list = submenu("Every morning", in: em.entries) else { return expect(false, "no Every morning") }
       equal(titles(list.entries).first, "5:45 am")
-      equal(titles(list.entries).count, 18)
+      equal(titles(list.entries).count, 26)
       equal(items(em).filter { $0.checked && $0.action == .wakeTime("05:45", tomorrow: false) }.count, 1)
       // No wake time anywhere.
       let none = room("cli/status.json") { o in

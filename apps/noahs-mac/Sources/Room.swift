@@ -411,8 +411,8 @@ struct RoomMenu: Equatable, Sendable {
     return "Off until \(f.string(from: day))"
   }
 
-  /// The times the wake-up time submenus offer: every 15 minutes from 6:00 to 10:00.
-  static let wakeTimes: [String] = stride(from: 6 * 60, through: 10 * 60, by: 15).map {
+  /// The times the wake-up time submenus offer: every 15 minutes from 6:00 through noon.
+  static let wakeTimes: [String] = stride(from: 6 * 60, through: 12 * 60, by: 15).map {
     String(format: "%02d:%02d", $0 / 60, $0 % 60)
   }
 
