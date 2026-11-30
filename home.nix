@@ -568,6 +568,19 @@ in
   };
 
   # The Dock reads its settings only when it starts, so it restarts when a switch changed them.
+  # Fast User Switching's icon in the menu bar (the circle with a person, by Control Center), on
+  # a Mac with more than one person's account (uid 500 and up; the services' users are below),
+  # so switching is one click instead of the lock screen. 18 is the icon, as System Settings,
+  # Menu Bar, Fast User Switching writes it; a Mac with one person is left as it is.
+  home.activation.userSwitcher = lib.hm.dag.entryAfter [ "setDarwinDefaults" ] ''
+    people=$(/usr/bin/dscl . -list /Users UniqueID | /usr/bin/awk '$2 >= 500 { n++ } END { print n + 0 }')
+    if [ "$people" -gt 1 ] &&
+      [ "$(/usr/bin/defaults -currentHost read com.apple.controlcenter UserSwitcher 2>/dev/null)" != 18 ]; then
+      run /usr/bin/defaults -currentHost write com.apple.controlcenter UserSwitcher -int 18
+      run /usr/bin/killall ControlCenter || true
+    fi
+  '';
+
   home.activation.dockBefore = lib.hm.dag.entryBefore [ "setDarwinDefaults" ] ''
     dockBefore=$(/usr/bin/defaults export com.apple.dock - 2>/dev/null | /sbin/md5 || true)
   '';
