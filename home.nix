@@ -586,6 +586,10 @@ in
     zsh = {
       enable = true;
       autosuggestion.enable = true; # ghost text from history
+      # Homebrew's completion folders belong to the account that manages the system, so in any
+      # other account compinit calls them insecure and asks on every new shell. That account is
+      # trusted with the whole Mac anyway, so there compinit loads them without asking (-u).
+      completionInit = "autoload -U compinit && compinit" + lib.optionalString (!systemOwner) " -u";
       syntaxHighlighting.enable = true; # commands turn green when valid
       # Owner-only files by default (octal 077) in every zsh: terminals, claude-pool sessions and
       # the agents' shells, and scripts and launchd jobs that run zsh. With the old 022, other
