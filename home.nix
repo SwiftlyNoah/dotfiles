@@ -596,6 +596,9 @@ in
   # The home-configuration.nix(5) man page. Building it warns on every rebuild (an
   # upstream options.json issue); the same options are searchable online.
   manual.manpages.enable = false;
+  # No "unread news items" line after every switch: home-manager's news is for its maintainers'
+  # option changes, which nix flake check and the daily lock update already surface.
+  news.display = "silent";
 
   programs = {
     zsh = {
