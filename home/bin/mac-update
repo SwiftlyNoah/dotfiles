@@ -41,9 +41,11 @@ if [[ $mode == --scheduled ]] && (( ${DEPLOY_DAYS[(Ie)$(date +%F)]} )); then
   exit 0
 fi
 # A snapshot of every version, to say what changed. Each source may be empty (npm ls
-# exits 1 with no globals installed yet), and that must not stop the run.
+# exits 1 with no globals installed yet), and that must not stop the run. Homebrew's only from
+# the account that manages the system: in another, even `brew list` tries to refresh Homebrew's
+# package data in that account's folders and is refused.
 versions() {
-  brew list --versions || true
+  if "$REPO/home/bin/mac-system-owner" --me; then brew list --versions || true; fi
   { npm ls -g --depth=0 --parseable --long 2>/dev/null || true; } | awk -F: 'NR > 1 { print $2 }'
   { uv python list --only-installed --managed-python 2>/dev/null || true; } | awk '{ print $1 }'
 }
