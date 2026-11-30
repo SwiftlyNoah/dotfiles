@@ -23,36 +23,42 @@ import Foundation
 import IOKit.hid
 
 // Noah's modes, in the order the keyboard's lighting key steps through them. Hue and saturation
-// are the firmware's 0 to 255; Lilac Moon's colors as the website's keyboard has them
-// (noahbrauner src/room/palette.ts): keyboardBacklight #5a1fd6 is hue 184 sat 218, keyboardRippleNear
-// #a98bff hue 181 sat 116, keyboardKeyFlash #e4d8ff hue 183 sat 39. Speed is the firmware's 0 to 255;
-// brightness 255 is full (153 is the 6/10 Noah keeps).
+// are the firmware's 0 to 255. The resting color is always Noah's own deep purple, the per-key
+// color he set in Keychron's app: hue 183, sat 218 (the website's keyboardBacklight, #5a1fd6), never
+// a pastel; lighter lavender only as a brief accent on a press. Speed is the firmware's 0 to 255;
+// brightness is 0 to 255 (132, about half, is what Noah keeps).
 struct Preset {
   let name: String
   let about: String
   let effect: UInt8
+  /// The effect to use instead on Noah's own firmware build (~/coding/q1-firmware), which reports
+  /// "lilac" in its version string.
+  var lilacEffect: UInt8? = nil
   let hue: UInt8
   let sat: UInt8
   let speed: UInt8
   let brightness: UInt8
 }
 
+let purpleHue: UInt8 = 183, purpleSat: UInt8 = 218
+
 let presets: [Preset] = [
-  // Breathing: the whole board swells and settles, one breath about every 6.5 s
-  // (the firmware's breath is speed/8 turns of its sine per 256 ms).
-  Preset(name: "chill", about: "slow lilac breathing, low", effect: 2, hue: 188, sat: 150, speed: 40, brightness: 110),
-  // Reactive multiwide: a pressed key and the keys around it bloom lavender and fade in about 0.6 s,
-  // presses stack. The firmware's reactive effects are dark between presses: a steady purple under
-  // the reaction, as on the website, needs the custom effect (~/coding/q1-firmware).
-  Preset(name: "press", about: "lavender bloom around each pressed key", effect: 19, hue: 183, sat: 140, speed: 110, brightness: 153),
-  // Splash: the website's ring, as close as the stock firmware gets. A ring leaves the pressed key at
-  // the site's speed (13 keys a second: speed 48) and fades over about 1.3 s, starting in the purple and
-  // shifting toward pink as it fades. One ring at a time.
-  Preset(name: "ripple", about: "ring from each press, purple fading through pink", effect: 21, hue: 184, sat: 210, speed: 48, brightness: 190),
+  // Breathing in the deep purple: the board swells and settles, one breath about every 6.5 s (the
+  // firmware's breath is speed/8 turns of its sine per 256 ms), a little dimmer than "press".
+  Preset(name: "chill", about: "slow deep purple breathing, dim", effect: 2, hue: purpleHue, sat: purpleSat, speed: 40, brightness: 110),
+  // Noah's steady purple: effect 23, Keychron's per-key RGB, showing the colors he set in Keychron's
+  // app (q1-light never changes them). Every stock reactive effect is dark between presses, so on stock
+  // firmware this mode has no reaction; on the Lilac Ripple build (effect 25) a pressed key flashes
+  // lavender and a ring runs out from it, settling back to the same purple.
+  Preset(name: "press", about: "steady deep purple; with the Lilac Ripple firmware, keys flash and ripple", effect: 23, lilacEffect: 25, hue: purpleHue, sat: purpleSat, speed: 128, brightness: 132),
+  // Splash: the website's ring, as close as the stock firmware gets, but dark between presses. A ring
+  // leaves the pressed key at the site's speed (13 keys a second: speed 48) in the purple, its tail
+  // shifting toward pink as it fades over about 1.3 s. One ring at a time.
+  Preset(name: "ripple", about: "a purple ring from each press, fading through pink, dark at rest", effect: 21, hue: purpleHue, sat: 255, speed: 48, brightness: 190),
   // Cycle left right: Keychron's spectrum wave (the website's "noah" easter egg), slowed to one
   // sweep about every 9 s.
-  Preset(name: "rainbow", about: "slow spectrum wave across the board", effect: 5, hue: 0, sat: 255, speed: 24, brightness: 153),
-  Preset(name: "off", about: "all LEDs off", effect: 0, hue: 184, sat: 218, speed: 0, brightness: 0),
+  Preset(name: "rainbow", about: "slow spectrum wave across the board", effect: 5, hue: 0, sat: 255, speed: 24, brightness: 132),
+  Preset(name: "off", about: "all LEDs off", effect: 0, hue: purpleHue, sat: purpleSat, speed: 0, brightness: 0),
 ]
 
 // The lighting keys this tool takes over (layer 1 is the Mac layer's Fn layer, rows and columns
@@ -88,7 +94,7 @@ final class Keyboard {
     }
     IOHIDManagerSetDeviceMatchingMultiple(manager, match as CFArray)
     guard let set = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>, !set.isEmpty else {
-      throw Failure(description: "The Q1 Ultra isn't connected (plug it in by USB, or its 2.4 GHz receiver).")
+      throw NotConnected()
     }
     // Wired first.
     let sorted = set.sorted { Self.int($0, kIOHIDProductIDKey) == 0x1210 && Self.int($1, kIOHIDProductIDKey) != 0x1210 }
@@ -189,15 +195,30 @@ final class Keyboard {
     if l.effect != 0 {
       _ = try send([0x07, 0x03, 0x04, l.hue, l.sat], match: 3)
       _ = try send([0x07, 0x03, 0x03, l.speed], match: 3)
-      _ = try send([0x07, 0x03, 0x01, l.brightness], match: 3)
+      _ = try send([0x07, 0x03, 0x01, wire(l.brightness)], match: 3)
     }
     _ = try send([0x09, 0x03], match: 2)
     let now = try lighting()
     let applied = l.effect == 0 ? now.effect == 0
       : now.effect == l.effect && now.hue == l.hue && now.sat == l.sat && now.speed == l.speed
-        && abs(Int(now.brightness) - Int(l.brightness)) <= 1
+        && now.brightness == l.brightness
     guard applied else { throw Failure(description: "The keyboard reads back \(describe(now)), not \(describe(l)).") }
   }
+}
+
+extension Keyboard {
+  /// Sets the brightness alone, keeping the effect, and saves it.
+  func setBrightness(_ b: UInt8) throws {
+    _ = try send([0x07, 0x03, 0x01, wire(b)], match: 3)
+    _ = try send([0x09, 0x03], match: 2)
+    let now = try send([0x08, 0x03, 0x01])[3]
+    guard now == b else { throw Failure(description: "The keyboard reads back brightness \(now), not \(b).") }
+  }
+}
+
+/// What to send for brightness `b`: the firmware stores (sent * 255) >> 8 and reads that back as is.
+func wire(_ b: UInt8) -> UInt8 {
+  UInt8((0...255).first { ($0 * 255) >> 8 >= Int(b) } ?? 255)
 }
 
 func hex(_ bytes: [UInt8]) -> String { bytes.map { String(format: "%02x", $0) }.joined(separator: " ") }
@@ -206,13 +227,15 @@ func describe(_ l: Keyboard.Lighting) -> String {
   "effect \(l.effect), hue \(l.hue), sat \(l.sat), speed \(l.speed), brightness \(l.brightness)"
 }
 
-func lighting(_ p: Preset) -> Keyboard.Lighting {
-  .init(effect: p.effect, hue: p.hue, sat: p.sat, speed: p.speed, brightness: p.brightness)
+func lighting(_ p: Preset, lilac: Bool) -> Keyboard.Lighting {
+  .init(effect: lilac ? p.lilacEffect ?? p.effect : p.effect, hue: p.hue, sat: p.sat, speed: p.speed, brightness: p.brightness)
 }
 
 /// Which preset the keyboard is showing: each has its own effect, so the effect tells, whatever
 /// the knob has since done to its brightness.
-func current(_ l: Keyboard.Lighting) -> Int? { presets.firstIndex { $0.effect == l.effect } }
+func current(_ l: Keyboard.Lighting, lilac: Bool) -> Int? {
+  presets.firstIndex { (lilac ? $0.lilacEffect ?? $0.effect : $0.effect) == l.effect }
+}
 
 // MARK: The original settings, to go back to
 
@@ -249,33 +272,92 @@ func loadOriginal() throws -> Original {
 }
 
 // MARK: Commands
+//
+// A stable interface for other programs (noah-os's room lighting drives it): the subcommands and
+// the JSON fields below only ever gain things. Exit codes: 0 done, 1 failed, 2 usage, 3 the keyboard
+// isn't connected.
 
 let usage = """
-usage: q1-light <mode> | next | prev | status | bind | unbind | restore
+usage: q1-light set <mode> | <mode> | next | prev | brightness <0-100> | status [--json]
+                | modes [--json] | bind | unbind | restore
 
 modes, in the lighting key's order:
 \(presets.map { "  \($0.name.padding(toLength: 9, withPad: " ", startingAt: 0))\($0.about)" }.joined(separator: "\n"))
 
-  next, prev  the mode after (before) the one showing; any other effect goes to \(presets[0].name)
-  status      firmware, lighting, which mode it is, and what Fn+Q and Fn+A do
-  bind        Fn+Q and Fn+A send F19 and F20 (Hammerspoon: next and prev)
-  unbind      back to the keyboard's own effect keys (RGB_MOD, RGB_RMOD)
-  restore     the lighting and keys the keyboard had before q1-light first changed them
-              (\(originalFile.path))
-Every change is saved on the keyboard, so it stays after unplugging.
+  set <mode>          that mode (`q1-light <mode>` is the same)
+  next, prev          the mode after (before) the one showing; any other effect goes to \(presets[0].name)
+  brightness <0-100>  the brightness in percent, keeping the mode (the next mode change sets its own)
+  status [--json]     firmware, lighting, which mode it is, and what Fn+Q and Fn+A do
+  modes [--json]      the modes, in order
+  bind                Fn+Q and Fn+A send F19 and F20 (Hammerspoon: next and prev)
+  unbind              back to the keyboard's own effect keys (RGB_MOD, RGB_RMOD)
+  restore             the lighting and keys the keyboard had before q1-light first changed them
+                      (\(originalFile.path))
+Every change is saved on the keyboard, so it stays after unplugging. Exit codes: 0 done,
+1 failed, 2 usage, 3 the keyboard isn't connected.
 """
 
+struct NotConnected: Error, CustomStringConvertible {
+  let description = "The Q1 Ultra isn't connected (plug it in by USB, or its 2.4 GHz receiver)."
+}
+
+func printJSON(_ value: Any) {
+  let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+  print(String(decoding: data, as: UTF8.self))
+}
+
+func usageError() -> Never {
+  FileHandle.standardError.write((usage + "\n").data(using: .utf8)!)
+  exit(2)
+}
+
 func run(_ args: [String]) throws {
-  guard let command = args.first, args.count == 1 else { print(usage); exit(args.isEmpty ? 0 : 2) }
+  guard let command = args.first else { print(usage); return }
+  let json = args.dropFirst().contains("--json")
   if ["-h", "--help", "help"].contains(command) { print(usage); return }
-  let kb = try Keyboard()
+  if command == "modes" {
+    guard args.count == 1 || (args.count == 2 && json) else { usageError() }
+    if json {
+      printJSON(presets.map { ["name": $0.name, "about": $0.about] })
+    } else {
+      presets.forEach { print($0.name) }
+    }
+    return
+  }
+
+  // Which mode to set, checked before touching the keyboard.
+  var preset: Preset?
+  var percent: Int?
+  switch command {
+  case "set":
+    guard args.count == 2, let p = presets.first(where: { $0.name == args[1] }) else { usageError() }
+    preset = p
+  case "brightness":
+    guard args.count == 2, let p = Int(args[1]), (0...100).contains(p) else { usageError() }
+    percent = p
+  case "status":
+    guard args.count == 1 || (args.count == 2 && json) else { usageError() }
+  case "next", "prev", "bind", "unbind", "restore":
+    guard args.count == 1 else { usageError() }
+  default:
+    guard args.count == 1, let p = presets.first(where: { $0.name == command }) else { usageError() }
+    preset = p
+  }
+
+  let kb: Keyboard
+  do { kb = try Keyboard() } catch let error as NotConnected {
+    if json { printJSON(["connected": false]) }
+    throw error
+  }
   let version = try kb.protocolVersion()
   guard version == 0x000C else {
     throw Failure(description: "Unexpected protocol version \(String(format: "0x%04x", version)) (expected 0x000c, Keychron's ZMK launcher). Not touching it.")
   }
+  let firmware = try kb.firmware()
+  let lilac = firmware.lowercased().contains("lilac")
 
   func show(_ l: Keyboard.Lighting) {
-    if let i = current(l) {
+    if let i = current(l, lilac: lilac) {
       print("\(presets[i].name): \(describe(l))")
     } else {
       print("not one of q1-light's modes: \(describe(l))")
@@ -284,19 +366,39 @@ func run(_ args: [String]) throws {
 
   switch command {
   case "status":
-    print("\(kb.product), firmware \(try kb.firmware()), \(try kb.layerCount()) layers")
-    show(try kb.lighting())
+    let l = try kb.lighting()
+    var keys: [String: String] = [:]
     for b in bindings {
       let code = try kb.keycode(layer: b.layer, row: b.row, col: b.col)
-      let what = code == b.ours ? "q1-light (F\(code - 0x6E + 19))" : code == b.stock ? "the keyboard's own effect step" : String(format: "keycode 0x%04x", code)
-      print("\(b.name): \(what)")
+      keys[b.name] = code == b.ours ? "q1-light" : code == b.stock ? "stock" : String(format: "0x%04x", code)
+    }
+    if json {
+      let mode = current(l, lilac: lilac).map { presets[$0].name }
+      printJSON([
+        "connected": true, "product": kb.product, "firmware": firmware, "lilacFirmware": lilac,
+        "mode": mode as Any? ?? NSNull(), "on": l.effect != 0,
+        "effect": l.effect, "hue": l.hue, "sat": l.sat, "speed": l.speed, "brightness": l.brightness,
+        "brightnessPercent": Int((Double(l.brightness) * 100 / 255).rounded()),
+        "modes": presets.map(\.name), "keys": keys,
+      ])
+    } else {
+      print("\(kb.product), firmware \(firmware), \(try kb.layerCount()) layers")
+      show(l)
+      for b in bindings {
+        let what = ["q1-light": "q1-light (F\(b.ours - 0x6E + 19))", "stock": "the keyboard's own effect step"][keys[b.name]!] ?? "keycode \(keys[b.name]!)"
+        print("\(b.name): \(what)")
+      }
     }
   case "next", "prev":
     let now = try kb.lighting()
     let step = command == "next" ? 1 : presets.count - 1
-    let i = current(now).map { ($0 + step) % presets.count } ?? 0
+    let i = current(now, lilac: lilac).map { ($0 + step) % presets.count } ?? 0
     try saveOriginal(kb)
-    try kb.apply(lighting(presets[i]))
+    try kb.apply(lighting(presets[i], lilac: lilac))
+    show(try kb.lighting())
+  case "brightness":
+    try saveOriginal(kb)
+    try kb.setBrightness(UInt8((Double(percent!) * 255 / 100).rounded()))
     show(try kb.lighting())
   case "bind", "unbind":
     try saveOriginal(kb)
@@ -317,9 +419,8 @@ func run(_ args: [String]) throws {
     print("Restored what the keyboard had on \(original.saved).")
     show(try kb.lighting())
   default:
-    guard let preset = presets.first(where: { $0.name == command }) else { print(usage); exit(2) }
     try saveOriginal(kb)
-    try kb.apply(lighting(preset))
+    try kb.apply(lighting(preset!, lilac: lilac))
     show(try kb.lighting())
   }
 }
@@ -328,5 +429,5 @@ do {
   try run(Array(CommandLine.arguments.dropFirst()))
 } catch {
   FileHandle.standardError.write("q1-light: \(error)\n".data(using: .utf8)!)
-  exit(1)
+  exit(error is NotConnected ? 3 : 1)
 }
