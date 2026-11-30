@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/3",
+  "fixture": "room-fixture/4",
   "data_as_of": "2030-01-15T20:41:07.120-05:00",
   "sources": [
     {
@@ -209,6 +209,19 @@
     ],
     "on": true,
     "until": null,
+    "since": null,
+    "via": null
+  },
+  "wake_time": {
+    "data_classes": [
+      "health"
+    ],
+    "at": "08:00",
+    "morning": "2030-01-16",
+    "source": "sleep_schedule",
+    "every_morning": null,
+    "tomorrow_only": null,
+    "sleep_schedule": "08:00",
     "since": null,
     "via": null
   },

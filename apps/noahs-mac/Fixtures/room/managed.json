@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/3",
+  "fixture": "room-fixture/4",
   "schema": "lights-managed/1",
   "bridge_id": "000000FFFE00C0DE",
   "owned": {

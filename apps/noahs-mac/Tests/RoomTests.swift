@@ -121,7 +121,7 @@ final class Tester {
         switch entry {
         case .info(let text): [text]
         case .item(let item): [item.title] + (item.subtitle.map { [$0] } ?? [])
-        case .submenu(let title, let inner): [title] + walk(inner)
+        case .submenu(let title, let inner, let subtitle): [title] + (subtitle.map { [$0] } ?? []) + walk(inner)
         case .separator: []
         }
       }
@@ -134,7 +134,7 @@ final class Tester {
       entries.flatMap { entry -> [RoomEntry.Item] in
         switch entry {
         case .item(let item): [item]
-        case .submenu(_, let inner): walk(inner)
+        case .submenu(_, let inner, _): walk(inner)
         default: []
         }
       }
@@ -146,12 +146,32 @@ final class Tester {
     menu.entries.compactMap { if case .info(let text) = $0 { text } else { nil } }
   }
 
+  /// The checked scene items (the wake-up lights and wake-up time items have checks of their own).
+  func sceneChecks(_ menu: RoomMenu) -> [String] {
+    items(menu).filter { item in
+      switch item.action {
+      case .scene, .roomOff: item.checked
+      default: false
+      }
+    }.map(\.title)
+  }
+
+  /// A submenu's entries by its title, searched at every depth.
+  func submenu(_ title: String, in entries: [RoomEntry]) -> (entries: [RoomEntry], subtitle: String?)? {
+    for entry in entries {
+      guard case .submenu(let t, let inner, let subtitle) = entry else { continue }
+      if t == title { return (inner, subtitle) }
+      if let found = submenu(title, in: inner) { return found }
+    }
+    return nil
+  }
+
   func topTitles(_ menu: RoomMenu) -> [String] {
     menu.entries.compactMap { entry in
       switch entry {
       case .info(let text): "i:\(text)"
       case .item(let item): item.title
-      case .submenu(let title, _): "\(title) >"
+      case .submenu(let title, _, _): "\(title) >"
       case .separator: "-"
       }
     }
@@ -174,7 +194,7 @@ final class Tester {
       equal(m.header, "Room · Evening · 70.5°F")
       equal(topTitles(m), [
         "i:Automations on · at the desk", "Focus", "Watch", "More scenes >", "Room off", "-",
-        "Leaving", "Going to bed", "Pause automations for 1 h", "Wake-up lights", "-",
+        "Leaving", "Going to bed", "Pause automations for 1 h", "Wake-up lights", "Wake-up time >", "-",
         "i:Next: Late at 10:00 pm", "Open Room page…",
       ])
       let leaving = items(m).first { $0.action == .leaving }
@@ -195,7 +215,7 @@ final class Tester {
 
     await test("More scenes lists every scene but Away, in families, with the current one checked") {
       let m = menu(.live(room("cli/status.json")))
-      guard case .submenu(_, let inner)? = m.entries.first(where: { if case .submenu = $0 { true } else { false } }) else {
+      guard case .submenu(_, let inner, _)? = m.entries.first(where: { if case .submenu = $0 { true } else { false } }) else {
         return expect(false, "no submenu")
       }
       let titles = inner.map { entry -> String in
@@ -205,9 +225,7 @@ final class Tester {
         "Arrive", "Arrive late", "Focus", "Evening", "Bright", "-", "Call", "Watch", "Lilac Moon", "-",
         "Wind down", "Last call", "Lights out", "Night path", "Wake",
       ])
-      // The scenes' checks (the wake-up lights item is checked too while they're on).
-      let checked = items(m).filter { $0.checked && $0.action != .wakeLights(false) }.map(\.title)
-      equal(checked, ["Evening"])
+      equal(sceneChecks(m), ["Evening"])
       expect(inner.allSatisfy { if case .item(let i) = $0 { i.dot != nil && i.hotkey == nil } else { true } },
              "submenu scenes have dots and no hotkeys")
     }
@@ -241,6 +259,78 @@ final class Tester {
       expect(!topTitles(menu(.live(old))).contains("Wake-up lights"), "no item without the setting")
       equal(RoomAction.wakeLights(false).command, ["wake", "off"])
       equal(RoomAction.wakeLights(true).command, ["wake", "on"])
+    }
+
+    await test("the wake-up time: its time and source, Use sleep schedule, and times for every morning or tomorrow only") {
+      let auto = room("cli/status.json")
+      equal(auto.wakeTime?.at, "08:00")
+      equal(auto.wakeTime?.source, "sleep_schedule")
+      let m = menu(.live(auto))
+      equal(topTitles(m).firstIndex(of: "Wake-up time >"), topTitles(m).firstIndex(of: "Wake-up lights").map { $0 + 1 })
+      guard let top = submenu("Wake-up time", in: m.entries) else { return expect(false, "no Wake-up time submenu") }
+      equal(top.subtitle, "8:00 am from the sleep schedule")
+      equal(top.entries.map { entry -> String in
+        switch entry {
+        case .item(let item): item.title
+        case .submenu(let title, _, _): "\(title) >"
+        case .separator: "-"
+        case .info(let text): "i:\(text)"
+        }
+      }, ["Use sleep schedule", "-", "Every morning >", "Tomorrow only >"])
+      let useSleep = items(m).first { $0.action == .wakeTime(nil, tomorrow: false) }
+      equal(useSleep?.checked, true)
+      equal(useSleep?.subtitle, "8:00 am")
+      guard let every = submenu("Every morning", in: m.entries), let once = submenu("Tomorrow only", in: m.entries) else {
+        return expect(false, "no time submenus")
+      }
+      let titles = { (entries: [RoomEntry]) in entries.compactMap { if case .item(let i) = $0 { i.title } else { nil } } }
+      equal(titles(every.entries).count, 17)
+      equal(titles(every.entries).first, "6:00 am")
+      equal(titles(every.entries).last, "10:00 am")
+      equal(titles(every.entries)[6], "7:30 am")
+      equal(once.subtitle, "Wed Jan 16")
+      expect(items(m).filter { if case .wakeTime(_?, _) = $0.action { $0.checked } else { false } }.isEmpty, "no time checked by the sleep schedule")
+      expect(items(m).filter { if case .wakeTime = $0.action { true } else { false } }.allSatisfy(\.enabled), "enabled while live")
+      equal(items(m).first { $0.action == .wakeTime("07:30", tomorrow: true) }?.title, "7:30 am")
+
+      // Every morning 7:30 with 9:00 tomorrow only.
+      let set = menu(.live(room("status-wake-time.json")), now: "2030-01-16T02:10:10-05:00")
+      equal(submenu("Wake-up time", in: set.entries)?.subtitle, "9:00 am tomorrow only")
+      equal(items(set).first { $0.action == .wakeTime(nil, tomorrow: false) }?.checked, false)
+      let checked = items(set).filter { if case .wakeTime = $0.action { $0.checked } else { false } }.map(\.action)
+      equal(checked, [.wakeTime("07:30", tomorrow: false), .wakeTime("09:00", tomorrow: true)])
+      equal(infos(set).last, "Next: Wake ramp at 8:40 am")
+
+      // A time set outside the list (noah room wake at 5:45) is in it, checked, in order.
+      let early = room("status-wake-time.json") { o in
+        var w = o["wake_time"] as! [String: Any]
+        w["every_morning"] = "05:45"
+        w["tomorrow_only"] = NSNull()
+        w["source"] = "every_morning"
+        w["at"] = "05:45"
+        o["wake_time"] = w
+      }
+      let em = menu(.live(early))
+      equal(submenu("Wake-up time", in: em.entries)?.subtitle, "5:45 am every morning")
+      guard let list = submenu("Every morning", in: em.entries) else { return expect(false, "no Every morning") }
+      equal(titles(list.entries).first, "5:45 am")
+      equal(titles(list.entries).count, 18)
+      equal(items(em).filter { $0.checked && $0.action == .wakeTime("05:45", tomorrow: false) }.count, 1)
+      // No wake time anywhere.
+      let none = room("cli/status.json") { o in
+        var w = o["wake_time"] as! [String: Any]
+        w["at"] = NSNull()
+        w["sleep_schedule"] = NSNull()
+        o["wake_time"] = w
+      }
+      equal(submenu("Wake-up time", in: menu(.live(none)).entries)?.subtitle, "No wake time in the sleep schedule")
+      equal(items(menu(.live(none))).first { $0.action == .wakeTime(nil, tomorrow: false) }?.subtitle, nil)
+      // An older room service has no setting: no submenu.
+      let old = room("cli/status.json") { o in o.removeValue(forKey: "wake_time") }
+      expect(!topTitles(menu(.live(old))).contains("Wake-up time >"), "no submenu without the setting")
+      equal(RoomAction.wakeTime("07:30", tomorrow: false).command, ["wake", "at", "07:30"])
+      equal(RoomAction.wakeTime("09:00", tomorrow: true).command, ["wake", "at", "09:00", "--tomorrow"])
+      equal(RoomAction.wakeTime(nil, tomorrow: false).command, ["wake", "at", "auto"])
     }
 
     await test("a hands-off pause says why, and offers Resume") {
@@ -300,7 +390,7 @@ final class Tester {
       let sleep = menu(.live(room("status-sleep.json")), now: "2030-01-16T01:00:00-05:00")
       equal(sleep.header, "Room · Sleep · 69.1°F")
       equal(infos(sleep), ["Automations on · in the room", "Next: Wake ramp at 7:40 am"])
-      equal(items(sleep).filter { $0.checked && $0.action != .wakeLights(false) }.map(\.title), ["Lights out"])
+      equal(sceneChecks(sleep), ["Lights out"])
 
       let stale = menu(.live(room("status-bridge-stale.json")))
       equal(infos(stale).prefix(2), [
@@ -308,7 +398,7 @@ final class Tester {
       ])
 
       let halo = menu(.live(room("status-halo-on.json")))
-      equal(items(halo).filter { $0.checked && $0.action != .wakeLights(false) }.map(\.title), ["Focus", "Focus"])
+      equal(sceneChecks(halo), ["Focus", "Focus"])
     }
 
     await test("notices show under the state line") {
@@ -350,7 +440,7 @@ final class Tester {
 
     await test("the Halo is never in the menu") {
       let statuses = try FileManager.default.contentsOfDirectory(atPath: fixtures.path).filter { $0.hasPrefix("status-") } + ["cli/status.json"]
-      expect(statuses.count == 10, "\(statuses.count) status fixtures")
+      expect(statuses.count == 11, "\(statuses.count) status fixtures")
       for path in statuses {
         let all = words(menu(.live(room(path))))
         expect(!all.contains { $0.localizedCaseInsensitiveContains("halo") }, "\(path) shows the Halo")
@@ -488,7 +578,8 @@ final class Tester {
 
   func cliTests() async {
     await test("each action calls noah room with --json --client menubar") {
-      for action in [RoomAction.scene("focus"), .roomOff, .leaving, .bed, .pause, .resume] {
+      for action in [RoomAction.scene("focus"), .roomOff, .leaving, .bed, .pause, .resume, .wakeLights(false), .wakeTime("07:30", tomorrow: false),
+                     .wakeTime("09:00", tomorrow: true), .wakeTime(nil, tomorrow: false)] {
         guard case .ok = await cli.run(action.command!) else { return expect(false, "\(action) didn't run") }
       }
       _ = await cli.run(["status"])
@@ -499,8 +590,16 @@ final class Tester {
         "room bed --json --client menubar",
         "room pause --for 1h --json --client menubar",
         "room resume --json --client menubar",
+        "room wake off --json --client menubar",
+        "room wake at 07:30 --json --client menubar",
+        "room wake at 09:00 --tomorrow --json --client menubar",
+        "room wake at auto --json --client menubar",
         "room status --json --client menubar",
       ])
+      // The answer to a wake-up time change is the fixture's, and leaves nothing to report.
+      guard case .ok(let out) = await cli.run(["wake", "at", "07:30"]) else { return expect(false, "no answer") }
+      equal(out, data("cli/wake-time.json"))
+      equal(RoomReport.of(.wakeTime("07:30", tomorrow: false), .ok(out), room: nil), RoomReport())
     }
 
     await test("the fake's answers are the fixtures, byte for byte") {

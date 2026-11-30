@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/3",
+  "fixture": "room-fixture/4",
   "schema_version": 3,
   "module": "room",
   "title": "Room",
@@ -195,6 +195,19 @@
     ],
     "on": true,
     "until": null,
+    "since": null,
+    "via": null
+  },
+  "wake_time": {
+    "data_classes": [
+      "health"
+    ],
+    "at": "08:00",
+    "morning": "2030-01-19",
+    "source": "sleep_schedule",
+    "every_morning": null,
+    "tomorrow_only": null,
+    "sleep_schedule": "08:00",
     "since": null,
     "via": null
   },

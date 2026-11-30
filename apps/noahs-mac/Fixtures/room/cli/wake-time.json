@@ -1,0 +1,23 @@
+{
+  "fixture": "room-fixture/4",
+  "wake_time": {
+    "data_classes": [
+      "health"
+    ],
+    "at": "07:30",
+    "morning": "2030-01-16",
+    "source": "every_morning",
+    "every_morning": "07:30",
+    "tomorrow_only": null,
+    "sleep_schedule": "08:00",
+    "since": "2030-01-15T22:12:00-05:00",
+    "via": "menu bar"
+  },
+  "wake_ramp": {
+    "data_classes": [
+      "health"
+    ],
+    "state": "planned",
+    "at": "2030-01-16T07:10:00-05:00"
+  }
+}

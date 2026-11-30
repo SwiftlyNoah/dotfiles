@@ -22,8 +22,9 @@ enum RoomMenuItems {
       return item
     case .separator:
       return .separator()
-    case .submenu(let title, let entries):
+    case .submenu(let title, let entries, let subtitle):
       let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+      item.subtitle = subtitle
       let sub = NSMenu()
       sub.autoenablesItems = false
       for entry in entries { sub.addItem(self.item(entry, dots, target, selector)) }

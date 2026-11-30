@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/3",
+  "fixture": "room-fixture/4",
   "error": "the room service isn't running",
   "code": "room_service_down"
 }

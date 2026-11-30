@@ -25,6 +25,29 @@ struct RoomNow: Decodable, Equatable, Sendable {
     var until: String?
   }
 
+  /// The wake-up time (noah-os room-fixture/4); nil from an older room service.
+  var wakeTime: WakeTime?
+
+  struct WakeTime: Decodable, Equatable, Sendable {
+    /// The next morning's wake time, "HH:MM", or nil when the sleep schedule has none.
+    var at: String?
+    /// That morning (YYYY-MM-DD).
+    var morning: String?
+    /// "sleep_schedule", "every_morning" or "tomorrow_only".
+    var source: String?
+    /// The time set for every morning, "HH:MM", if any.
+    var everyMorning: String?
+    /// The time set for the next morning only, if any.
+    var tomorrowOnly: Once?
+    /// The sleep schedule's own wake time, "HH:MM", if it has one.
+    var sleepSchedule: String?
+
+    struct Once: Decodable, Equatable, Sendable {
+      var day: String?
+      var at: String?
+    }
+  }
+
   struct Light: Decodable, Equatable, Sendable {
     var key: String?
     var label: String?
@@ -166,6 +189,24 @@ enum Room {
     return d.addingTimeInterval(12 * 3600)
   }
 
+  /// "07:30" as "7:30 am"; nil for anything that isn't "HH:MM".
+  static func clockWords(_ hhmm: String) -> String? {
+    let parts = hhmm.split(separator: ":")
+    guard hhmm.count == 5, parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), (0..<24).contains(h), (0..<60).contains(m)
+    else { return nil }
+    return "\((h + 11) % 12 + 1):\(String(format: "%02d", m)) \(h < 12 ? "am" : "pm")"
+  }
+
+  /// "Tue Dec 1" for a calendar day, YYYY-MM-DD; nil for one that isn't a day.
+  static func shortDay(_ text: String) -> String? {
+    guard let day = day(text) else { return nil }
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = TimeZone(identifier: "UTC")
+    f.dateFormat = "EEE MMM d"
+    return f.string(from: day)
+  }
+
   static func date(_ iso: String) -> Date? {
     if let d = try? Date(iso, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)) { return d }
     return try? Date(iso, strategy: .iso8601)
@@ -247,6 +288,9 @@ enum RoomAction: Equatable, Sendable {
   case resume
   /// The wake-up lights for every morning: on (true), or off until turned back on (false).
   case wakeLights(Bool)
+  /// The wake-up time: "HH:MM" for every morning, or the next morning only with `tomorrow`; nil
+  /// for the sleep schedule.
+  case wakeTime(String?, tomorrow: Bool)
   case openPage
 
   /// The `noah room` arguments for it (before `--json --client menubar`), or nil when it isn't a
@@ -260,6 +304,8 @@ enum RoomAction: Equatable, Sendable {
     case .pause: ["pause", "--for", "1h"]
     case .resume: ["resume"]
     case .wakeLights(let on): ["wake", on ? "on" : "off"]
+    case .wakeTime(let at?, let tomorrow): ["wake", "at", at] + (tomorrow ? ["--tomorrow"] : [])
+    case .wakeTime(nil, _): ["wake", "at", "auto"]
     case .openPage: nil
     }
   }
@@ -275,7 +321,7 @@ struct Hotkey: Equatable, Sendable {
 enum RoomEntry: Equatable, Sendable {
   case info(String)
   case item(Item)
-  case submenu(String, [RoomEntry])
+  case submenu(String, [RoomEntry], subtitle: String? = nil)
   case separator
 
   struct Item: Equatable, Sendable {
@@ -341,6 +387,10 @@ struct RoomMenu: Equatable, Sendable {
       entries.append(.item(.init(title: "Wake-up lights", subtitle: on ? nil : wakeOffWords(wake), action: .wakeLights(!on),
                                  enabled: live, checked: on)))
     }
+    // The wake-up time: where it comes from now, and a time for every morning or the next only.
+    if let wake = room?.wakeTime {
+      entries.append(wakeTimeMenu(wake, enabled: live))
+    }
 
     entries.append(.separator)
     if let room, let next = nextLine(room, now: now, zone: zone) {
@@ -359,6 +409,44 @@ struct RoomMenu: Equatable, Sendable {
     f.timeZone = TimeZone(identifier: "UTC")
     f.dateFormat = "EEE MMM d"
     return "Off until \(f.string(from: day))"
+  }
+
+  /// The times the wake-up time submenus offer: every 15 minutes from 6:00 to 10:00.
+  static let wakeTimes: [String] = stride(from: 6 * 60, through: 10 * 60, by: 15).map {
+    String(format: "%02d:%02d", $0 / 60, $0 % 60)
+  }
+
+  /// "Wake-up time" with the next morning's time and its source under it, and inside: Use sleep
+  /// schedule, then Every morning and Tomorrow only, each a list of times with the one set checked.
+  static func wakeTimeMenu(_ wake: RoomNow.WakeTime, enabled: Bool) -> RoomEntry {
+    func times(_ checked: String?, tomorrow: Bool) -> [RoomEntry] {
+      // A time set elsewhere (noah room wake at 5:45) is in the list too, checked.
+      var list = wakeTimes
+      if let checked, Room.clockWords(checked) != nil, !list.contains(checked) { list = (list + [checked]).sorted() }
+      return list.map { at in
+        .item(.init(title: Room.clockWords(at) ?? at, action: .wakeTime(at, tomorrow: tomorrow), enabled: enabled, checked: at == checked))
+      }
+    }
+    let once = wake.tomorrowOnly?.at
+    let auto = wake.everyMorning == nil && once == nil
+    let inner: [RoomEntry] = [
+      .item(.init(title: "Use sleep schedule", subtitle: wake.sleepSchedule.flatMap(Room.clockWords), action: .wakeTime(nil, tomorrow: false),
+                  enabled: enabled, checked: auto)),
+      .separator,
+      .submenu("Every morning", times(wake.everyMorning, tomorrow: false)),
+      .submenu("Tomorrow only", times(once, tomorrow: true), subtitle: wake.morning.flatMap(Room.shortDay)),
+    ]
+    return .submenu("Wake-up time", inner, subtitle: wakeTimeWords(wake))
+  }
+
+  /// "7:30 am every morning", "9:00 am tomorrow only" or "8:00 am from the sleep schedule".
+  static func wakeTimeWords(_ wake: RoomNow.WakeTime) -> String {
+    guard let at = wake.at.flatMap(Room.clockWords) else { return "No wake time in the sleep schedule" }
+    switch wake.source {
+    case "every_morning": return "\(at) every morning"
+    case "tomorrow_only": return "\(at) tomorrow only"
+    default: return "\(at) from the sleep schedule"
+    }
   }
 
   /// "Room · Evening · 70.5°F"

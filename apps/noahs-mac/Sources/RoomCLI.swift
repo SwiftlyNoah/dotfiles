@@ -502,7 +502,7 @@ struct RoomReport: Equatable {
       return RoomReport(paused: PausedChange(value: paused))
     case .resume:
       return RoomReport(paused: PausedChange(value: nil))
-    case .wakeLights, .openPage:
+    case .wakeLights, .wakeTime, .openPage:
       return RoomReport()
     }
   }
