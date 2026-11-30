@@ -427,11 +427,13 @@ in
               # Some of these start themselves at login too (AltTab's own launch agent,
               # Hammerspoon's hs.autoLaunch), and opening a running app again makes it show a
               # window (AltTab's settings, Hammerspoon's console). So after a moment this opens
-              # only an app that isn't running yet: on a new Mac it still starts them all.
+              # only an app that isn't running yet: on a new Mac it still starts them all. Running
+              # for this account (-U): on a Mac with two people logged in, the other person's copy
+              # kept Maccy and Amphetamine from ever starting in the second account.
               ProgramArguments = [
                 "/bin/sh"
                 "-c"
-                "sleep 15; /usr/bin/pgrep -xq ${lib.escapeShellArg app} || exec /usr/bin/open -g -j -a ${lib.escapeShellArg app}"
+                "sleep 15; /usr/bin/pgrep -xq -U \"$(/usr/bin/id -u)\" ${lib.escapeShellArg app} || exec /usr/bin/open -g -j -a ${lib.escapeShellArg app}"
               ];
               RunAtLoad = true;
             };
