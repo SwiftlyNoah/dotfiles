@@ -117,22 +117,47 @@
       };
     };
 
-    # The shared browsers' DevTools ports (`browsers` in local/config.json) take no password:
-    # whatever connects to one drives that signed-in Chrome. Every account on this Mac can reach
-    # 127.0.0.1, a friend's and the services' own users included, so pf lets only ${user}'s
-    # processes connect to them. The rule lives in an anchor under com.apple, which
-    # /etc/pf.conf loads; a reload of pf.conf (macOS, a VPN client) can drop it, so this job
-    # checks every 15 seconds and puts it back. Another account's own browsers are theirs to
-    # guard. Log: /var/log/agent-browser-guard.log.
-    agent-browser-guard = lib.mkIf ((localConfig.browsers or [ ]) != [ ]) {
+    # What other accounts on this Mac (a friend's, and the services' own users) may not reach,
+    # enforced by pf, since every account shares 127.0.0.1 and the Mac's one tailnet:
+    # - ${user}'s shared browsers: their DevTools ports (`browsers` in local/config.json) take
+    #   no password, and whatever connects to one drives that signed-in Chrome. Only ${user}'s
+    #   processes may connect.
+    # - ${user}'s tailnet: Tailscale signs the whole Mac in, so every account would otherwise
+    #   reach every device on it (King, the phone). Other people's accounts (uid 500 and up)
+    #   can't start a connection to it; connections coming in (their own phone over SSH, through
+    #   a machine share) and MagicDNS still work. Services' users are below 500 and unaffected.
+    # The rules live in an anchor under com.apple, which /etc/pf.conf loads. A reload of pf.conf
+    # (macOS, a VPN client) can drop them, and accounts come and go, so this job checks every
+    # 15 seconds and loads them again when either changed. Log: /var/log/account-guard.log.
+    account-guard = {
       script = ''
-        rule='block out quick proto tcp from any to 127.0.0.1 port { ${
-          lib.concatMapStringsSep " " (browser: toString browser.port) localConfig.browsers
-        } } user != ${user}'
+        anchor=com.apple/account-guard
+        # The browser guard's earlier anchor, before this job also guarded the tailnet.
+        /sbin/pfctl -a com.apple/agent-browsers -F rules >/dev/null 2>&1 || true
+        owner=$(/usr/bin/id -u ${user})
+        tailnet='{ 100.64.0.0/10, fd7a:115c:a1e0::/48 }'
+        magicdns='{ 100.100.100.100, fd7a:115c:a1e0::53 }'
+        loaded=
         while :; do
-          if ! /sbin/pfctl -a com.apple/agent-browsers -s rules 2>/dev/null | /usr/bin/grep -q 'user != '; then
-            if printf '%s\n' "$rule" | /sbin/pfctl -a com.apple/agent-browsers -f - 2>&1; then
-              echo "$(/bin/date -u +%FT%TZ) rule loaded: $rule"
+          others=$(/usr/bin/dscl . -list /Users UniqueID |
+            /usr/bin/awk -v owner="$owner" '$2 >= 500 && $2 != owner { printf "%s ", $2 }')
+          rules="${
+            lib.optionalString ((localConfig.browsers or [ ]) != [ ])
+              "block out quick proto tcp from any to 127.0.0.1 port { ${
+                lib.concatMapStringsSep " " (browser: toString browser.port) localConfig.browsers
+              } } user != ${user}\n"
+          }"
+          if [ -n "$others" ]; then
+            rules="$rules"$(printf '%s\n' \
+              "pass out quick on ! lo0 proto { tcp udp } from any to $magicdns port 53 user { $others}" \
+              "block out quick on ! lo0 proto tcp from any to $tailnet flags S/SA user { $others}" \
+              "block out quick on ! lo0 proto udp from any to $tailnet user { $others}")
+          fi
+          if [ "$rules" != "$loaded" ] || ! /sbin/pfctl -a "$anchor" -s rules 2>/dev/null | /usr/bin/grep -q .; then
+            if printf '%s\n' "$rules" | /sbin/pfctl -a "$anchor" -f - 2>&1; then
+              loaded=$rules
+              echo "$(/bin/date -u +%FT%TZ) rules loaded:"
+              printf '%s\n' "$rules"
             fi
           fi
           if ! /sbin/pfctl -s info 2>/dev/null | /usr/bin/grep -q '^Status: Enabled'; then
@@ -144,8 +169,8 @@
       serviceConfig = {
         RunAtLoad = true;
         KeepAlive = true;
-        StandardOutPath = "/var/log/agent-browser-guard.log";
-        StandardErrorPath = "/var/log/agent-browser-guard.log";
+        StandardOutPath = "/var/log/account-guard.log";
+        StandardErrorPath = "/var/log/account-guard.log";
       };
     };
   };

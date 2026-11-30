@@ -386,7 +386,13 @@ sign-in and their own `dotfiles-local`.
 - **New tools for everyone** go in `configuration.nix` from the system's account, as always.
 - **Each account's shared browser needs its own port** (`browsers` in its settings). The system
   account's browsers can be driven by anything that reaches their port, so pf lets only that
-  account connect to them (`agent-browser-guard` in `configuration.nix`).
+  account connect to them (`account-guard` in `configuration.nix`).
+- **Tailscale signs in the whole Mac**, to the system account's tailnet. A friend reaches the
+  Mac from their own phone or laptop through a machine share (the Mac's Share button in
+  Tailscale's admin console): it keeps its tailnet name and address, which is what
+  `claude-pool remote pair` hands their phone, and they see nothing else on that tailnet.
+  `account-guard` stops other accounts from starting connections into the tailnet, so their
+  agents can't reach the owner's other devices; connections coming in still work.
 - **Keep your home folder owner only** (`chmod 700 ~`): macOS makes it readable by every
   account in `staff`. An admin account can still read everything with sudo, so give a friend a
   Standard account unless they need to manage the Mac.
