@@ -48,7 +48,8 @@ to the chimes.
   lights and automations, live from noah-os's `noah room` (the moon takes the light bars'
   color, and fills with amber during wind down), with Focus (⌃⌥F) and Watch (⌃⌥W) from
   anywhere, the other scenes, Room off, Leaving, Going to bed and an hour's pause; whether
-  my portal is up, with Open Portal (⌘O) and Copy Link; AirDrop on for 10, 30 or 60 minutes
+  my portal is up, with Open Portal (⌘O) and Copy Link (on a Mac that doesn't serve it, the
+  portal on the tailnet machine named by `portalHost` in my settings); AirDrop on for 10, 30 or 60 minutes
   (the moon turns into radio waves while it's on); and the wallpaper following the sun or
   held at any of its twelve times, each shown as a thumbnail. Built from source with
   `swiftc` on every rebuild that changes it, and started at login. On a Mac without noah-os
@@ -220,7 +221,8 @@ fine way to start.
   where `claude-deepseek` refuses to start (`privateFolders`), and the folders Finder's sidebar
   lists under Favorites, in order (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
   and the ssh host whose noah-os the menu bar's Room section uses on a Mac without its own
-  (`roomHost`, such as `studio`; `null` for none).
+  (`roomHost`, such as `studio`; `null` for none), and the tailnet machine whose portal it
+  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own).
 - **`CLAUDE.md`**: notes for your agents that shouldn't be public, such as what each
   browser is signed in to. `claude-setup` imports it into `~/.claude/CLAUDE.md`.
 
