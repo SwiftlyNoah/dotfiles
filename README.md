@@ -373,8 +373,12 @@ of that:
 
 A friend can have their own account on a Mac this repo already runs, with all of this in it:
 the shell, `cc` and the pool, WezTerm and herdr, a shared browser of their own, and the macOS
-settings. They run the same bootstrap command in their own account, with their own GitHub
-sign-in and their own `dotfiles-local`.
+settings. They run the same bootstrap command in their own account. Since gh is already on the
+Mac, it signs them in to GitHub first and clones their `dotfiles-local` (or makes one from the
+example, with their GitHub name on their commits), so even the first switch runs on their own
+settings. It opens System Settings at Full Disk Access for their terminal, ends with what only
+they can do (their sign-ins, Accessibility, a Tailscale share), and offers to log out, which
+the Dock and menu bar need.
 
 - **One account manages the system**: the one whose darwin switch built it (the primary user,
   `home/bin/mac-system-owner`). Homebrew, the apps, the firewall and the Dock's pinned apps
