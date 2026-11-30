@@ -21,20 +21,22 @@ palette:
 scenes:
   # A light is `off`, {color, bri} or {ct, bri}. The Halo is `off` or {mode, kelvin, brightness},
   # with only_if_on: true to change it only when it is already on. Values are what goes to the device.
-  arrive: {n: 1, name: Arrive, family: everyday, bar-left: {color: lilac, bri: 140}, bar-right: {color: lilac, bri: 140}, fan-desk: {ct: 370, bri: 178}, fan-far: {ct: 370, bri: 178}, halo: off}
-  arrive-late: {n: 2, name: Arrive late, family: everyday, bar-left: {color: lilac, bri: 76}, bar-right: {color: lilac, bri: 76}, fan-desk: {ct: 417, bri: 89}, fan-far: {ct: 417, bri: 89}, halo: off}
-  focus: {n: 3, name: Focus, family: everyday, bar-left: {color: cool white, bri: 64}, bar-right: {color: cool white, bri: 64}, fan-desk: {ct: 250, bri: 178}, fan-far: {ct: 250, bri: 178}, halo: {mode: front, kelvin: 4000, brightness: 70}}
-  evening: {n: 4, name: Evening, family: everyday, bar-left: {color: lilac, bri: 114}, bar-right: {color: lilac, bri: 114}, fan-desk: {ct: 370, bri: 114}, fan-far: {ct: 370, bri: 114}, halo: {mode: front, kelvin: 3000, brightness: 45, only_if_on: true}}
-  bright: {n: 5, name: Bright, family: everyday, bar-left: {color: cool white, bri: 152}, bar-right: {color: cool white, bri: 152}, fan-desk: {ct: 200, bri: 254}, fan-far: {ct: 200, bri: 254}, halo: {mode: front, kelvin: 5000, brightness: 80}}
-  call: {n: 6, name: Call, family: moods, bar-left: {color: lilac, bri: 76}, bar-right: {color: lilac, bri: 76}, fan-desk: {ct: 286, bri: 140}, fan-far: {ct: 286, bri: 140}, halo: {mode: front, kelvin: 4500, brightness: 60}}
-  watch: {n: 7, name: Watch, family: moods, bar-left: {color: warm white, bri: 51}, bar-right: {color: warm white, bri: 51}, fan-desk: off, fan-far: off, halo: off}
-  lilac-moon: {n: 8, name: Lilac Moon, family: moods, bar-left: {color: lilac, bri: 203}, bar-right: {color: rose, bri: 178}, fan-desk: {color: lilac, bri: 64}, fan-far: {color: foam, bri: 38}, halo: {mode: back, kelvin: 2700, brightness: 20}}
-  wind-down: {n: 9, name: Wind down, family: sleep, bar-left: {color: gold, bri: 64}, bar-right: {color: gold, bri: 64}, fan-desk: off, fan-far: {ct: 455, bri: 64}, halo: {mode: back, kelvin: 2700, brightness: 15}}
-  last-call: {n: 10, name: Last call, family: sleep, bar-left: {color: ember, bri: 25}, bar-right: {color: ember, bri: 25}, fan-desk: off, fan-far: {ct: 500, bri: 20}, halo: off}
-  lights-out: {n: 11, name: Lights out, family: sleep, bar-left: off, bar-right: off, fan-desk: off, fan-far: off, halo: off}
-  night-path: {n: 12, name: Night path, family: sleep, bar-left: {color: ember, bri: 4}, bar-right: {color: ember, bri: 4}, fan-desk: off, fan-far: {color: ember, bri: 1}, halo: off}
-  wake: {n: 13, name: Wake, family: sleep, bar-left: {color: warm white, bri: 102}, bar-right: {color: warm white, bri: 102}, fan-desk: {ct: 250, bri: 203}, fan-far: {ct: 250, bri: 203}, halo: off}
-  away: {n: 14, name: Away, family: system, bar-left: off, bar-right: off, fan-desk: off, fan-far: off, halo: off}
+  # The keyboard is one of q1-light's modes (`q1-light modes`) or {mode, brightness} in percent;
+  # a scene without it leaves the keyboard as it is.
+  arrive: {n: 1, name: Arrive, family: everyday, bar-left: {color: lilac, bri: 140}, bar-right: {color: lilac, bri: 140}, fan-desk: {ct: 370, bri: 178}, fan-far: {ct: 370, bri: 178}, halo: off, keyboard: {mode: press, brightness: 52}}
+  arrive-late: {n: 2, name: Arrive late, family: everyday, bar-left: {color: lilac, bri: 76}, bar-right: {color: lilac, bri: 76}, fan-desk: {ct: 417, bri: 89}, fan-far: {ct: 417, bri: 89}, halo: off, keyboard: {mode: press, brightness: 40}}
+  focus: {n: 3, name: Focus, family: everyday, bar-left: {color: cool white, bri: 64}, bar-right: {color: cool white, bri: 64}, fan-desk: {ct: 250, bri: 178}, fan-far: {ct: 250, bri: 178}, halo: {mode: front, kelvin: 4000, brightness: 70}, keyboard: {mode: press, brightness: 52}}
+  evening: {n: 4, name: Evening, family: everyday, bar-left: {color: lilac, bri: 114}, bar-right: {color: lilac, bri: 114}, fan-desk: {ct: 370, bri: 114}, fan-far: {ct: 370, bri: 114}, halo: {mode: front, kelvin: 3000, brightness: 45, only_if_on: true}, keyboard: {mode: press, brightness: 52}}
+  bright: {n: 5, name: Bright, family: everyday, bar-left: {color: cool white, bri: 152}, bar-right: {color: cool white, bri: 152}, fan-desk: {ct: 200, bri: 254}, fan-far: {ct: 200, bri: 254}, halo: {mode: front, kelvin: 5000, brightness: 80}, keyboard: {mode: press, brightness: 52}}
+  call: {n: 6, name: Call, family: moods, bar-left: {color: lilac, bri: 76}, bar-right: {color: lilac, bri: 76}, fan-desk: {ct: 286, bri: 140}, fan-far: {ct: 286, bri: 140}, halo: {mode: front, kelvin: 4500, brightness: 60}, keyboard: {mode: press, brightness: 52}}
+  watch: {n: 7, name: Watch, family: moods, bar-left: {color: warm white, bri: 51}, bar-right: {color: warm white, bri: 51}, fan-desk: off, fan-far: off, halo: off, keyboard: {mode: press, brightness: 52}}
+  lilac-moon: {n: 8, name: Lilac Moon, family: moods, bar-left: {color: lilac, bri: 203}, bar-right: {color: rose, bri: 178}, fan-desk: {color: lilac, bri: 64}, fan-far: {color: foam, bri: 38}, halo: {mode: back, kelvin: 2700, brightness: 20}, keyboard: chill}
+  wind-down: {n: 9, name: Wind down, family: sleep, bar-left: {color: gold, bri: 64}, bar-right: {color: gold, bri: 64}, fan-desk: off, fan-far: {ct: 455, bri: 64}, halo: {mode: back, kelvin: 2700, brightness: 15}, keyboard: chill}
+  last-call: {n: 10, name: Last call, family: sleep, bar-left: {color: ember, bri: 25}, bar-right: {color: ember, bri: 25}, fan-desk: off, fan-far: {ct: 500, bri: 20}, halo: off, keyboard: {mode: chill, brightness: 25}}
+  lights-out: {n: 11, name: Lights out, family: sleep, bar-left: off, bar-right: off, fan-desk: off, fan-far: off, halo: off, keyboard: off}
+  night-path: {n: 12, name: Night path, family: sleep, bar-left: {color: ember, bri: 4}, bar-right: {color: ember, bri: 4}, fan-desk: off, fan-far: {color: ember, bri: 1}, halo: off, keyboard: off}
+  wake: {n: 13, name: Wake, family: sleep, bar-left: {color: warm white, bri: 102}, bar-right: {color: warm white, bri: 102}, fan-desk: {ct: 250, bri: 203}, fan-far: {ct: 250, bri: 203}, halo: off, keyboard: chill}
+  away: {n: 14, name: Away, family: system, bar-left: off, bar-right: off, fan-desk: off, fan-far: off, halo: off, keyboard: off}
 modes:
   day:       {default_scene: arrive}
   evening:   {default_scene: evening}

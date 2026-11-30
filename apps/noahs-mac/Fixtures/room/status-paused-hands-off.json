@@ -1,5 +1,5 @@
 {
-  "fixture": "room-fixture/4",
+  "fixture": "room-fixture/5",
   "schema_version": 3,
   "module": "room",
   "title": "Room",
@@ -31,6 +31,17 @@
       "error": null,
       "counts": false,
       "state": "not_set_up"
+    },
+    {
+      "id": "keyboard",
+      "label": "Keyboard",
+      "system": "q1-light",
+      "read_at": "2030-01-15T19:40:57.000-05:00",
+      "ok": true,
+      "error": null,
+      "counts": false,
+      "state": "ok",
+      "connected": true
     },
     {
       "id": "sleep-window",
@@ -125,6 +136,55 @@
     "kelvin": null,
     "brightness": null,
     "as_of": null
+  },
+  "keyboard": {
+    "state": "ok",
+    "why": null,
+    "connected": true,
+    "mode": "press",
+    "on": true,
+    "brightness": 52,
+    "as_of": "2030-01-15T19:40:57.000-05:00",
+    "modes": [
+      {
+        "name": "chill",
+        "about": "Lilac Moon: slow deep purple breathing, dim"
+      },
+      {
+        "name": "press",
+        "about": "Lilac Moon: steady deep purple (keys flash and ripple on the Lilac Ripple firmware)"
+      },
+      {
+        "name": "ripple",
+        "about": "Lilac Moon: a deep purple ring from each press, its tail turning pink"
+      },
+      {
+        "name": "rainbow",
+        "about": "RGB: slow spectrum wave from left to right"
+      },
+      {
+        "name": "rings",
+        "about": "RGB: slow rainbow rings flowing in toward the center"
+      },
+      {
+        "name": "pinwheel",
+        "about": "RGB: the spectrum round the center, turning slowly"
+      },
+      {
+        "name": "off",
+        "about": "all LEDs off"
+      }
+    ],
+    "last_change": {
+      "data_classes": [],
+      "at": "2030-01-15T19:00:00-05:00",
+      "scene": "evening",
+      "mode": "press",
+      "brightness": 52,
+      "by": "automation",
+      "via": "A10 evening drift",
+      "result": "ok"
+    }
   },
   "sensor": {
     "data_classes": [

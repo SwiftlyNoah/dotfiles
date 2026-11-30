@@ -1,0 +1,53 @@
+{
+  "fixture": "room-fixture/5",
+  "result": "ok",
+  "keyboard": {
+    "state": "ok",
+    "why": null,
+    "connected": true,
+    "mode": "chill",
+    "on": true,
+    "brightness": 43,
+    "as_of": "2030-01-15T20:45:00-05:00",
+    "modes": [
+      {
+        "name": "chill",
+        "about": "Lilac Moon: slow deep purple breathing, dim"
+      },
+      {
+        "name": "press",
+        "about": "Lilac Moon: steady deep purple (keys flash and ripple on the Lilac Ripple firmware)"
+      },
+      {
+        "name": "ripple",
+        "about": "Lilac Moon: a deep purple ring from each press, its tail turning pink"
+      },
+      {
+        "name": "rainbow",
+        "about": "RGB: slow spectrum wave from left to right"
+      },
+      {
+        "name": "rings",
+        "about": "RGB: slow rainbow rings flowing in toward the center"
+      },
+      {
+        "name": "pinwheel",
+        "about": "RGB: the spectrum round the center, turning slowly"
+      },
+      {
+        "name": "off",
+        "about": "all LEDs off"
+      }
+    ],
+    "last_change": {
+      "data_classes": [],
+      "at": "2030-01-15T20:45:00-05:00",
+      "scene": null,
+      "mode": "chill",
+      "brightness": null,
+      "by": "me",
+      "via": "menu bar",
+      "result": "ok"
+    }
+  }
+}

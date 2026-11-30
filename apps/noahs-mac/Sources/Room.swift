@@ -1,6 +1,7 @@
 // The room: what noah-os's room service says right now (RoomNow), and the Room part of the menu
 // built from it. Everything here is plain data and words, so the tests (test.sh) can check it
-// without AppKit. The menu never shows the Halo; the room service handles it on its own.
+// without AppKit. The menu never shows the Halo; the room service handles it on its own. The
+// keyboard's backlight has a submenu of its own.
 import Foundation
 
 /// RoomNow, as `noah room status --json` and each line of `noah room watch` print it. Only the
@@ -45,6 +46,27 @@ struct RoomNow: Decodable, Equatable, Sendable {
     struct Once: Decodable, Equatable, Sendable {
       var day: String?
       var at: String?
+    }
+  }
+
+  /// The keyboard's backlight (noah-os room-fixture/5); nil from an older room service.
+  var keyboard: Keyboard?
+
+  struct Keyboard: Decodable, Equatable, Sendable {
+    /// "ok", "not_set_up", "disconnected" or "failed".
+    var state: String?
+    var connected: Bool?
+    /// The mode showing, or nil when the keyboard shows an effect that isn't one of them.
+    var mode: String?
+    var on: Bool?
+    /// Percent, 0 to 100.
+    var brightness: Int?
+    /// q1-light's modes in its own order: the menu lists these, never a list of its own.
+    var modes: [ModeInfo]?
+
+    struct ModeInfo: Decodable, Equatable, Sendable {
+      var name: String
+      var about: String?
     }
   }
 
@@ -291,6 +313,10 @@ enum RoomAction: Equatable, Sendable {
   /// The wake-up time: "HH:MM" for every morning, or the next morning only with `tomorrow`; nil
   /// for the sleep schedule.
   case wakeTime(String?, tomorrow: Bool)
+  /// The keyboard's backlight: one of q1-light's modes, until the next scene.
+  case keyboardMode(String)
+  /// The keyboard's brightness in percent, keeping its mode.
+  case keyboardBrightness(Int)
   case openPage
 
   /// The `noah room` arguments for it (before `--json --client menubar`), or nil when it isn't a
@@ -306,6 +332,8 @@ enum RoomAction: Equatable, Sendable {
     case .wakeLights(let on): ["wake", on ? "on" : "off"]
     case .wakeTime(let at?, let tomorrow): ["wake", "at", at] + (tomorrow ? ["--tomorrow"] : [])
     case .wakeTime(nil, _): ["wake", "at", "auto"]
+    case .keyboardMode(let mode): ["keyboard", mode]
+    case .keyboardBrightness(let percent): ["keyboard", "brightness", String(percent)]
     case .openPage: nil
     }
   }
@@ -371,6 +399,11 @@ struct RoomMenu: Equatable, Sendable {
     }
     entries.append(.submenu("More scenes", more))
     entries.append(.item(.init(title: "Room off", action: .roomOff, enabled: live, checked: current == "away")))
+    // The keyboard's backlight: its modes and a few brightness steps, or a line when it's unplugged.
+    // Nothing at all until it is set up, or from an older room service.
+    if let keyboard = room?.keyboard, let entry = keyboardEntry(keyboard, enabled: live) {
+      entries.append(entry)
+    }
 
     entries.append(.separator)
     entries.append(.item(.init(title: "Leaving", subtitle: "Away now", action: .leaving, enabled: live)))
@@ -399,6 +432,45 @@ struct RoomMenu: Equatable, Sendable {
     entries.append(.item(.init(title: "Open Room page…", action: .openPage, enabled: pageAvailable)))
 
     return RoomMenu(header: header(room), entries: entries)
+  }
+
+  /// The brightness steps the Keyboard submenu offers, in percent.
+  static let keyboardSteps = [25, 50, 75, 100]
+
+  /// "Keyboard" with its mode and brightness under it, and inside: the modes (the one showing
+  /// checked), then the brightness steps. "Keyboard unplugged" alone when it isn't connected.
+  static func keyboardEntry(_ k: RoomNow.Keyboard, enabled: Bool) -> RoomEntry? {
+    switch k.state {
+    case "disconnected": return .info("Keyboard unplugged")
+    case "failed": return .info("Keyboard doesn't answer")
+    case "ok": break
+    default: return nil
+    }
+    let modes = k.modes ?? []
+    guard !modes.isEmpty else { return nil }
+    var inner: [RoomEntry] = modes.map { m in
+      .item(.init(title: modeTitle(m.name), action: .keyboardMode(m.name), enabled: enabled, checked: k.mode == m.name))
+    }
+    inner.append(.separator)
+    // A brightness changes nothing while the keyboard is off.
+    let lit = k.mode != "off" && k.on != false
+    for step in keyboardSteps {
+      inner.append(.item(.init(title: "\(step)%", action: .keyboardBrightness(step), enabled: enabled && lit, checked: lit && k.brightness == step)))
+    }
+    return .submenu("Keyboard", inner, subtitle: keyboardWords(k))
+  }
+
+  /// "Press at 52%", "Off", or "Its own effect at 40%".
+  static func keyboardWords(_ k: RoomNow.Keyboard) -> String {
+    if k.mode == "off" || k.on == false { return "Off" }
+    let name = k.mode.map(modeTitle) ?? "Its own effect"
+    guard let b = k.brightness else { return name }
+    return "\(name) at \(b)%"
+  }
+
+  /// A mode's name as a menu title: "press" as "Press".
+  static func modeTitle(_ name: String) -> String {
+    name.prefix(1).uppercased() + name.dropFirst()
   }
 
   /// "Off until Mon Nov 30" (back on that morning), or "Off every morning" until turned back on.

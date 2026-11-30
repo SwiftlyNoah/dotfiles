@@ -4,7 +4,8 @@
 # A test steers it with files in $FAKE_NOAH_DIR, read on every call:
 #   state       live (the default); down (exit 4); old (a noah-os without `noah room`: its usage,
 #               exit 2); refused (exit 3); failed (exit 1); partial (a scene with a failed light);
-#               unreachable (a scene with an unreachable light)
+#               unreachable (a scene with an unreachable light); unplugged (keyboard: the
+#               keyboard isn't connected, exit 1)
 #   watch       fixture paths, one per line, that `noah room watch` prints as one line each
 #   watch-exit  watch's exit code once it has printed them (default 0)
 #   watch-hold  seconds watch stays up after printing (default 0)
@@ -68,10 +69,17 @@ case $command in
     esac
     ;;
   pause | resume | leaving | bed | skip-wake) cat "$fixtures/$command.json" ;;
+  keyboard)
+    if [ "$state" = unplugged ]; then
+      echo '{"error":"the keyboard isn'"'"'t connected","code":"keyboard_disconnected"}'
+      exit 1
+    fi
+    cat "$fixtures/keyboard.json"
+    ;;
   wake) if [ "${3:-}" = at ]; then cat "$fixtures/wake-time.json"; else cat "$fixtures/wake-lights.json"; fi ;;
   export) cat "$(setting export /dev/null)" ;;
   *)
-    echo "usage: noah room status|watch|scene|pause|resume|leaving|bed|skip-wake|wake|export" >&2
+    echo "usage: noah room status|watch|scene|pause|resume|leaving|bed|skip-wake|wake|keyboard|export" >&2
     exit 2
     ;;
 esac

@@ -19,6 +19,7 @@
 {"v":1,"t":"2030-01-15T18:40:00-05:00","kind":"quiet","step":"dim","via":"A7","data_classes":[]}
 {"v":1,"t":"2030-01-15T19:00:00.004-05:00","kind":"pause","until":"2030-01-15T19:30:00-05:00","level":2,"why":"paused by hand from the command line","via":"cli","data_classes":[]}
 {"v":1,"t":"2030-01-15T19:30:00.004-05:00","kind":"resume","why":"expired","via":"clock","data_classes":[]}
+{"v":1,"t":"2030-01-15T20:45:00.000-05:00","kind":"keyboard","what":"by_hand","mode":"chill","brightness":null,"result":"ok","by":"me","via":"menu bar","data_classes":[]}
 {"v":1,"t":"2030-01-15T21:12:00.500-05:00","kind":"override","lights":["bar-left"],"what":"Left bar to rose","via":"portal","data_classes":[]}
 {"v":1,"t":"2030-01-15T21:30:00.000-05:00","kind":"mark","target_t":"2030-01-15T10:30:00-05:00","verdict":"right","data_classes":["presence"]}
 {"v":1,"t":"2030-01-15T22:10:00.000-05:00","kind":"wake_lights","on":false,"until":"2030-01-19","why":"by hand","via":"portal","data_classes":["health"]}

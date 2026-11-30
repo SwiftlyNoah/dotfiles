@@ -193,7 +193,7 @@ final class Tester {
       let m = menu(.live(room("cli/status.json")))
       equal(m.header, "Room · Evening · 70.5°F")
       equal(topTitles(m), [
-        "i:Automations on · at the desk", "Focus", "Watch", "More scenes >", "Room off", "-",
+        "i:Automations on · at the desk", "Focus", "Watch", "More scenes >", "Room off", "Keyboard >", "-",
         "Leaving", "Going to bed", "Pause automations for 1 h", "Wake-up lights", "Wake-up time >", "-",
         "i:Next: Late at 10:00 pm", "Open Room page…",
       ])
@@ -334,6 +334,57 @@ final class Tester {
       equal(RoomAction.wakeTime(nil, tomorrow: false).command, ["wake", "at", "auto"])
     }
 
+    await test("the keyboard: its mode and brightness, q1-light's modes with the one showing checked, and brightness steps") {
+      let m = menu(.live(room("cli/status.json")))
+      guard let top = submenu("Keyboard", in: m.entries) else { return expect(false, "no Keyboard submenu") }
+      equal(top.subtitle, "Press at 52%")
+      let titles = top.entries.map { entry -> String in
+        switch entry {
+        case .item(let item): item.checked ? "[x] \(item.title)" : item.title
+        case .separator: "-"
+        default: "?"
+        }
+      }
+      equal(titles, ["Chill", "[x] Press", "Ripple", "Rainbow", "Rings", "Pinwheel", "Off", "-", "25%", "50%", "75%", "100%"])
+      equal(items(m).first { $0.title == "Rings" }?.action, .keyboardMode("rings"))
+      expect(items(m).filter { if case .keyboardBrightness = $0.action { $0.enabled } else { false } }.count == 4, "brightness steps enabled while lit")
+      // The list is q1-light's, whatever it holds.
+      let more = room("cli/status.json") { o in
+        var k = o["keyboard"] as! [String: Any]
+        k["modes"] = [["name": "press", "about": "x"], ["name": "aurora", "about": "y"], ["name": "off", "about": "z"]]
+        k["brightness"] = 75
+        o["keyboard"] = k
+      }
+      let mm = menu(.live(more))
+      equal(submenu("Keyboard", in: mm.entries)?.subtitle, "Press at 75%")
+      equal(items(mm).filter { if case .keyboardMode = $0.action { true } else { false } }.map(\.title), ["Press", "Aurora", "Off"])
+      equal(items(mm).filter { $0.checked && $0.action == .keyboardBrightness(75) }.count, 1)
+      // Off: no brightness to pick. Its own effect: no mode checked.
+      let off = menu(.live(room("status-sleep.json")))
+      equal(submenu("Keyboard", in: off.entries)?.subtitle, "Off")
+      expect(items(off).filter { if case .keyboardBrightness = $0.action { $0.enabled } else { false } }.isEmpty, "no brightness while off")
+      equal(items(off).first { $0.checked && $0.action == .keyboardMode("off") }?.title, "Off")
+      let own = room("cli/status.json") { o in
+        var k = o["keyboard"] as! [String: Any]
+        k["mode"] = NSNull()
+        k["brightness"] = 40
+        o["keyboard"] = k
+      }
+      equal(submenu("Keyboard", in: menu(.live(own)).entries)?.subtitle, "Its own effect at 40%")
+      expect(items(menu(.live(own))).filter { if case .keyboardMode = $0.action { $0.checked } else { false } }.isEmpty, "no mode checked")
+      // Unplugged: one line, no submenu. Not set up, or an older room service: nothing.
+      let unplugged = menu(.live(room("status-keyboard-unplugged.json")))
+      expect(topTitles(unplugged).contains("i:Keyboard unplugged"), "the unplugged line")
+      expect(!topTitles(unplugged).contains("Keyboard >"), "no submenu while unplugged")
+      expect(!words(menu(.live(room("status-keyboard-not-set-up.json")))).contains { $0.hasPrefix("Keyboard") }, "nothing until set up")
+      let old = room("cli/status.json") { o in o.removeValue(forKey: "keyboard") }
+      expect(!words(menu(.live(old))).contains { $0.hasPrefix("Keyboard") }, "nothing from an older room service")
+      // Nothing to click while the room service is down.
+      expect(items(menu(.down)).allSatisfy { if case .keyboardMode = $0.action { false } else { true } }, "no keyboard while down")
+      equal(RoomAction.keyboardMode("press").command, ["keyboard", "press"])
+      equal(RoomAction.keyboardBrightness(50).command, ["keyboard", "brightness", "50"])
+    }
+
     await test("a hands-off pause says why, and offers Resume") {
       let m = menu(.live(room("status-paused-hands-off.json")))
       equal(infos(m).first, "Paused until 9:40 pm, because I set the bars to rose")
@@ -441,7 +492,7 @@ final class Tester {
 
     await test("the Halo is never in the menu") {
       let statuses = try FileManager.default.contentsOfDirectory(atPath: fixtures.path).filter { $0.hasPrefix("status-") } + ["cli/status.json"]
-      expect(statuses.count == 11, "\(statuses.count) status fixtures")
+      expect(statuses.count == 13, "\(statuses.count) status fixtures")
       for path in statuses {
         let all = words(menu(.live(room(path))))
         expect(!all.contains { $0.localizedCaseInsensitiveContains("halo") }, "\(path) shows the Halo")
@@ -580,7 +631,7 @@ final class Tester {
   func cliTests() async {
     await test("each action calls noah room with --json --client menubar") {
       for action in [RoomAction.scene("focus"), .roomOff, .leaving, .bed, .pause, .resume, .wakeLights(false), .wakeTime("07:30", tomorrow: false),
-                     .wakeTime("09:00", tomorrow: true), .wakeTime(nil, tomorrow: false)] {
+                     .wakeTime("09:00", tomorrow: true), .wakeTime(nil, tomorrow: false), .keyboardMode("chill"), .keyboardBrightness(25)] {
         guard case .ok = await cli.run(action.command!) else { return expect(false, "\(action) didn't run") }
       }
       _ = await cli.run(["status"])
@@ -595,8 +646,18 @@ final class Tester {
         "room wake at 07:30 --json --client menubar",
         "room wake at 09:00 --tomorrow --json --client menubar",
         "room wake at auto --json --client menubar",
+        "room keyboard chill --json --client menubar",
+        "room keyboard brightness 25 --json --client menubar",
         "room status --json --client menubar",
       ])
+      // A keyboard change answers as the fixture and leaves nothing to report; unplugged, it says so.
+      guard case .ok(let kb) = await cli.run(["keyboard", "chill"]) else { return expect(false, "no keyboard answer") }
+      equal(kb, data("cli/keyboard.json"))
+      equal(RoomReport.of(.keyboardMode("chill"), .ok(kb), room: nil), RoomReport())
+      set("state", "unplugged")
+      let gone = await cli.run(["keyboard", "press"])
+      equal(RoomReport.of(.keyboardMode("press"), gone, room: nil).problems, ["the keyboard isn't connected"])
+      set("state", "live")
       // The answer to a wake-up time change is the fixture's, and leaves nothing to report.
       guard case .ok(let out) = await cli.run(["wake", "at", "07:30"]) else { return expect(false, "no answer") }
       equal(out, data("cli/wake-time.json"))

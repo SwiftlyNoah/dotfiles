@@ -1,2 +1,2 @@
-Copied verbatim from noah-os test/fixtures/room at 793f69c (main, room-fixture/4: the wake-up time).
+Copied verbatim from noah-os test/fixtures/room at 8212831 (main, room-fixture/5: the keyboard's backlight).
 Copy them again, never edit them here, when noah-os bumps room-fixture/N.
