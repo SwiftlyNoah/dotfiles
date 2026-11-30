@@ -22,11 +22,13 @@
 import Foundation
 import IOKit.hid
 
-// Noah's modes, in the order the keyboard's lighting key steps through them. Hue and saturation
-// are the firmware's 0 to 255. The resting color is always Noah's own deep purple, the per-key
-// color he set in Keychron's app: hue 183, sat 218 (the website's keyboardBacklight, #5a1fd6), never
-// a pastel; lighter lavender only as a brief accent on a press. Speed is the firmware's 0 to 255;
-// brightness is 0 to 255 (132, about half, is what Noah keeps).
+// Noah's modes, in the order the keyboard's lighting key steps through them: three Lilac Moon modes,
+// three classic RGB ones, then off. Hue and saturation are the firmware's 0 to 255. The Lilac Moon
+// purple is Noah's own, the per-key color he set in Keychron's app: hue 183 (the website's
+// keyboardBacklight, #5a1fd6), never a pastel. Where q1-light sets the color itself it uses full
+// saturation, so the LEDs' green stays off and nothing tints toward white, even at a breath's peak
+// or a ring's tail; lighter lavender is only ever a brief accent on a press. Speed is the firmware's
+// 0 to 255; brightness is 0 to 255 (132, about half, is what Noah keeps).
 struct Preset {
   let name: String
   let about: String
@@ -40,25 +42,34 @@ struct Preset {
   let brightness: UInt8
 }
 
-let purpleHue: UInt8 = 183, purpleSat: UInt8 = 218
+let purpleHue: UInt8 = 183
 
 let presets: [Preset] = [
-  // Breathing in the deep purple: the board swells and settles, one breath about every 6.5 s (the
+  // Lilac Moon.
+  // Breathing: the board swells and settles in the purple, one breath about every 6.5 s (the
   // firmware's breath is speed/8 turns of its sine per 256 ms), a little dimmer than "press".
-  Preset(name: "chill", about: "slow deep purple breathing, dim", effect: 2, hue: purpleHue, sat: purpleSat, speed: 40, brightness: 110),
-  // Noah's steady purple: effect 23, Keychron's per-key RGB, showing the colors he set in Keychron's
-  // app (q1-light never changes them). Every stock reactive effect is dark between presses, so on stock
-  // firmware this mode has no reaction; on the Lilac Ripple build (effect 25) a pressed key flashes
-  // lavender and a ring runs out from it, settling back to the same purple.
-  Preset(name: "press", about: "steady deep purple; with the Lilac Ripple firmware, keys flash and ripple", effect: 23, lilacEffect: 25, hue: purpleHue, sat: purpleSat, speed: 128, brightness: 132),
-  // Splash: the website's ring, as close as the stock firmware gets, but dark between presses. A ring
+  Preset(name: "chill", about: "Lilac Moon: slow deep purple breathing, dim", effect: 2, hue: purpleHue, sat: 255, speed: 40, brightness: 110),
+  // Effect 23, Keychron's per-key RGB, showing the colors Noah set in Keychron's app (hue 183, sat 218;
+  // q1-light never changes them): his resting look. Every stock reactive effect is dark between
+  // presses, so on stock firmware this mode has no reaction; on the Lilac Ripple build (effect 25,
+  // which takes the hue and saturation below) a pressed key flashes lavender and a ring runs out
+  // from it, settling back to the same purple.
+  Preset(name: "press", about: "Lilac Moon: steady deep purple (keys flash and ripple on the Lilac Ripple firmware)", effect: 23, lilacEffect: 25, hue: purpleHue, sat: 218, speed: 128, brightness: 132),
+  // Splash: the website's ring, as close as the stock firmware gets, dark between presses. A ring
   // leaves the pressed key at the site's speed (13 keys a second: speed 48) in the purple, its tail
   // shifting toward pink as it fades over about 1.3 s. One ring at a time.
-  Preset(name: "ripple", about: "a purple ring from each press, fading through pink, dark at rest", effect: 21, hue: purpleHue, sat: 255, speed: 48, brightness: 190),
-  // Cycle left right: Keychron's spectrum wave (the website's "noah" easter egg), slowed to one
-  // sweep about every 9 s.
-  Preset(name: "rainbow", about: "slow spectrum wave across the board", effect: 5, hue: 0, sat: 255, speed: 24, brightness: 132),
-  Preset(name: "off", about: "all LEDs off", effect: 0, hue: purpleHue, sat: purpleSat, speed: 0, brightness: 0),
+  Preset(name: "ripple", about: "Lilac Moon: a deep purple ring from each press, its tail turning pink", effect: 21, hue: purpleHue, sat: 255, speed: 48, brightness: 190),
+  // Classic RGB, all slow.
+  // Cycle left right: Keychron's spectrum wave (the website's "noah" easter egg), one sweep about
+  // every 9 s.
+  Preset(name: "rainbow", about: "RGB: slow spectrum wave from left to right", effect: 5, hue: 0, sat: 255, speed: 24, brightness: 132),
+  // Cycle out in: rainbow rings round the middle of the board, flowing slowly inward (hue is 1.5 x the
+  // distance from the center plus time), a full turn of the colors about every 8 s (time is speed/2
+  // per 256 ms).
+  Preset(name: "rings", about: "RGB: slow rainbow rings flowing in toward the center", effect: 8, hue: 0, sat: 255, speed: 16, brightness: 132),
+  // Cycle pinwheel: the spectrum laid round the board's center, turning once about every 8 s.
+  Preset(name: "pinwheel", about: "RGB: the spectrum round the center, turning slowly", effect: 10, hue: 0, sat: 255, speed: 16, brightness: 132),
+  Preset(name: "off", about: "all LEDs off", effect: 0, hue: purpleHue, sat: 255, speed: 0, brightness: 0),
 ]
 
 // The lighting keys this tool takes over (layer 1 is the Mac layer's Fn layer, rows and columns
