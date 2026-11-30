@@ -54,10 +54,11 @@ let presets: [Preset] = [
   // reaction; on the Lilac Ripple build (effect 25, the website's keyboard: this purple steady
   // underneath, a pressed key flashing lavender and rings running out from it) it reacts.
   Preset(name: "press", about: "Lilac Moon: steady deep purple (keys flash and ripple on the Lilac Ripple firmware)", effect: 1, lilacEffect: 25, hue: purpleHue, sat: 255, speed: 128, brightness: 132),
-  // Splash: the website's ring, as close as the stock firmware gets, dark between presses. A ring
-  // leaves the pressed key at the site's speed (13 keys a second: speed 48) in the purple, its tail
-  // shifting toward pink as it fades over about 1.3 s. One ring at a time.
-  Preset(name: "ripple", about: "Lilac Moon: a deep purple ring from each press, its tail turning pink", effect: 21, hue: purpleHue, sat: 255, speed: 48, brightness: 190),
+  // On the lilac build, Lilac Rings (effect 26): the website's key flash and rings, lavender to pink
+  // to cyan, over a dark board. On stock firmware, Splash, the closest it has: a ring leaves the pressed
+  // key at the site's speed (13 keys a second: speed 48) in the purple, its tail shifting toward pink
+  // as it fades over about 1.3 s, one ring at a time.
+  Preset(name: "ripple", about: "Lilac Moon: a ring of light from each press over a dark board", effect: 21, lilacEffect: 26, hue: purpleHue, sat: 255, speed: 48, brightness: 190),
   // Classic RGB, all slow.
   // Cycle left right: Keychron's spectrum wave (the website's "noah" easter egg), one sweep about
   // every 9 s.
