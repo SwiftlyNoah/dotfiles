@@ -458,6 +458,38 @@ DisplayWatcher = hs.screen.watcher.new(function() wallpaperDelay:start() end):st
 -- Also at login and on each reload, for a display plugged in while Hammerspoon wasn't running.
 wallpaperDelay:start()
 
+-- The Q1 Ultra's lighting key (Fn+Q) steps through only my lighting modes, and Fn+A steps back:
+-- `q1-light bind` makes those keys send F19 and F20, and these run `q1-light next` and `prev`
+-- (home/lib/q1-light.swift has the modes). Over USB, and likely through the 2.4 GHz receiver
+-- (untested); on Bluetooth the keyboard can't be reached, so the keys do nothing.
+local lightTask
+local function stepLight(direction)
+  -- A press while the last one is still talking to the keyboard is dropped, not queued.
+  if lightTask and lightTask:isRunning() then return end
+  lightTask = hs.task.new(HOME .. "/.dotfiles/home/bin/q1-light", function(code, out, err)
+    if code == 0 then
+      hs.alert.closeAll()
+      hs.alert.show("Lighting: " .. (out:match("^(%w+):") or "?"), 0.8)
+    else
+      print("q1-light " .. direction .. " exited " .. code .. "\n" .. (err or ""))
+    end
+  end, { direction })
+  lightTask:start()
+end
+-- An event tap, not hs.hotkey: something on this Mac holds F13 to F19 as global hotkeys, so a
+-- hotkey on F19 never fired (2026-11-30). The tap sees the keys first and keeps them to itself.
+local lightKeys = { [hs.keycodes.map.f19] = "next", [hs.keycodes.map.f20] = "prev" }
+LightKeyTap = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, function(event)
+  local direction = lightKeys[event:getKeyCode()]
+  if not direction then return false end
+  if event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) ~= 1 then stepLight(direction) end
+  return true
+end):start()
+-- macOS turns a tap off if it ever answers too slowly: turn it back on.
+LightKeyTimer = hs.timer.doEvery(30, function()
+  if not LightKeyTap:isEnabled() then LightKeyTap:start() end
+end)
+
 -- This file is a live link into the dotfiles repo: watch the real file, and reload on a save.
 ConfigWatcher = hs.pathwatcher.new(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"), hs.reload):start()
 hs.autoLaunch(true)

@@ -1,0 +1,18 @@
+#!/bin/zsh
+# The Keychron Q1 Ultra 8K's backlight: Noah's lighting modes, set over USB. The work is in
+# home/lib/q1-light.swift; this builds it once per change of that file (about 5 s) into
+# ~/.cache/q1-light and runs it, so a key press costs a few milliseconds. `q1-light help` lists the modes.
+emulate -L zsh
+setopt no_unset pipe_fail err_exit
+
+src=${0:A:h:h}/lib/q1-light.swift
+cache=$HOME/.cache/q1-light
+bin=$cache/q1-light-$(/sbin/md5 -q $src)
+if [[ ! -x $bin ]]; then
+  /bin/mkdir -p $cache
+  /usr/bin/xcrun swiftc -O -swift-version 5 -o $bin.tmp $src
+  /bin/mv -f $bin.tmp $bin
+  # Older builds of an earlier version.
+  for old in $cache/q1-light-*(N); do [[ $old == $bin ]] || /bin/rm -f $old; done
+fi
+exec $bin "$@"
