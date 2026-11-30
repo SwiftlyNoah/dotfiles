@@ -13,6 +13,12 @@
 # updates, checks and pushes; a rebuild applies it. macOS and Claude Code update themselves.
 emulate -L zsh
 setopt err_exit no_unset pipe_fail
+# The shells' umask is 077 (home.nix, envExtra), and Homebrew installs with the one it is
+# given: under 077 every formula it upgraded was readable by this account alone, and every
+# other account on the Mac lost it (`gh: command not found`, 2026-11-30). Homebrew is the
+# whole Mac's, so what it installs is readable by all; this account's own files still come
+# out owner only (npm and uv set their own modes for what they keep private).
+umask 022
 export HOMEBREW_NO_ENV_HINTS=1
 export PATH="$HOME/.npm-global/bin:/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
