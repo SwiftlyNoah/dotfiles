@@ -218,7 +218,7 @@ command -v claude >/dev/null && ! claude auth status >/dev/null 2>&1 &&
 has_full_disk_access ||
   todo+=("Give $TERMINAL_APP Full Disk Access (System Settings > Privacy & Security), reopen it, then ./rebuild.sh: the menu bar order, Maccy and the Finder sidebar wait for it")
 todo+=("Approve Accessibility for Hammerspoon, AltTab and Maccy when each asks (System Settings > Privacy & Security > Accessibility)")
-# The Mac's own (Xcode, FileVault, backups, the Chrome profile, App Store apps) belong to the
+# The Mac's own (Xcode, FileVault, backups, App Store apps) belong to the
 # account that manages its system.
 if system_elsewhere; then
   todo+=("Sign in to your own Apple ID, 1Password and Chrome, and to the sites your agents use in your shared browser (its Dock launcher)")
@@ -230,11 +230,15 @@ else
     todo+=("Turn on FileVault (System Settings > Privacy & Security), and save the recovery key in 1Password")
   tmutil destinationinfo 2>/dev/null | grep -q "^Name" ||
     todo+=("Add your Time Machine drives (Encrypt backups on), and keep the passwords in 1Password")
-  profiles list 2>/dev/null | grep -q "profileIdentifier: local.dotfiles.chrome-extensions$" ||
-    todo+=("Approve the Chrome extensions profile (1Password everywhere, no Claude in Chrome): open home/chrome/extensions.mobileconfig, then System Settings > General > Device Management")
   todo+=("Install the App Store apps by hand: ColorSlurp, Transporter, and Amphetamine on a laptop (configuration.nix lists their IDs)")
 fi
 # Your own, in every account.
+# The Chrome extensions profile (1Password in every Chrome profile, no Claude in Chrome) is a
+# user profile, so each account approves its own. Opening it hands it to System Settings.
+if ! profiles list 2>/dev/null | grep -q "profileIdentifier: local.dotfiles.chrome-extensions$"; then
+  [ -t 0 ] && open "$DIR/home/chrome/extensions.mobileconfig" || true
+  todo+=("Approve the Chrome extensions profile (1Password everywhere, no Claude in Chrome) in System Settings > General > Device Management (open home/chrome/extensions.mobileconfig if it isn't listed there)")
+fi
 sysadminctl -screenLock status 2>&1 | grep -q immediate ||
   todo+=("Turn on the screen lock: sysadminctl -screenLock immediate -password -")
 [ -n "$(jq -r '.chromeProfiles[]?' "$DIR/local/config.json" 2>/dev/null)" ] && ! "$DIR/home/bin/chrome-profiles" --check >/dev/null 2>&1 &&
