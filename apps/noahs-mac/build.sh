@@ -3,7 +3,7 @@
 # build when nothing it is made from changed, and restarts the running app when it did.
 # home.nix runs this on every rebuild; `--force` builds anyway.
 set -euo pipefail
-export PATH="/etc/profiles/per-user/$USER/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 here=${0:A:h}
 frames_py=$here/../../wallpaper/frames.py

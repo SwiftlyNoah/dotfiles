@@ -3,7 +3,7 @@
 # ~/Applications. Skips the build when nothing it is made from changed. home.nix runs this on
 # every rebuild, then makes it the default browser; `--force` builds anyway.
 set -euo pipefail
-export PATH="/etc/profiles/per-user/$USER/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 here=${0:A:h}
 app="$HOME/Applications/Personal Chrome.app"

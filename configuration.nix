@@ -19,27 +19,11 @@
     primaryUser = user;
     stateVersion = 6;
     defaults = {
-      NSGlobalDomain = {
-        AppleInterfaceStyle = "Dark";
-        KeyRepeat = 2; # fast key repeat
-        InitialKeyRepeat = 15; # short delay before repeat
-        _HIHideMenuBar = true; # auto-hide the menu bar
-        AppleShowAllExtensions = true;
-      };
+      # The settings that belong to a person (dark mode, key repeat, Finder, the trackpad, the
+      # Dock's look) are in home.nix (targets.darwin.defaults), so every account on this Mac
+      # gets them. These are the Mac's own, and the Dock's pinned apps, which only nix-darwin
+      # can write.
       dock = {
-        autohide = true;
-        orientation = "left";
-        tilesize = 44;
-        # No "recent apps" section: each agent browser that ran would leave a plain Chrome
-        # icon there. Running apps that aren't pinned still show while they run.
-        show-recents = false;
-        largesize = 128; # magnified icon size
-        magnification = false;
-        # No hot corners (1 is "no action"; macOS's default puts Quick Note bottom right).
-        wvous-tl-corner = 1;
-        wvous-tr-corner = 1;
-        wvous-bl-corner = 1;
-        wvous-br-corner = 1;
         persistent-apps = [
           "/Applications/Google Chrome.app"
         ]
@@ -62,32 +46,9 @@
           }
         ];
       };
-      finder = {
-        FXPreferredViewStyle = "Nlsv"; # list view by default
-        CreateDesktop = false; # clean desktop
-        ShowPathbar = true;
-        FXRemoveOldTrashItems = true; # empty what has been in the Trash for 30 days
-      };
-      # Bluetooth and Focus stay in Control Center, out of the menu bar.
-      controlcenter = {
-        Bluetooth = false;
-        FocusModes = false;
-      };
-      trackpad = {
-        Clicking = true; # tap to click
-        FirstClickThreshold = 0; # a light click
-        SecondClickThreshold = 0;
-      };
-      menuExtraClock.ShowSeconds = true;
-      screencapture.location = "/Users/${user}/Downloads";
-
       # Device security, as a security review asks of every laptop that touches company data
       # (FileVault, a screen lock within 5 minutes, prompt updates, a firewall).
       # home/bin/mac-check reports all of them.
-      screensaver = {
-        askForPassword = true;
-        askForPasswordDelay = 0; # the password is asked for the moment the screen locks
-      };
       SoftwareUpdate.AutomaticallyInstallMacOSUpdates = true;
       # Full paths: a bare domain here would land in root's own preferences, which
       # macOS never reads for these.
@@ -99,77 +60,6 @@
           ConfigDataInstall = true;
         };
         "/Library/Preferences/com.apple.commerce".AutoUpdate = true; # App Store apps
-      };
-      CustomUserPreferences = {
-        # The alert sound: "Lilac", herdr's agent-needs-me chime (home/.config/herdr/sounds).
-        NSGlobalDomain = {
-          "com.apple.sound.beep.sound" = "/Users/${user}/Library/Sounds/Lilac.aiff";
-          "com.apple.sound.beep.volume" = 0.532; # alerts at about half the output volume
-          NSQuitAlwaysKeepsWindows = false; # "Close windows when quitting an application"
-          AppleKeyboardUIMode = 2; # Tab moves between every control, not only text fields
-          AppleActionOnDoubleClick = "Minimize"; # double-clicking a title bar
-          AppleEnableSwipeNavigateWithScrolls = false; # no back and forward by two-finger swipe
-          "com.apple.trackpad.forceClick" = false;
-          "com.apple.trackpad.scaling" = 0.6875; # tracking speed
-        };
-        # Stage Manager off, no margins around tiled windows, and the desktop's items hidden.
-        "com.apple.WindowManager" = {
-          GloballyEnabled = false;
-          EnableTiledWindowMargins = false;
-          HideDesktop = true;
-          AppWindowGroupingBehavior = true;
-          StandardHideWidgets = false;
-          StageManagerHideWidgets = false;
-        };
-        "com.apple.dock".showAppExposeGestureEnabled = true;
-        # Finder windows show the preview pane, search results are a list too, and View, Use
-        # Groups (⌃⌘0) groups by Date Added.
-        "com.apple.finder" = {
-          ShowPreviewPane = true;
-          FXPreferredSearchViewStyle = "Nlsv";
-          FXPreferredGroupBy = "Date Added";
-        };
-        # A logout, restart or shutdown closes every window, and logging in opens none: no
-        # "Reopen windows when logging back in", and apps don't restore their windows either.
-        "com.apple.loginwindow" = {
-          TALLogoutSavesState = false;
-          LoginwindowLaunchesRelaunchApps = false;
-        };
-        # Maccy's settings are in home.nix (home.activation.maccy): they live in its sandbox
-        # container, which a switch from the admin helper may not write.
-
-        # The menu bar's order is in home.nix (home.activation.menuBarOrder). Siri,
-        # Bluetooth, Focus, Time Machine, AltTab and Hammerspoon stay out of it: all are
-        # reached by keyboard, Control Center or System Settings. (LuLu's icon is its own No Icon Mode setting: its
-        # system extension keeps the preferences and overwrites edits made from outside.)
-        "com.apple.controlcenter" = {
-          "NSStatusItem VisibleCC Bluetooth" = false;
-          "NSStatusItem VisibleCC FocusModes" = false;
-        };
-        "com.apple.Siri".StatusMenuVisible = false;
-        # Time Machine's item is both of these; SystemUIServer saves its own copy when it
-        # quits, so a change made by hand needs `killall -KILL SystemUIServer` to stick.
-        "com.apple.systemuiserver" = {
-          menuExtras = [ ];
-          "NSStatusItem VisibleCC com.apple.menuextra.TimeMachine" = false;
-        };
-        # AltTab keeps its settings as strings.
-        "com.lwouis.alt-tab-macos" = {
-          menubarIconShown = "false";
-          # The window under the pointer is the one ⌘Tab switches to on release.
-          mouseHoverEnabled = "true";
-        };
-        # Hammerspoon runs with no Dock or menu bar icon (its Time Machine item is its own).
-        "org.hammerspoon.Hammerspoon" = {
-          MJShowDockIconKey = false;
-          MJShowMenuIconKey = false;
-        };
-        # OverSight alerts on camera and microphone use without a menu bar icon, and ignores
-        # devices that turn off.
-        "com.objective-see.oversight" = {
-          noIconMode = true;
-          disableInactive = true;
-        };
       };
     };
   };
@@ -192,37 +82,71 @@
     reattach = true;
   };
 
-  # AWDL (the Wi-Fi link behind AirDrop, AirPlay, Sidecar, Universal Control and
-  # Continuity Camera) pulls the Wi-Fi radio off the network every ~13 seconds while it is
-  # up, a 1.5 second lag burst that freezes video calls (measured in Stone Hall: pings to
-  # the first campus router went from 23 of 200 over 100 ms to 1). So it stays down, and
-  # `airdrop` (home/bin/airdrop) opens a window of minutes by writing an end time to the
-  # file below. The job is root because only root can bring the interface up or down; it
-  # reads that file as a number and nothing else.
-  launchd.daemons.awdl-guard = {
-    script = ''
-      allow="/Users/${user}/Library/Application Support/awdl-guard/allow-until"
-      last=down
-      while :; do
-        end=0
-        if [ -f "$allow" ]; then
-          v=$(/usr/bin/head -c 20 "$allow" | /usr/bin/tr -cd '0-9')
-          if [ -n "$v" ] && [ ''${#v} -le 12 ]; then end=$v; fi
-        fi
-        if [ "$end" -gt "$(/bin/date +%s)" ]; then want=up; else want=down; fi
-        if /sbin/ifconfig awdl0 | /usr/bin/grep -Eq 'flags=[0-9a-f]+<UP[,>]'; then is=up; else is=down; fi
-        if [ "$want" = down ] && [ "$is" = up ]; then
-          /sbin/ifconfig awdl0 down
-        elif [ "$want" = up ] && [ "$last" = down ] && [ "$is" = down ]; then
-          /sbin/ifconfig awdl0 up
-        fi
-        last=$want
-        /bin/sleep 1
-      done
-    '';
-    serviceConfig = {
-      RunAtLoad = true;
-      KeepAlive = true;
+  launchd.daemons = {
+    # AWDL (the Wi-Fi link behind AirDrop, AirPlay, Sidecar, Universal Control and
+    # Continuity Camera) pulls the Wi-Fi radio off the network every ~13 seconds while it is
+    # up, a 1.5 second lag burst that freezes video calls (measured in Stone Hall: pings to
+    # the first campus router went from 23 of 200 over 100 ms to 1). So it stays down, and
+    # `airdrop` (home/bin/airdrop) opens a window of minutes by writing an end time to the
+    # file below. The job is root because only root can bring the interface up or down; it
+    # reads that file as a number and nothing else.
+    awdl-guard = {
+      script = ''
+        allow="/Users/${user}/Library/Application Support/awdl-guard/allow-until"
+        last=down
+        while :; do
+          end=0
+          if [ -f "$allow" ]; then
+            v=$(/usr/bin/head -c 20 "$allow" | /usr/bin/tr -cd '0-9')
+            if [ -n "$v" ] && [ ''${#v} -le 12 ]; then end=$v; fi
+          fi
+          if [ "$end" -gt "$(/bin/date +%s)" ]; then want=up; else want=down; fi
+          if /sbin/ifconfig awdl0 | /usr/bin/grep -Eq 'flags=[0-9a-f]+<UP[,>]'; then is=up; else is=down; fi
+          if [ "$want" = down ] && [ "$is" = up ]; then
+            /sbin/ifconfig awdl0 down
+          elif [ "$want" = up ] && [ "$last" = down ] && [ "$is" = down ]; then
+            /sbin/ifconfig awdl0 up
+          fi
+          last=$want
+          /bin/sleep 1
+        done
+      '';
+      serviceConfig = {
+        RunAtLoad = true;
+        KeepAlive = true;
+      };
+    };
+
+    # The shared browsers' DevTools ports (`browsers` in local/config.json) take no password:
+    # whatever connects to one drives that signed-in Chrome. Every account on this Mac can reach
+    # 127.0.0.1, a friend's and the services' own users included, so pf lets only ${user}'s
+    # processes connect to them. The rule lives in an anchor under com.apple, which
+    # /etc/pf.conf loads; a reload of pf.conf (macOS, a VPN client) can drop it, so this job
+    # checks every 15 seconds and puts it back. Another account's own browsers are theirs to
+    # guard. Log: /var/log/agent-browser-guard.log.
+    agent-browser-guard = lib.mkIf ((localConfig.browsers or [ ]) != [ ]) {
+      script = ''
+        rule='block out quick proto tcp from any to 127.0.0.1 port { ${
+          lib.concatMapStringsSep " " (browser: toString browser.port) localConfig.browsers
+        } } user != ${user}'
+        while :; do
+          if ! /sbin/pfctl -a com.apple/agent-browsers -s rules 2>/dev/null | /usr/bin/grep -q 'user != '; then
+            if printf '%s\n' "$rule" | /sbin/pfctl -a com.apple/agent-browsers -f - 2>&1; then
+              echo "$(/bin/date -u +%FT%TZ) rule loaded: $rule"
+            fi
+          fi
+          if ! /sbin/pfctl -s info 2>/dev/null | /usr/bin/grep -q '^Status: Enabled'; then
+            /sbin/pfctl -E >/dev/null 2>&1 && echo "$(/bin/date -u +%FT%TZ) pf enabled"
+          fi
+          /bin/sleep 15
+        done
+      '';
+      serviceConfig = {
+        RunAtLoad = true;
+        KeepAlive = true;
+        StandardOutPath = "/var/log/agent-browser-guard.log";
+        StandardErrorPath = "/var/log/agent-browser-guard.log";
+      };
     };
   };
 

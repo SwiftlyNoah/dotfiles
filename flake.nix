@@ -63,7 +63,10 @@
               home-manager = {
                 useGlobalPkgs = true;
                 useUserPackages = true;
-                extraSpecialArgs = { inherit user localConfig; };
+                extraSpecialArgs = {
+                  inherit user localConfig;
+                  systemOwner = true;
+                };
                 backupFileExtension = "hm-bak";
                 users.${user} = import ./home.nix;
               };
@@ -78,6 +81,23 @@
         ${name} = mkMac args;
         "${name}-without-xcode" = mkMac (args // { xcode = false; });
       }) { mac = { inherit user system; }; };
+
+      # Just the home part (home.nix), for an account on a Mac whose system another account
+      # manages, such as a friend's account on my Studio: Homebrew, the apps and the system
+      # settings already come from that account's darwin switch, and this one must never run
+      # its own, which would replace them. rebuild.sh picks this on its own when the system
+      # belongs to another account (home/bin/mac-system-owner). No sudo: it changes only $HOME.
+      homeConfigurations.${user} = home-manager.lib.homeManagerConfiguration {
+        pkgs = import nixpkgs {
+          inherit system;
+          config.allowUnfree = true;
+        };
+        extraSpecialArgs = {
+          inherit user localConfig;
+          systemOwner = false;
+        };
+        modules = [ ./home.nix ];
+      };
 
       formatter.${system} = pkgs.nixfmt;
 

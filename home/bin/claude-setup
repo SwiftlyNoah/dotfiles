@@ -57,9 +57,12 @@ fi
 if $pool; then
   print -- "==> session defaults"
   # No --chrome: every session uses the shared browser, on whichever account it runs.
-  # Plus a settings file of your own ("claudeSettings" in the local config), such as a work
-  # repo's auto-mode rules, once it's on this Mac.
+  # Sessions skip every permission prompt (-d), or start in the mode your own settings name
+  # ("claudePermissionMode", such as "auto"). Plus a settings file of your own
+  # ("claudeSettings"), such as a work repo's auto-mode rules, once it's on this Mac.
   local -a flags=(-d)
+  mode=$(local_config .claudePermissionMode)
+  [[ -n $mode && $mode != bypassPermissions ]] && flags=(--permission-mode "$mode")
   settings=$(local_path "$(local_config .claudeSettings)")
   [[ -n $settings && -r $settings ]] && flags+=(--settings "$settings")
   claude-pool defaults "${flags[@]}"

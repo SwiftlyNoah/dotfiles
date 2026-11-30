@@ -11,7 +11,7 @@
 # closed. A profile that doesn't exist yet needs you: Chrome's profile menu, Add, sign in.
 emulate -L zsh
 setopt no_unset pipe_fail
-export PATH="/opt/homebrew/bin:/etc/profiles/per-user/$USER/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export PATH="/opt/homebrew/bin:/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 source "$HOME/.dotfiles/home/lib/local-config.zsh"
 
 readonly CHROME="$HOME/Library/Application Support/Google/Chrome"

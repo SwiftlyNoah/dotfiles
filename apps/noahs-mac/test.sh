@@ -3,7 +3,7 @@
 # Room tests (Tests/) against a fake `noah` (Tests/fake-noah) that answers from the room
 # fixtures in Fixtures/room, which are copied from noah-os's test/fixtures/room.
 set -euo pipefail
-export PATH="/etc/profiles/per-user/$USER/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 here=${0:A:h}
 stage=$(mktemp -d "${TMPDIR:-/tmp}/noahs-mac-test.XXXXXX")

@@ -4,6 +4,9 @@
   pkgs,
   user,
   localConfig,
+  # Whether this account manages the Mac's system too (flake.nix): false for an account on a
+  # Mac whose system another account manages.
+  systemOwner,
   ...
 }:
 
@@ -30,7 +33,16 @@ let
     "prepare-commit-msg"
     "push-to-checkout"
   ];
-  email = "devnoahapps@gmail.com";
+  # Commits are made as the `git` name and email in your own settings, or mine.
+  git = if (localConfig.git or null) == null then { } else localConfig.git;
+  gitName = git.name or "SwiftlyNoah";
+  email = git.email or "devnoahapps@gmail.com";
+  menuBarApp = (localConfig.menuBarApp or true) != false;
+  trackpad = {
+    Clicking = true; # tap to click
+    FirstClickThreshold = 0; # a light click
+    SecondClickThreshold = 0;
+  };
 in
 
 {
@@ -108,10 +120,13 @@ in
   '';
 
   # Noah's Mac, the menu bar app (apps/noahs-mac), built from source when it changed and
-  # installed to ~/Applications before its launch agent loads.
-  home.activation.noahsMac = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
-    run ${config.home.homeDirectory}/.dotfiles/apps/noahs-mac/build.sh
-  '';
+  # installed to ~/Applications before its launch agent loads. Off with `"menuBarApp": false`
+  # in your own settings (its room and portal are mine).
+  home.activation.noahsMac = lib.mkIf menuBarApp (
+    lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+      run ${config.home.homeDirectory}/.dotfiles/apps/noahs-mac/build.sh
+    ''
+  );
 
   # Personal Chrome (apps/personal-chrome) is the default browser: it hands each link to my own
   # Chrome, never to a shared browser's (they are Chrome too, so macOS would pick any running
@@ -380,7 +395,7 @@ in
           }) localConfig.browsers
         )
       )
-    // {
+    // lib.optionalAttrs menuBarApp {
       # Noah's Mac, the menu bar app, from login on. Quit from its menu stays quit until the
       # next login; a crash starts it again.
       noahs-mac = {
@@ -422,14 +437,145 @@ in
             };
           };
         })
-        [
-          "Hammerspoon" # window and key automation, the Time Machine progress item
-          "Maccy" # clipboard history
-          "AltTab" # Windows-style window switching
-          "Tailscale" # the tailnet: King and the phone reach this Mac only through it
-          "Amphetamine" # keep-awake menu (from the App Store)
-        ]
+        (
+          [
+            "Hammerspoon" # window and key automation, the Time Machine progress item
+            "Maccy" # clipboard history
+            "AltTab" # Windows-style window switching
+            "Amphetamine" # keep-awake menu (from the App Store)
+          ]
+          # The tailnet is the whole Mac's: King and the phone reach it only through it, so only
+          # the account that manages the system opens Tailscale, whose menu can sign the Mac out.
+          ++ lib.optional systemOwner "Tailscale"
+        )
     );
+
+  # macOS settings that belong to a person rather than the Mac, so every account set up from
+  # this repo gets them, including one on a Mac whose system another account manages. The
+  # system-wide ones (updates, Touch ID, the firewall) and the Dock's pinned apps stay in
+  # configuration.nix.
+  targets.darwin = {
+    defaults = {
+      NSGlobalDomain = {
+        AppleInterfaceStyle = "Dark";
+        KeyRepeat = 2; # fast key repeat
+        InitialKeyRepeat = 15; # short delay before repeat
+        _HIHideMenuBar = true; # auto-hide the menu bar
+        AppleShowAllExtensions = true;
+        # The alert sound: "Lilac", herdr's agent-needs-me chime (home/.config/herdr/sounds).
+        "com.apple.sound.beep.sound" = "${config.home.homeDirectory}/Library/Sounds/Lilac.aiff";
+        "com.apple.sound.beep.volume" = 0.532; # alerts at about half the output volume
+        NSQuitAlwaysKeepsWindows = false; # "Close windows when quitting an application"
+        AppleKeyboardUIMode = 2; # Tab moves between every control, not only text fields
+        AppleActionOnDoubleClick = "Minimize"; # double-clicking a title bar
+        AppleEnableSwipeNavigateWithScrolls = false; # no back and forward by two-finger swipe
+        "com.apple.trackpad.forceClick" = false;
+        "com.apple.trackpad.scaling" = 0.6875; # tracking speed
+      };
+      "com.apple.dock" = {
+        autohide = true;
+        orientation = "left";
+        tilesize = 44;
+        # No "recent apps" section: each agent browser that ran would leave a plain Chrome
+        # icon there. Running apps that aren't pinned still show while they run.
+        show-recents = false;
+        largesize = 128; # magnified icon size
+        magnification = false;
+        # No hot corners (1 is "no action"; macOS's default puts Quick Note bottom right).
+        wvous-tl-corner = 1;
+        wvous-tr-corner = 1;
+        wvous-bl-corner = 1;
+        wvous-br-corner = 1;
+        showAppExposeGestureEnabled = true;
+      };
+      # List view everywhere (search results too), the path bar and the preview pane, no
+      # desktop icons, View, Use Groups (⌃⌘0) by Date Added, and the Trash emptied of what
+      # has been in it for 30 days.
+      "com.apple.finder" = {
+        FXPreferredViewStyle = "Nlsv";
+        FXPreferredSearchViewStyle = "Nlsv";
+        FXPreferredGroupBy = "Date Added";
+        CreateDesktop = false;
+        ShowPathbar = true;
+        ShowPreviewPane = true;
+        FXRemoveOldTrashItems = true;
+      };
+      # Tap to click and a light click, for the built-in and the Bluetooth trackpad alike.
+      "com.apple.AppleMultitouchTrackpad" = trackpad;
+      "com.apple.driver.AppleBluetoothMultitouch.trackpad" = trackpad;
+      "com.apple.menuextra.clock".ShowSeconds = true;
+      "com.apple.screencapture".location = "${config.home.homeDirectory}/Downloads";
+      # Device security: the password is asked for the moment the screen locks (mac-check).
+      "com.apple.screensaver" = {
+        askForPassword = true;
+        askForPasswordDelay = 0;
+      };
+      # Stage Manager off, no margins around tiled windows, and the desktop's items hidden.
+      "com.apple.WindowManager" = {
+        GloballyEnabled = false;
+        EnableTiledWindowMargins = false;
+        HideDesktop = true;
+        AppWindowGroupingBehavior = true;
+        StandardHideWidgets = false;
+        StageManagerHideWidgets = false;
+      };
+      # A logout, restart or shutdown closes every window, and logging in opens none: no
+      # "Reopen windows when logging back in", and apps don't restore their windows either.
+      "com.apple.loginwindow" = {
+        TALLogoutSavesState = false;
+        LoginwindowLaunchesRelaunchApps = false;
+      };
+      # Maccy's settings are home.activation.maccy above: they live in its sandbox container.
+
+      # The menu bar's order is home.activation.menuBarOrder above. Siri, Bluetooth, Focus,
+      # Time Machine, AltTab and Hammerspoon stay out of it: all are reached by keyboard,
+      # Control Center or System Settings. (LuLu's icon is its own No Icon Mode setting: its
+      # system extension keeps the preferences and overwrites edits made from outside.)
+      "com.apple.controlcenter" = {
+        "NSStatusItem VisibleCC Bluetooth" = false;
+        "NSStatusItem VisibleCC FocusModes" = false;
+      };
+      "com.apple.Siri".StatusMenuVisible = false;
+      # Time Machine's item is both of these; SystemUIServer saves its own copy when it
+      # quits, so a change made by hand needs `killall -KILL SystemUIServer` to stick.
+      "com.apple.systemuiserver" = {
+        menuExtras = [ ];
+        "NSStatusItem VisibleCC com.apple.menuextra.TimeMachine" = false;
+      };
+      # AltTab keeps its settings as strings.
+      "com.lwouis.alt-tab-macos" = {
+        menubarIconShown = "false";
+        # The window under the pointer is the one ⌘Tab switches to on release.
+        mouseHoverEnabled = "true";
+      };
+      # Hammerspoon runs with no Dock or menu bar icon (its Time Machine item is its own).
+      "org.hammerspoon.Hammerspoon" = {
+        MJShowDockIconKey = false;
+        MJShowMenuIconKey = false;
+      };
+      # OverSight alerts on camera and microphone use without a menu bar icon, and ignores
+      # devices that turn off.
+      "com.objective-see.oversight" = {
+        noIconMode = true;
+        disableInactive = true;
+      };
+    };
+    # Bluetooth and Focus stay in Control Center, out of the menu bar (24 hides the icon).
+    currentHostDefaults."com.apple.controlcenter" = {
+      Bluetooth = 24;
+      FocusModes = 24;
+    };
+  };
+
+  # The Dock reads its settings only when it starts, so it restarts when a switch changed them.
+  home.activation.dockBefore = lib.hm.dag.entryBefore [ "setDarwinDefaults" ] ''
+    dockBefore=$(/usr/bin/defaults export com.apple.dock - 2>/dev/null | /sbin/md5 || true)
+  '';
+  home.activation.dockRestart = lib.hm.dag.entryAfter [ "setDarwinDefaults" ] ''
+    if [ "$(/usr/bin/defaults export com.apple.dock - 2>/dev/null | /sbin/md5 || true)" != "$dockBefore" ]; then
+      run /usr/bin/killall -u "$(id -un)" Dock || true
+    fi
+  '';
 
   fonts.fontconfig.enable = true;
   # The home-configuration.nix(5) man page. Building it warns on every rebuild (an
@@ -505,7 +651,7 @@ in
       };
       settings = {
         user = {
-          name = "SwiftlyNoah";
+          name = gitName;
           inherit email;
         };
         # Written by home/bin/github-setup from this Mac's own key.

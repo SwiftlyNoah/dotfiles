@@ -16,6 +16,30 @@ if [ "$(id -u)" -eq 0 ]; then
   exit 1
 fi
 
+# home.nix links live config (Neovim, WezTerm, herdr, Claude) through ~/.dotfiles. If that
+# path were a real directory, ln would put the link inside it, and every one of those
+# links would dangle without the build noticing.
+if [ -e ~/.dotfiles ] && [ ! -L ~/.dotfiles ]; then
+  echo "$HOME/.dotfiles exists and is not a symlink. Move it aside, then run this again." >&2
+  exit 1
+fi
+ln -sfn "$DIR" ~/.dotfiles
+
+# An account on a Mac whose system another account manages (a friend's account on my
+# Studio) applies only its home part, home.nix, as itself: no sudo, and Homebrew, the apps
+# and the system settings stay as that account's darwin switch made them. Its flake.nix
+# names it as `user` (bootstrap.sh sets that), which picks homeConfigurations.<user>.
+if ! "$DIR/home/bin/mac-system-owner" --me; then
+  me="$(id -un)"
+  if ! grep -qE "^[[:space:]]*user = \"$me\";" "$DIR/flake.nix"; then
+    echo "flake.nix doesn't name you ($me) as its user. Run ./bootstrap.sh, which sets it." >&2
+    exit 1
+  fi
+  echo "This Mac's system belongs to $("$DIR/home/bin/mac-system-owner"), so this applies only your home (home.nix)." >&2
+  exec "$(command -v nix)" run --inputs-from "path:$DIR" home-manager -- \
+    switch -b hm-bak --flake "path:$DIR#$me"
+fi
+
 # Without a terminal (an agent's shell, a script), sudo can't ask for Touch ID or a password,
 # so the switch would fail. Then this runs itself in a new WezTerm window, where sudo can ask,
 # and waits: its output shows here as it happens, and its exit code is this one's. The window
@@ -47,15 +71,6 @@ else echo; echo \"rebuild.sh failed (exit \$code). Press return to close.\"; rea
   rm -rf "$run"
   exit "$code"
 fi
-
-# home.nix links live config (Neovim, WezTerm, herdr, Claude) through ~/.dotfiles. If that
-# path were a real directory, ln would put the link inside it, and every one of those
-# links would dangle without the build noticing.
-if [ -e ~/.dotfiles ] && [ ! -L ~/.dotfiles ]; then
-  echo "$HOME/.dotfiles exists and is not a symlink. Move it aside, then run this again." >&2
-  exit 1
-fi
-ln -sfn "$DIR" ~/.dotfiles
 
 # Some tools build against the full Xcode app. Until it's installed (a new Mac), apply the
 # configuration without them, so one missing app can't stop the whole switch.

@@ -1,0 +1,24 @@
+#!/bin/zsh
+# Prints the account that manages this Mac's system (the darwin switch: Homebrew, the apps,
+# the macOS settings), or nothing on a Mac none manages yet: the primary user the current
+# nix-darwin generation was built for, which is the `user` in that account's flake.nix.
+#
+#   mac-system-owner          prints the account
+#   mac-system-owner --me     exits 0 when it is this account, or none manages it yet (the
+#                             first account to switch takes the system), 1 when another does
+#
+# Every account set up from this repo applies home.nix, but only the system owner runs the
+# darwin switch, upgrades Homebrew and removes shared things such as simulator runtimes.
+emulate -L zsh
+setopt no_unset
+
+owner=
+[[ -r /run/current-system/activate ]] &&
+  owner=$(/usr/bin/sed -n 's/^primaryUser=//p' /run/current-system/activate | /usr/bin/head -n 1)
+
+if [[ ${1:-} == --me ]]; then
+  [[ -z $owner || $owner == $(id -un) ]]
+else
+  [[ -n $owner ]] && print -r -- $owner
+  true
+fi

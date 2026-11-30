@@ -7,7 +7,7 @@
 # registers it the same way, so nothing secret has to travel between machines.
 emulate -L zsh
 setopt err_exit no_unset pipe_fail
-export PATH="/etc/profiles/per-user/$USER/bin:/opt/homebrew/bin:$PATH"
+export PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/opt/homebrew/bin:$PATH"
 
 readonly KEY="$HOME/.ssh/id_ed25519"
 readonly SIGNERS="$HOME/.ssh/allowed_signers"

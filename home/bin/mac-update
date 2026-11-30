@@ -14,7 +14,7 @@
 emulate -L zsh
 setopt err_exit no_unset pipe_fail
 export HOMEBREW_NO_ENV_HINTS=1
-export PATH="$HOME/.npm-global/bin:/etc/profiles/per-user/$USER/bin:/run/current-system/sw/bin:/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+export PATH="$HOME/.npm-global/bin:/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 # Global npm CLIs, always at their latest release. They move faster than nixpkgs does.
 readonly -a NPM_GLOBALS=(eas-cli firebase-tools vercel)
@@ -55,29 +55,35 @@ fi
 # 2. Package managers.
 before=$(versions)
 
-print -- "==> Homebrew"
-brew update --quiet
-export HOMEBREW_NO_AUTO_UPDATE=1 # just updated
-brew upgrade --formula
-# Homebrew upgrades even the casks that say they update themselves (1Password, VS Code,
-# Chrome) once the app on disk is behind, which Chrome always is here: its own updater isn't
-# installed. Every cask but Chrome goes the plain way.
-outdated=(${(f)"$(brew outdated --cask --quiet)"})
-casks=(${outdated:#google-chrome})
-(( $#casks )) && brew upgrade --cask $casks
-# Chrome is replaced with the shared browsers closed (agent-browser-pause): run from under
-# them, they lost every sign-in on 2026-11-18. With another Chrome open (mine, or a
-# script's), which nothing closes for it, it waits for a run without one, saying so.
+# Homebrew and its apps are the whole Mac's, so only the account that manages the system
+# upgrades them (home/bin/mac-system-owner); another account's run does its own npm and uv.
 chrome_note=
-if (( ${outdated[(Ie)google-chrome]} )); then
-  brew fetch --cask google-chrome # downloaded while everything still runs
-  print -- "==> Chrome (shared browsers closed)"
-  if "$REPO/home/bin/agent-browser-pause" brew upgrade --cask google-chrome; then
-    "$REPO/home/bin/agent-browser-doctor" --fix || chrome_note="Shared browsers after the Chrome upgrade: run agent-browser-doctor."
-  else
-    (( $? == 75 )) || exit 1
-    chrome_note="Chrome update waits: quit Chrome, then run mac-update --packages."
-    print -- $chrome_note
+if ! "$REPO/home/bin/mac-system-owner" --me; then
+  print -- "==> Homebrew: $("$REPO/home/bin/mac-system-owner")'s, upgraded from that account"
+else
+  print -- "==> Homebrew"
+  brew update --quiet
+  export HOMEBREW_NO_AUTO_UPDATE=1 # just updated
+  brew upgrade --formula
+  # Homebrew upgrades even the casks that say they update themselves (1Password, VS Code,
+  # Chrome) once the app on disk is behind, which Chrome always is here: its own updater isn't
+  # installed. Every cask but Chrome goes the plain way.
+  outdated=(${(f)"$(brew outdated --cask --quiet)"})
+  casks=(${outdated:#google-chrome})
+  (( $#casks )) && brew upgrade --cask $casks
+  # Chrome is replaced with the shared browsers closed (agent-browser-pause): run from under
+  # them, they lost every sign-in on 2026-11-18. With another Chrome open (mine, or a
+  # script's), which nothing closes for it, it waits for a run without one, saying so.
+  if (( ${outdated[(Ie)google-chrome]} )); then
+    brew fetch --cask google-chrome # downloaded while everything still runs
+    print -- "==> Chrome (shared browsers closed)"
+    if "$REPO/home/bin/agent-browser-pause" brew upgrade --cask google-chrome; then
+      "$REPO/home/bin/agent-browser-doctor" --fix || chrome_note="Shared browsers after the Chrome upgrade: run agent-browser-doctor."
+    else
+      (( $? == 75 )) || exit 1
+      chrome_note="Chrome update waits: quit Chrome, then run mac-update --packages."
+      print -- $chrome_note
+    fi
   fi
 fi
 

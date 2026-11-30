@@ -106,8 +106,11 @@ done
 if command -v xcrun >/dev/null; then
   # Simulators whose iOS version is no longer installed.
   (( dry_run )) || xcrun simctl delete unavailable 2>/dev/null
-  # Simulator runtimes no simulator uses, several GB each, except each platform's newest,
-  # so a new simulator never waits for a download.
+fi
+# Simulator runtimes no simulator uses, several GB each, except each platform's newest,
+# so a new simulator never waits for a download. Runtimes are the whole Mac's, and this sees
+# only this account's simulators, so only the account that manages the system removes them.
+if command -v xcrun >/dev/null && "${0:A:h}/mac-system-owner" --me; then
   devices=$(xcrun simctl list devices -j 2>/dev/null)
   xcrun simctl runtime list -j 2>/dev/null | jq -r --argjson devices "${devices:-"{}"}" '
     [to_entries[] | .value + {id: .key} | select(.state == "Ready" and .deletable)]

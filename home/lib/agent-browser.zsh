@@ -32,7 +32,7 @@ readonly AGENT_BROWSER_PAGES="${${(%):-%x}:A:h}/agent-browser-mcp/own-pages.mjs"
 
 # The node that home-manager installs: launchd and Hammerspoon start with a bare PATH.
 agent_browser_node() {
-  PATH="/etc/profiles/per-user/$USER/bin:$PATH" node "$@"
+  PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:$PATH" node "$@"
 }
 
 # Every browser's id, main first.
@@ -87,7 +87,7 @@ agent_browser_quit() {
   # starts the next Chrome right away, on the same profile, which must be left alone.
   local -a pids=(${(f)"$(pgrep -f -- "--user-data-dir=$PROFILE( |\$)")"})
   local -a left
-  PATH="/etc/profiles/per-user/$USER/bin:$PATH" node --input-type=module -e '
+  PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:$PATH" node --input-type=module -e '
     setTimeout(() => process.exit(0), 3000);
     const v = await (await fetch(`http://127.0.0.1:${process.argv[1]}/json/version`, { signal: AbortSignal.timeout(2000) })).json();
     const ws = new WebSocket(v.webSocketDebuggerUrl);
@@ -208,20 +208,25 @@ agent_browser_hold_pending() {
   [[ -n $(/usr/bin/find "$AGENT_BROWSER_HOLD_MARK" -mmin -15 2>/dev/null) ]]
 }
 
-# Every Chrome running from /Applications that isn't one of the shared browsers (mine, or a
-# script's throwaway one): one main process ID per line.
+# Every Chrome running from /Applications that isn't one of the shared browsers (mine, a
+# script's throwaway one, or any Chrome of another account on this Mac): one main process ID
+# per line, followed by its account's name when that is another account.
 agent_browser_other_chromes() {
   local -a profiles
-  local id pid cmd
+  local id pid owner cmd me=$(id -un)
   for id in ${(f)"$(agent_browser_ids)"}; do
     profiles+=("$HOME/.local/share/agent-browser${${id:#main}:+-$id}/profile")
   done
-  ps -axo pid=,command= | while read -r pid cmd; do
+  ps -axo pid=,user=,command= | while read -r pid owner cmd; do
     [[ $cmd == "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"( *|) ]] || continue
-    for id in $profiles; do
-      [[ $cmd == *"--user-data-dir=$id"( *|) ]] && continue 2
-    done
-    print -r -- $pid
+    if [[ $owner == $me ]]; then
+      for id in $profiles; do
+        [[ $cmd == *"--user-data-dir=$id"( *|) ]] && continue 2
+      done
+      print -r -- $pid
+    else
+      print -r -- "$pid, $owner's"
+    fi
   done
 }
 

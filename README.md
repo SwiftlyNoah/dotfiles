@@ -204,12 +204,16 @@ ignores. Moving to a new Mac brings it along with no copying. Without one, every
 on [`local.example.json`](local.example.json), and copying that to `local/config.json` is a
 fine way to start.
 
-- **`config.json`**: your shared browsers (`browsers`: each one's launcher name, port,
+- **`config.json`**: the name and email your commits are made as (`git`: `name` and `email`;
+  `null` leaves mine), your shared browsers (`browsers`: each one's launcher name, port,
   the `folders` whose sessions use it, `everySession` to give every session it too, as
   `<id>-browser`, and a `key` that opens it with `⌥`; `defaultBrowser` takes every other session), a `⌘⇧` key for each of your Chrome profiles
   (`chromeProfiles`: each a `key`, the Google account `email` it is signed in to, and the `name` `chrome-profiles` gives it), the repos `work-bootstrap` sets up (`workRepos`), a Claude settings
   file every session starts with (`claudeSettings`), your Claude account pool (`claudePool`:
-  its GitHub `repo` and your member `name` in it; leave it `null` for none), the dates `mac-update` leaves
+  its GitHub `repo` and your member `name` in it; leave it `null` for none), the permission mode
+  `cc` starts pool sessions in (`claudePermissionMode`, such as `"auto"`; `null` skips every
+  prompt, `-d`), whether to run Noah's Mac, the menu bar app (`menuBarApp`; its room and portal
+  are mine), the dates `mac-update` leaves
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), and the folders whose data must never leave this Mac,
@@ -365,6 +369,31 @@ of that:
 > is how much those accounts can do: give them the least access the work needs, and
 > two-step sign-in everywhere.
 
+## Two people, one Mac
+
+A friend can have their own account on a Mac this repo already runs, with all of this in it:
+the shell, `cc` and the pool, WezTerm and herdr, a shared browser of their own, and the macOS
+settings. They run the same bootstrap command in their own account, with their own GitHub
+sign-in and their own `dotfiles-local`.
+
+- **One account manages the system**: the one whose darwin switch built it (the primary user,
+  `home/bin/mac-system-owner`). Homebrew, the apps, the firewall and the Dock's pinned apps
+  are that account's. In any other account, `rebuild.sh` applies only `home.nix` (the
+  standalone `homeConfigurations.<user>` in `flake.nix`), as that person, with no sudo, so it
+  can never replace the system with another copy of the config. `mac-update` there upgrades
+  only that person's npm CLIs and Pythons, `mac-tidy` leaves the shared simulator runtimes
+  alone, and Tailscale isn't opened there, since its menu could sign the whole Mac out.
+- **New tools for everyone** go in `configuration.nix` from the system's account, as always.
+- **Each account's shared browser needs its own port** (`browsers` in its settings). The system
+  account's browsers can be driven by anything that reaches their port, so pf lets only that
+  account connect to them (`agent-browser-guard` in `configuration.nix`).
+- **Keep your home folder owner only** (`chmod 700 ~`): macOS makes it readable by every
+  account in `staff`. An admin account can still read everything with sudo, so give a friend a
+  Standard account unless they need to manage the Mac.
+- **Chrome is one app for the whole Mac**: the morning upgrade waits while another account's
+  Chrome runs (it says whose), since replacing it would cost that Chrome its sign-ins. A
+  friend logging out when they leave lets it go ahead.
+
 ## Make it yours
 
 Fork it, then:
@@ -398,8 +427,8 @@ Fork it, then:
 
 ```
 flake.nix                 inputs, my user and platform, mkMac, lint check, formatter
-configuration.nix         nix-darwin: macOS settings, security, firewall, Homebrew
-home.nix                  home-manager: packages, shell, git, live links, launchd jobs
+configuration.nix         nix-darwin: the Mac's own settings, security, firewall, Homebrew, the Dock's apps
+home.nix                  home-manager: your macOS settings, packages, shell, git, live links, launchd jobs
 bootstrap.sh              new Mac to done
 rebuild.sh                apply the config (the first time too)
 local.example.json        the format of your own settings (local/, ignored here)
@@ -413,7 +442,7 @@ home/
   .config/wezterm/        WezTerm
   .config/herdr/          herdr's config and chimes (its runtime files aren't tracked)
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
-  bin/                    mac-check, mac-update, github-setup, claude-setup,
+  bin/                    mac-check, mac-update, github-setup, claude-setup, mac-system-owner,
                           agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
                           agent-browser-doctor, work-bootstrap, vpn
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
