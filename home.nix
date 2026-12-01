@@ -635,8 +635,19 @@ in
 
         # Claude Code (`cc <session id>` resumes one): through the shared account pool, with
         # its saved defaults, when home/bin/claude-setup set one up; plain claude otherwise.
+        # A session started in a project that keeps an auto mode file (.claude/auto-mode.json in
+        # the folder or a parent) takes it with --settings: Claude Code reads autoMode only from
+        # user settings or a --settings file, never a project's own settings.
         cc() {
-          if (( $+commands[claude-pool] )); then claude-pool "$@"; else claude "$@"; fi
+          local dir=$PWD
+          local -a extra=()
+          if [[ $# -eq 0 || $1 == -* || $1 =~ '^[0-9a-f]{8}-' ]]; then
+            while [[ -n $dir && $dir != / ]]; do
+              if [[ -r $dir/.claude/auto-mode.json ]]; then extra=(--settings "$dir/.claude/auto-mode.json"); break; fi
+              dir=''${dir:h}
+            done
+          fi
+          if (( $+commands[claude-pool] )); then claude-pool "''${extra[@]}" "$@"; else claude "''${extra[@]}" "$@"; fi
         }
       '';
       shellAliases = {
