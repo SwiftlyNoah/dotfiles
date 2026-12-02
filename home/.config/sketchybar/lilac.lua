@@ -59,9 +59,9 @@ M.glyph = {
   hidden = "\u{F0209}", -- eye off
 }
 
--- The shapes: every pill is a translucent ground with a hairline edge, floating off the top.
+-- The shapes: every pill is a raised surface with a hairline edge, on the bar's base band.
 M.pill = {
-  color = M.c("base", 0.84),
+  color = M.c("surface", 0.9),
   border_color = M.c("high", 0.55),
   border_width = 1,
   corner_radius = 11,

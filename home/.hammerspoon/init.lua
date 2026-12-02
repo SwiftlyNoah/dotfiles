@@ -500,10 +500,10 @@ end)
 --   `hs -c 'BarPrivacy.push(true)'` when it starts, and stays private until it hears.
 -- - today.json and freshness.json are rewritten every noah-os tick: `noah_today` tells the bar
 --   at once instead of it reading them over and over.
--- - Windows stay below it: with the menu bar hidden, macOS lets them reach the top edge, under
---   the bar's pills. A window that does (opened, zoomed, dragged up) moves down to just below.
+-- - Windows stay below it: macOS keeps them below its own, shorter menu bar, which the bar
+--   covers. A window that reaches under the bar (opened, zoomed, dragged up) moves to just below.
 local barPath = "/etc/profiles/per-user/" .. os.getenv("USER") .. "/bin/sketchybar"
-local BAR_BOTTOM = 44 -- points from a screen's top: the bar's 4 pt gap and 38 pt height, and 2 more
+local BAR_BOTTOM = 42 -- points from a screen's top: the bar's 40 pt band, and 2 more
 local function barTrigger(args)
   if hs.fs.attributes(barPath) == nil then return end
   hs.task.new(barPath, nil, args):start()
@@ -620,9 +620,6 @@ BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
       function(window) hs.timer.doAfter(0.05, function() keepBelowBar(window) end) end)
   for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
 end, 1)
-
--- macOS's menu bar never shows under the bar: Edge Guard (apps/edge-guard) stops the pointer
--- short of the top edge where mouse events enter the window server, which a tap here can't do.
 
 -- This file is a live link into the dotfiles repo: watch the real file, and reload on a save.
 ConfigWatcher = hs.pathwatcher.new(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"), hs.reload):start()

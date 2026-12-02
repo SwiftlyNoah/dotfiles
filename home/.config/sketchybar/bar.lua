@@ -1,19 +1,20 @@
--- The bar itself is invisible: only its pills draw, floating a few points below the top edge,
--- over the menu bar macOS keeps hidden until the pointer touches the top.
+-- The bar is a solid Lilac Moon band drawn above everything, macOS's menu bar included: that
+-- menu bar never hides (home.nix), so it never slides down, and the band covers it whole, so it
+-- is never seen or clicked. The pills sit on the band.
 local L = require("lilac")
 
 sbar.bar({
   position = "top",
-  height = 38,
-  y_offset = 4,
+  height = 40,
+  y_offset = 0,
   margin = 10,
   padding_left = 0,
   padding_right = 0,
-  color = 0x00000000,
+  color = L.c("base"),
   border_width = 0,
   shadow = false,
   sticky = true,
-  topmost = "window",
+  topmost = "on",
   font_smoothing = true,
   notch_width = 200, -- a 14" or 16" MacBook Pro's notch, with room either side
 })

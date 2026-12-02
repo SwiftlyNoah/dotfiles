@@ -117,8 +117,8 @@ in
   };
 
   # The Lilac Moon bar: SketchyBar, configured in Lua (home/.config/sketchybar, linked live
-  # above), started at login and kept running. Its pills float over the menu bar, which macOS
-  # keeps hidden (_HIHideMenuBar). The app font's icon map sits beside its config, where
+  # above), started at login and kept running. It's drawn over the menu bar, which macOS never
+  # hides (_HIHideMenuBar), so the menu bar is never seen. The app font's icon map sits beside its config, where
   # items/front_app.lua finds it.
   programs.sketchybar = {
     enable = true;
@@ -142,13 +142,6 @@ in
   # Noah's Mac, the menu bar app (apps/noahs-mac), built from source when it changed and
   # installed to ~/Applications before its launch agent loads. Off with `"menuBarApp": false`
   # in your own settings (its room and portal are mine).
-  # Edge Guard (apps/edge-guard): the pointer stops short of the top edge, so macOS's menu bar
-  # never shows under the Lilac Moon bar. Built only when its source changes, since macOS ties
-  # its Accessibility permission to the build.
-  home.activation.edgeGuard = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
-    run ${config.home.homeDirectory}/.dotfiles/apps/edge-guard/build.sh
-  '';
-
   home.activation.noahsMac = lib.mkIf menuBarApp (
     lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
       run ${config.home.homeDirectory}/.dotfiles/apps/noahs-mac/build.sh
@@ -422,21 +415,6 @@ in
           }) localConfig.browsers
         )
       )
-    // {
-      # Edge Guard, from login on, started again whenever it stops.
-      edge-guard = {
-        enable = true;
-        config = {
-          ProgramArguments = [
-            "${config.home.homeDirectory}/Applications/Edge Guard.app/Contents/MacOS/EdgeGuard"
-          ];
-          RunAtLoad = true;
-          KeepAlive = true;
-          ProcessType = "Interactive";
-          StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/edge-guard.log";
-        };
-      };
-    }
     // lib.optionalAttrs menuBarApp {
       # Noah's Mac, the menu bar app, from login on. Quit from its menu stays quit until the
       # next login; a crash starts it again.
@@ -504,7 +482,9 @@ in
         AppleInterfaceStyle = "Dark";
         KeyRepeat = 2; # fast key repeat
         InitialKeyRepeat = 15; # short delay before repeat
-        _HIHideMenuBar = true; # auto-hide the menu bar
+        # The menu bar never hides, so it can never slide down: the Lilac Moon bar
+        # (home/.config/sketchybar) is drawn over it, a solid band that covers it whole.
+        _HIHideMenuBar = false;
         AppleShowAllExtensions = true;
         # The alert sound: "Lilac", herdr's agent-needs-me chime (home/.config/herdr/sounds).
         "com.apple.sound.beep.sound" = "${config.home.homeDirectory}/Library/Sounds/Lilac.aiff";
