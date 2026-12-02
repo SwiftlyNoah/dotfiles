@@ -640,6 +640,34 @@ end
 drawFrames()
 BarFrameScreens = hs.screen.watcher.new(function() hs.timer.doAfter(1, drawFrames) end):start()
 
+-- The bar's watchdog. SketchyBar has once lost its windows while it kept running (2026-12-02),
+-- leaving no bar and nothing to say why. Every 10 seconds this looks for the band itself, a
+-- full-width window at the top of the main screen; missing twice in a row, the bar restarts.
+local barMissing = 0
+local function bandShowing()
+  local screen = hs.screen.primaryScreen()
+  if not screen then return true end
+  local width = screen:fullFrame().w
+  for _, w in ipairs(hs.window.list(true) or {}) do
+    local b = w.kCGWindowBounds
+    if (w.kCGWindowOwnerName or ""):find("sketchybar", 1, true) and b and b.Y == 0 and b.Width >= width - 1 then
+      return true
+    end
+  end
+  return false
+end
+BarWatchdog = hs.timer.doEvery(10, function()
+  if hs.fs.attributes(barPath) == nil then return end
+  if bandShowing() then barMissing = 0 return end
+  barMissing = barMissing + 1
+  if barMissing >= 2 then
+    barMissing = 0
+    print("bar: the band was missing; restarting SketchyBar")
+    hs.task.new("/bin/launchctl", nil,
+      { "kickstart", "-k", "gui/" .. hs.execute("/usr/bin/id -u"):gsub("%s+", "") .. "/org.nix-community.home.sketchybar" }):start()
+  end
+end)
+
 local function keepBelowBar(window)
   if not window or not window:isStandard() or window:isFullScreen() then return end
   local screen = window:screen()
