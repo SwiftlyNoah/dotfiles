@@ -38,6 +38,7 @@ sbar.default({
     background = L.popup,
     blur_radius = 40,
     y_offset = 6,
+    height = 28, -- each row's height; without it a row is as tall as the bar
   },
   padding_left = 0,
   padding_right = 0,

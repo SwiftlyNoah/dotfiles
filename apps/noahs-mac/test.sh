@@ -16,7 +16,7 @@ swiftc -parse-as-library -swift-version 6 -warnings-as-errors -target "$target" 
 
 # The room's model and CLI client with the tests, without AppKit.
 swiftc -parse-as-library -swift-version 6 -warnings-as-errors -target "$target" \
-  -o "$stage/room-tests" "$here/Sources/Room.swift" "$here/Sources/RoomCLI.swift" "$here"/Tests/*.swift
+  -o "$stage/room-tests" "$here/Sources/Room.swift" "$here/Sources/RoomCLI.swift" "$here/Sources/RoomLinks.swift" "$here"/Tests/*.swift
 
 # The remote tests' host: a home whose noah-os is the fake, reached through Tests/fake-ssh.
 mkdir -p "$stage/ssh-home/coding/noah-os/bin" "$stage/empty-home"

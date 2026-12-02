@@ -34,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    // The bar draws the moon and the menu; this item would only sit under it.
+    statusItem.isVisible = Bar.sketchybar == nil
     let menu = NSMenu()
     menu.delegate = self
     menu.autoenablesItems = false
@@ -43,6 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     portal.onChange = { [weak self] in
       self?.updatePortalLines()
       self?.refreshRoomItems()
+      self?.publishMenu()
     }
     portal.refresh()
 
@@ -52,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       registerHotkeys()
       updateIcon()
       refreshRoomItems()
+      publishMenu()
     }
     room.start()
     Termination.onSignal { AppDelegate.shared?.room.stop() }
@@ -59,7 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // The icon follows AirDrop's real state, which can change without this app (the guard
     // job closing a window when it ends).
     Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
-      MainActor.assumeIsolated { AppDelegate.shared?.updateIcon() }
+      MainActor.assumeIsolated {
+        AppDelegate.shared?.updateIcon()
+        AppDelegate.shared?.publishMenu()
+      }
     }
     Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
       MainActor.assumeIsolated { AppDelegate.shared?.portal.refresh() }
@@ -82,8 +89,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem.menu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
       case "portal":
         openPortal()
+      case "copy-link":
+        copyPortalLink()
       case "moon":
         updateIcon(force: true)
+        publishMenu(force: true)
+      case "room":
+        if let value = query(url, "do"), let action = RoomAction(value: value), room.state.cliExists { run(action) }
+      case "airdrop":
+        if let minutes = query(url, "minutes").flatMap(Int.init) {
+          report(minutes > 0 ? AirDrop.turnOn(minutes: minutes) : AirDrop.turnOff())
+          DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.updateIcon()
+            self?.publishMenu()
+          }
+        }
+      case "wallpaper":
+        if let frame = query(url, "frame") {
+          if frame == "sun" {
+            report(Wallpaper.followSun())
+          } else if let i = Int(frame), Wallpaper.frames.indices.contains(i) {
+            report(Wallpaper.hold(frame: i))
+          }
+          DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.publishMenu() }
+        }
       default:
         break
       }
@@ -178,6 +207,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     menu.addItem(.separator())
     menu.addItem(action("Quit Noah's Mac", #selector(quit), key: "q"))
+  }
+
+  private func query(_ url: URL, _ name: String) -> String? {
+    URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
+  }
+
+  /// The menu for the bar (MenuExport.swift), written only when it changed unless `force`.
+  fileprivate func publishMenu(force: Bool = false) {
+    guard Bar.sketchybar != nil else { return }
+    let model = RoomMenu.build(room.state, now: .now, pageAvailable: roomPage != nil)
+    let rows = MenuExport.roomRows(model, dots: roomScenes?.dots) + MenuExport.otherRows(portal: portal.status)
+    MenuExport.publish(rows, force: force)
   }
 
   private func updatePortalLines() {

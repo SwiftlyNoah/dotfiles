@@ -906,6 +906,22 @@ final class Tester {
       f.stop()
     }
 
+    await test("every room action survives its noahsmac:// link") {
+      let actions: [RoomAction] = [
+        .scene("focus"), .scene("lilac-moon"), .roomOff, .leaving, .bed, .pause, .resume,
+        .wakeLights(true), .wakeLights(false), .wakeTime("06:45", tomorrow: false),
+        .wakeTime("05:30", tomorrow: true), .wakeTime(nil, tomorrow: false), .keyboardMode("press"),
+        .keyboardBrightness(75), .openPage,
+      ]
+      for action in actions {
+        let item = URLComponents(string: action.link)?.queryItems?.first { $0.name == "do" }
+        equal(item?.value.flatMap(RoomAction.init(value:)), action)
+      }
+      expect(RoomAction(value: "scene:") == nil, "a scene with no name is no action")
+      expect(RoomAction(value: "keyboard-brightness:loud") == nil, "a brightness must be a number")
+      expect(RoomAction(value: "rm -rf") == nil, "anything else is no action")
+    }
+
     await test("stopping ends the watch child") {
       set("watch-hold", "30")
       let f = feed()
