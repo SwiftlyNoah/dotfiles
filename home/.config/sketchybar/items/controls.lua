@@ -1,0 +1,146 @@
+-- Controls: what Control Center did, in Lilac Moon, with no permission to grant. A click opens:
+--   a volume slider (click the speaker to mute), the sound outputs (the one playing marked),
+--   Bluetooth on or off, and System Settings.
+-- The rest of Control Center stays a ⌥ push to the top edge away.
+local L = require("lilac")
+local U = require("util")
+
+local G = {
+  tune = "\u{F062E}",
+  check = "\u{F012C}",
+  speaker = "\u{F04C3}",
+  bluetooth = "\u{F00AF}",
+  bluetooth_off = "\u{F00B2}",
+  settings = "\u{F0493}",
+  volume_off = L.glyph.volume_off,
+  volume_low = L.glyph.volume_low,
+  volume_mid = L.glyph.volume_mid,
+  volume_high = L.glyph.volume_high,
+}
+local OUTPUTS = 4
+
+local controls = sbar.add("item", "controls", {
+  position = "right",
+  icon = { string = G.tune, color = L.c("iris"), padding_left = 11, padding_right = 11 },
+  label = { drawing = false },
+  background = L.pill,
+  padding_left = L.gap,
+  padding_right = L.gap,
+  popup = { align = "right" },
+})
+
+local function row(name, opts)
+  opts.position = "popup." .. controls.name
+  opts.background = opts.background or { height = 28 }
+  opts.icon = opts.icon or {}
+  opts.icon.padding_left = opts.icon.padding_left or 14
+  opts.icon.width = opts.icon.width or 30
+  opts.label = opts.label or {}
+  opts.label.font = opts.label.font or L.text(13.0, "Regular")
+  opts.label.padding_right = opts.label.padding_right or 16
+  return sbar.add("item", "controls." .. name, opts)
+end
+
+-- Sound: a header with the level, the slider, then the outputs.
+local sound = row("sound", {
+  icon = { string = G.volume_mid, color = L.c("iris") },
+  label = { string = "Sound", color = L.c("bright"), font = L.text(13.0, "SemiBold") },
+  click_script = "osascript -e 'set volume output muted (not output muted of (get volume settings))'",
+})
+
+local slider = sbar.add("slider", "controls.volume", 220, {
+  position = "popup." .. controls.name,
+  slider = {
+    highlight_color = L.c("iris"),
+    background = { height = 6, corner_radius = 3, color = L.c("overlay") },
+    knob = { string = "\u{F09DE}", font = L.text(16.0), color = L.c("bright") },
+  },
+  background = { height = 28, color = 0x00000000 },
+  padding_left = 14,
+  padding_right = 16,
+})
+
+local outputs = {}
+for i = 1, OUTPUTS do
+  outputs[i] = row("output." .. i, {
+    drawing = false,
+    icon = { string = "", color = L.c("foam") },
+    label = { color = L.c("text") },
+  })
+end
+
+local bluetooth = row("bluetooth", {
+  icon = { string = G.bluetooth, color = L.c("foam") },
+  label = { string = "Bluetooth", color = L.c("text") },
+  click_script = "blueutil --power toggle; sketchybar --trigger noah_controls",
+})
+
+row("settings", {
+  icon = { string = G.settings, color = L.c("subtle") },
+  label = { string = "System Settings…", color = L.c("subtle") },
+  click_script = "open -b com.apple.systempreferences; sketchybar --set controls popup.drawing=off",
+})
+
+sbar.add("event", "noah_controls")
+
+local function volume_glyph(v, muted)
+  if muted or v == 0 then return G.volume_off end
+  return v < 34 and G.volume_low or v < 67 and G.volume_mid or G.volume_high
+end
+
+local function refresh()
+  sbar.exec("osascript -e 'set s to get volume settings' -e 'return (output volume of s as text) & \" \" & (output muted of s as text)'",
+    function(out)
+      local v, m = tostring(out or ""):match("(%d+)%s+(%a+)")
+      v = tonumber(v) or 0
+      local muted = m == "true"
+      sound:set({ icon = { string = volume_glyph(v, muted), color = muted and L.c("muted") or L.c("iris") },
+                  label = { string = muted and "Sound · muted" or ("Sound · " .. v .. "%") } })
+      slider:set({ slider = { percentage = v, highlight_color = muted and L.c("muted") or L.c("iris") } })
+    end)
+  -- A plain first line keeps the output text: SbarLua hands back output that parses as JSON as a
+  -- table instead.
+  sbar.exec("echo outputs; SwitchAudioSource -c -t output -f json 2>/dev/null; echo '--'; "
+    .. "SwitchAudioSource -a -t output -f json 2>/dev/null",
+    function(out)
+      local text = tostring(out or "")
+      local current = text:match('"name":%s*"(.-)"')
+      local list = {}
+      for line in (text:match("%-%-\n(.*)$") or ""):gmatch("[^\n]+") do
+        local name = line:match('"name":%s*"(.-)"')
+        if name then list[#list + 1] = name end
+      end
+      for i = 1, OUTPUTS do
+        local name = list[i]
+        if name then
+          local on = name == current
+          outputs[i]:set({
+            drawing = true,
+            icon = { string = on and G.check or G.speaker, color = on and L.c("foam") or L.c("muted") },
+            label = { string = name, color = on and L.c("bright") or L.c("text") },
+            click_script = "SwitchAudioSource -t output -s " .. U.quote(name)
+              .. " >/dev/null; sketchybar --trigger noah_controls",
+          })
+        else
+          outputs[i]:set({ drawing = false })
+        end
+      end
+    end)
+  sbar.exec("blueutil --power 2>/dev/null", function(out)
+    local on = tostring(out or ""):match("^1") ~= nil
+    bluetooth:set({ icon = { string = on and G.bluetooth or G.bluetooth_off, color = on and L.c("foam") or L.c("muted") },
+                    label = { string = on and "Bluetooth · on" or "Bluetooth · off" } })
+  end)
+end
+
+slider:subscribe("mouse.clicked", function(env)
+  local p = tonumber(env.PERCENTAGE)
+  if p then sbar.exec("osascript -e 'set volume output volume " .. math.floor(p) .. "'") end
+end)
+
+controls:subscribe("mouse.clicked", function()
+  refresh()
+  controls:set({ popup = { drawing = "toggle" } })
+end)
+controls:subscribe("mouse.exited.global", function() controls:set({ popup = { drawing = false } }) end)
+controls:subscribe({ "volume_change", "noah_controls" }, refresh)

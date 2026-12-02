@@ -61,8 +61,9 @@ to the chimes.
   floating over the top edge. The moon (Noah's Mac's, with its menu on a click) and any Focus,
   the Spaces as colored chips and the app in front; in the middle, what's on now or next from my
   day and the urgent concerns (hover for the rest); then alerts, headphones, the VPN, Time
-  Machine and anything else only while it has something to say, the account pool, the Studio's
-  CPU and memory pressure, and the clock with seconds. It shows names and titles only while
+  Machine and anything else only while it has something to say, the account pool (Noah's Pool's
+  panel on a click), the Studio's CPU and memory pressure, Controls (volume, sound output,
+  Bluetooth) and the clock with seconds. It shows names and titles only while
   nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
   macOS's own menu bar and Dock never appear: Hammerspoon keeps windows below the bar and stops
   the pointer short of the top edge unless ⌥ is held, for the app menus, and ⌥⌘D brings the

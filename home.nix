@@ -126,7 +126,8 @@ in
     sbarLuaPackage = pkgs.sbarlua;
     extraPackages = [
       pkgs.jq
-      pkgs.blueutil # the headphones pill
+      pkgs.blueutil # the headphones pill and Controls' Bluetooth
+      pkgs.switchaudio-osx # Controls' sound outputs
     ];
   };
   xdg.configFile."sketchybar-app-font/icon_map.lua".source =
