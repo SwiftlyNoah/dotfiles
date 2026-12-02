@@ -142,6 +142,13 @@ in
   # Noah's Mac, the menu bar app (apps/noahs-mac), built from source when it changed and
   # installed to ~/Applications before its launch agent loads. Off with `"menuBarApp": false`
   # in your own settings (its room and portal are mine).
+  # Edge Guard (apps/edge-guard): the pointer stops short of the top edge, so macOS's menu bar
+  # never shows under the Lilac Moon bar. Built only when its source changes, since macOS ties
+  # its Accessibility permission to the build.
+  home.activation.edgeGuard = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+    run ${config.home.homeDirectory}/.dotfiles/apps/edge-guard/build.sh
+  '';
+
   home.activation.noahsMac = lib.mkIf menuBarApp (
     lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
       run ${config.home.homeDirectory}/.dotfiles/apps/noahs-mac/build.sh
@@ -415,6 +422,21 @@ in
           }) localConfig.browsers
         )
       )
+    // {
+      # Edge Guard, from login on, started again whenever it stops.
+      edge-guard = {
+        enable = true;
+        config = {
+          ProgramArguments = [
+            "${config.home.homeDirectory}/Applications/Edge Guard.app/Contents/MacOS/EdgeGuard"
+          ];
+          RunAtLoad = true;
+          KeepAlive = true;
+          ProcessType = "Interactive";
+          StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/edge-guard.log";
+        };
+      };
+    }
     // lib.optionalAttrs menuBarApp {
       # Noah's Mac, the menu bar app, from login on. Quit from its menu stays quit until the
       # next login; a crash starts it again.

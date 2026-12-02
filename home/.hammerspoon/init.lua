@@ -621,49 +621,8 @@ BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
   for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
 end, 1)
 
--- The bar replaces macOS's menu bar for good: the pointer stops one point short of a screen's
--- top edge, where macOS would slide its own bar down over the pills, so it never shows. The app
--- menus are a keystroke away: ⌘⇧/ searches every command, ⌃F2 opens them. Only where no other
--- display sits above, so the pointer still crosses to one stacked on top.
-BarTopEdges = {}
-local topEdges = BarTopEdges
-local function measureTopEdges()
-  for i = #topEdges, 1, -1 do topEdges[i] = nil end
-  local screens = hs.screen.allScreens()
-  for _, s in ipairs(screens) do
-    local f = s:fullFrame()
-    local covered = false
-    for _, o in ipairs(screens) do
-      local g = o:fullFrame()
-      if o ~= s and g.y + g.h <= f.y + 1 and g.y + g.h >= f.y - 1 and g.x < f.x + f.w and g.x + g.w > f.x then
-        covered = true
-      end
-    end
-    if not covered then topEdges[#topEdges + 1] = { x = f.x, w = f.w, y = f.y } end
-  end
-end
-measureTopEdges()
-BarTopEdgeScreens = hs.screen.watcher.new(measureTopEdges):start()
-local moveTypes = { hs.eventtap.event.types.mouseMoved, hs.eventtap.event.types.leftMouseDragged,
-  hs.eventtap.event.types.rightMouseDragged, hs.eventtap.event.types.otherMouseDragged }
-BarTopEdge = hs.eventtap.new(moveTypes, function(event)
-  local p = event:location()
-  for _, e in ipairs(topEdges) do
-    if p.x >= e.x and p.x < e.x + e.w and p.y < e.y + 1 then
-      local held = { x = p.x, y = e.y + 1 }
-      event:location(held)
-      hs.mouse.absolutePosition(held)
-      return false
-    end
-  end
-  return false
-end)
-if hs.fs.attributes(barPath) then BarTopEdge:start() end
--- macOS turns a tap off if it ever answers too slowly (or for a password field's secure
--- input): turn it back on within a second.
-BarTopEdgeTimer = hs.timer.doEvery(1, function()
-  if hs.fs.attributes(barPath) and not BarTopEdge:isEnabled() then BarTopEdge:start() end
-end)
+-- macOS's menu bar never shows under the bar: Edge Guard (apps/edge-guard) stops the pointer
+-- short of the top edge where mouse events enter the window server, which a tap here can't do.
 
 -- This file is a live link into the dotfiles repo: watch the real file, and reload on a save.
 ConfigWatcher = hs.pathwatcher.new(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"), hs.reload):start()

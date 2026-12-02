@@ -65,8 +65,9 @@ to the chimes.
   panel on a click), the Studio's CPU and memory pressure, Controls (volume, sound output,
   Bluetooth) and the clock with seconds. It shows names and titles only while
   nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
-  macOS's own menu bar and Dock never appear: Hammerspoon keeps windows below the bar and stops
-  the pointer short of the top edge (the app menus are ⌘⇧/ and ⌃F2 away), and ⌥⌘D brings the
+  macOS's own menu bar and Dock never appear: Hammerspoon keeps windows below the bar,
+  [`apps/edge-guard`](apps/edge-guard) stops the pointer short of the top edge even on a fast
+  flick (the app menus are ⌘⇧/ and ⌃F2 away), and ⌥⌘D brings the
   Dock back. On a MacBook the middle sits beside the notch.
 - **One sound for "something needs me":** "Lilac", two soft falling marimba notes, both
   when an agent has a question and as the Mac's alert.
