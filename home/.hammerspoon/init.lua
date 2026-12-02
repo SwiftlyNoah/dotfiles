@@ -500,10 +500,8 @@ end)
 --   `hs -c 'BarPrivacy.push(true)'` when it starts, and stays private until it hears.
 -- - today.json and freshness.json are rewritten every noah-os tick: `noah_today` tells the bar
 --   at once instead of it reading them over and over.
--- - Windows stay below it: macOS keeps them below its own, shorter menu bar, which the bar
---   covers. A window that reaches under the bar (opened, zoomed, dragged up) moves to just below.
+-- - The frame and the windows inside it: see drawFrames and keepBelowBar below.
 local barPath = "/etc/profiles/per-user/" .. os.getenv("USER") .. "/bin/sketchybar"
-local BAR_BOTTOM = 42 -- points from a screen's top: the bar's 40 pt band, and 2 more
 local function barTrigger(args)
   if hs.fs.attributes(barPath) == nil then return end
   hs.task.new(barPath, nil, args):start()
@@ -603,15 +601,58 @@ if hs.fs.attributes(systemDir) then
   end):start()
 end
 
+-- The frame: the bar's band continues down the sides and along the bottom of every screen as a
+-- thin Lilac Moon border in the band's own translucent color, with rounded inner corners, so the
+-- desktop sits inside one frame instead of under a strip. Drawn click-through above windows,
+-- which stay inside it.
+local FRAME = { top = 40, side = 8, radius = 16, gap = 2 }
+local function frameColor()
+  local ok, palette = pcall(hs.json.read, HOME .. "/.dotfiles/palette.json")
+  local hex = ok and palette and palette.moon and palette.moon.base or "#1f1d30"
+  return { hex = hex, alpha = 0.66 } -- the band's color (home/.config/sketchybar/bar.lua)
+end
+BarFrames = {}
+local function drawFrames()
+  for _, c in ipairs(BarFrames) do c:delete() end
+  BarFrames = {}
+  if hs.fs.attributes(barPath) == nil then return end
+  local color = frameColor()
+  for _, screen in ipairs(hs.screen.allScreens()) do
+    local f = screen:fullFrame()
+    local c = hs.canvas.new(f)
+    c:level(hs.canvas.windowLevels.status)
+    c:behavior({ "canJoinAllSpaces", "stationary" })
+    c:appendElements(
+      { type = "rectangle", action = "fill", fillColor = color },
+      -- The band itself is the bar's: leave its strip to it.
+      { type = "rectangle", action = "fill", compositeRule = "clear",
+        frame = { x = 0, y = 0, w = f.w, h = FRAME.top } },
+      { type = "rectangle", action = "fill", compositeRule = "clear",
+        roundedRectRadii = { xRadius = FRAME.radius, yRadius = FRAME.radius },
+        frame = { x = FRAME.side, y = FRAME.top, w = f.w - 2 * FRAME.side, h = f.h - FRAME.top - FRAME.side } }
+    )
+    c:show()
+    BarFrames[#BarFrames + 1] = c
+  end
+end
+drawFrames()
+BarFrameScreens = hs.screen.watcher.new(function() hs.timer.doAfter(1, drawFrames) end):start()
+
 local function keepBelowBar(window)
   if not window or not window:isStandard() or window:isFullScreen() then return end
   local screen = window:screen()
   if not screen then return end
   local full, frame = screen:fullFrame(), window:frame()
-  local top = full.y + BAR_BOTTOM
-  if frame.y >= top - 0.5 then return end
-  local bottom = math.min(frame.y + frame.h, full.y + full.h)
-  window:setFrame(hs.geometry.rect(frame.x, top, frame.w, math.max(200, bottom - top)), 0)
+  local inner = hs.geometry.rect(full.x + FRAME.side + FRAME.gap, full.y + FRAME.top + FRAME.gap,
+    full.w - 2 * (FRAME.side + FRAME.gap), full.h - FRAME.top - FRAME.side - 2 * FRAME.gap)
+  local x = math.max(frame.x, inner.x)
+  local y = math.max(frame.y, inner.y)
+  local right = math.min(frame.x + frame.w, inner.x + inner.w)
+  local bottom = math.min(frame.y + frame.h, inner.y + inner.h)
+  local fixed = hs.geometry.rect(x, y, math.max(300, right - x), math.max(200, bottom - y))
+  if math.abs(fixed.x - frame.x) + math.abs(fixed.y - frame.y) + math.abs(fixed.w - frame.w) + math.abs(fixed.h - frame.h) > 1 then
+    window:setFrame(fixed, 0)
+  end
 end
 BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
   if hs.fs.attributes(barPath) == nil then return end

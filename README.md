@@ -57,8 +57,9 @@ to the chimes.
   `roomHost` in my settings, over ssh. `test.sh` builds it without installing it and runs the
   room's tests against a fake `noah` (and a fake `ssh`).
 - **A bar of my own in place of the menu bar** ([`home/.config/sketchybar`](home/.config/sketchybar),
-  [SketchyBar](https://github.com/FelixKratz/SketchyBar) in Lua): translucent Lilac Moon pills
-  floating over the top edge. The moon (Noah's Mac's, with its menu on a click) and any Focus,
+  [SketchyBar](https://github.com/FelixKratz/SketchyBar) in Lua): a translucent, blurred Lilac
+  Moon band across the top that runs on around the screen as a thin frame with rounded inner
+  corners, so the desktop sits inside it, with pills on the band. The moon (Noah's Mac's, with its menu on a click) and any Focus,
   the Spaces as colored chips and the app in front; in the middle, what's on now or next from my
   day and the urgent concerns (hover for the rest); then alerts, headphones, the VPN, Time
   Machine and anything else only while it has something to say, the account pool (Noah's Pool's

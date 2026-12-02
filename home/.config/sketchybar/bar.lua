@@ -1,16 +1,22 @@
--- The bar is a solid Lilac Moon band drawn above everything, macOS's menu bar included: that
--- menu bar never hides (home.nix), so it never slides down, and the band covers it whole, so it
--- is never seen or clicked. The pills sit on the band.
+-- The bar is a Lilac Moon band across the whole top edge, drawn above everything, macOS's menu
+-- bar included: that menu bar never hides (home.nix), so it never slides down, and the band
+-- covers it, so it is never seen or clicked. The pills sit on the band, and the band runs on
+-- around the screen as a frame (Hammerspoon).
 local L = require("lilac")
 
 sbar.bar({
   position = "top",
   height = 40,
   y_offset = 0,
-  margin = 10,
+  margin = 0,
+  corner_radius = 0,
   padding_left = 0,
   padding_right = 0,
-  color = L.c("base"),
+  -- Translucent and blurred, like WezTerm: the wallpaper's lilac glows through, and the blur
+  -- leaves nothing of the menu bar under it to read. Hammerspoon carries the same color down the
+  -- screen's sides and bottom as a frame (drawFrames in home/.hammerspoon/init.lua).
+  color = L.c("base", 0.66),
+  blur_radius = 60,
   border_width = 0,
   shadow = false,
   sticky = true,
