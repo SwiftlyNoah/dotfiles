@@ -1,7 +1,8 @@
 -- The Claude pool: the account this Mac's sessions are on and how much of its 5-hour window is
 -- spent, in the status line's colors (foam, then gold, then rose as it fills). Its name shows,
 -- in gold, only once the sessions have moved to a teammate's. Sessions waiting at a dialog show
--- as a gold count. A click opens Noah's Pool's own panel; hover for every lane's room.
+-- as a gold count. A click opens Noah's Pool's own panel (and closes this one); hover for
+-- every lane's room.
 --
 -- Noah's Pool sends `noah_pool` whenever a value changes (claude-pool docs/menubar.md, "A bar in
 -- place of the menu bar"): ACCOUNT, PCT, MOVED, STATE, SESSIONS, NEEDS, RESETS. Until an app
@@ -27,7 +28,6 @@ local pool = sbar.add("item", "pool", {
   background = L.pill,
   padding_left = L.gap,
   padding_right = L.gap,
-  click_script = "open 'noahspool://menu'",
   popup = { align = "right" },
 })
 
@@ -120,8 +120,23 @@ local function lanes()
   end)
 end
 
-pool:subscribe("mouse.entered", function() lanes(); pool:set({ popup = { drawing = true } }) end)
-pool:subscribe({ "mouse.exited", "mouse.exited.global" }, function() pool:set({ popup = { drawing = false } }) end)
+-- A click opens Noah's Pool's own panel and closes this popup, which stays closed until the
+-- pointer leaves, so the two never show at once.
+local clicked = false
+pool:subscribe("mouse.clicked", function()
+  clicked = true
+  pool:set({ popup = { drawing = false } })
+  sbar.exec("open 'noahspool://menu'")
+end)
+pool:subscribe("mouse.entered", function()
+  if clicked then return end
+  lanes()
+  pool:set({ popup = { drawing = true } })
+end)
+pool:subscribe({ "mouse.exited", "mouse.exited.global" }, function()
+  clicked = false
+  pool:set({ popup = { drawing = false } })
+end)
 
 -- Ask Noah's Pool for its state now; an older app ignores this and the backstop answers.
 sbar.exec("open -g 'noahspool://pool' 2>/dev/null")

@@ -1,7 +1,7 @@
 -- Controls: what Control Center did, in Lilac Moon, with no permission to grant. A click opens:
 --   a volume slider (click the speaker to mute), the sound outputs (the one playing marked),
 --   Bluetooth on or off, and System Settings.
--- The rest of Control Center stays a ⌥ push to the top edge away.
+-- The rest of Control Center is in System Settings: Focus, Displays and Wi-Fi have rows here.
 local L = require("lilac")
 local U = require("util")
 
@@ -74,6 +74,19 @@ local bluetooth = row("bluetooth", {
   label = { string = "Bluetooth", color = L.c("text") },
   click_script = "blueutil --power toggle; sketchybar --trigger noah_controls",
 })
+
+-- The rest of Control Center, one click into System Settings each.
+for _, place in ipairs({
+  { "focus", "\u{F0376}", "Focus…", "com.apple.Focus-Settings.extension" },
+  { "displays", "\u{F0379}", "Displays…", "com.apple.Displays-Settings.extension" },
+  { "wifi", "\u{F05A9}", "Wi-Fi…", "com.apple.wifi-settings-extension" },
+}) do
+  row(place[1], {
+    icon = { string = place[2], color = L.c("subtle") },
+    label = { string = place[3], color = L.c("subtle") },
+    click_script = "open 'x-apple.systempreferences:" .. place[4] .. "'; sketchybar --set controls popup.drawing=off",
+  })
+end
 
 row("settings", {
   icon = { string = G.settings, color = L.c("subtle") },

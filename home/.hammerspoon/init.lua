@@ -621,13 +621,14 @@ BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
   for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
 end, 1)
 
--- The bar replaces macOS's menu bar, which stays hidden: the pointer stops one point short of a
--- screen's top edge, where macOS would slide its own bar down over the pills. Holding ⌥ lets it
--- through, for the app menus (⌘⇧/ searches them too, and ⌃F2 reaches them by keyboard). Only
--- where no other display sits above, so the pointer still crosses to one stacked on top.
-local topEdges = {}
+-- The bar replaces macOS's menu bar for good: the pointer stops one point short of a screen's
+-- top edge, where macOS would slide its own bar down over the pills, so it never shows. The app
+-- menus are a keystroke away: ⌘⇧/ searches every command, ⌃F2 opens them. Only where no other
+-- display sits above, so the pointer still crosses to one stacked on top.
+BarTopEdges = {}
+local topEdges = BarTopEdges
 local function measureTopEdges()
-  topEdges = {}
+  for i = #topEdges, 1, -1 do topEdges[i] = nil end
   local screens = hs.screen.allScreens()
   for _, s in ipairs(screens) do
     local f = s:fullFrame()
@@ -649,7 +650,6 @@ BarTopEdge = hs.eventtap.new(moveTypes, function(event)
   local p = event:location()
   for _, e in ipairs(topEdges) do
     if p.x >= e.x and p.x < e.x + e.w and p.y < e.y + 1 then
-      if event:getFlags().alt then return false end
       local held = { x = p.x, y = e.y + 1 }
       event:location(held)
       hs.mouse.absolutePosition(held)
@@ -659,7 +659,9 @@ BarTopEdge = hs.eventtap.new(moveTypes, function(event)
   return false
 end)
 if hs.fs.attributes(barPath) then BarTopEdge:start() end
-BarTopEdgeTimer = hs.timer.doEvery(30, function()
+-- macOS turns a tap off if it ever answers too slowly (or for a password field's secure
+-- input): turn it back on within a second.
+BarTopEdgeTimer = hs.timer.doEvery(1, function()
   if hs.fs.attributes(barPath) and not BarTopEdge:isEnabled() then BarTopEdge:start() end
 end)
 

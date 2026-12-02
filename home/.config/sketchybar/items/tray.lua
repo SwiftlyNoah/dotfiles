@@ -4,7 +4,7 @@
 --   vpn         Cisco Secure Client while it's connected; click for its window (home/bin/vpn)
 --   tailnet     only if Tailscale isn't running; click opens Tailscale
 --   backup      Time Machine's progress, from Hammerspoon; click for its menu
--- Control Center and the app menus: hold ⌥ and push the pointer to the top edge.
+-- Control Center's parts are in Controls (items/controls.lua); the app menus are ⌘⇧/ and ⌃F2.
 local L = require("lilac")
 local U = require("util")
 
