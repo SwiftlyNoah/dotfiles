@@ -3,7 +3,7 @@
 
     python3 palette.py --check
 
-WezTerm's Lua, herdr's TOML and the status line's shell write their colors out. Every color
+WezTerm's and the bar's Lua, herdr's TOML and the status line's shell write their colors out. Every color
 there must be one of Lilac Moon's (moon in palette.json), and the status line's RGB triples
 must match the hex beside them. The Python that paints with the palette reads the file itself.
 """
@@ -17,7 +17,12 @@ ROOT = Path(__file__).resolve().parent
 MOON = json.loads((ROOT / "palette.json").read_text())["moon"]
 NAMES = {hex_: name for name, hex_ in MOON.items()}
 HEX = re.compile(r"#[0-9a-fA-F]{6}\b")
-FILES = ["home/.config/wezterm/wezterm.lua", "home/.config/herdr/config.toml", "home/.claude/statusline.sh"]
+FILES = [
+    "home/.config/wezterm/wezterm.lua",
+    "home/.config/herdr/config.toml",
+    "home/.claude/statusline.sh",
+    "home/.config/sketchybar/lilac.lua",
+]
 RGB = re.compile(r"rgb (\d+) (\d+) (\d+)\)\s*#\s*(#[0-9a-fA-F]{6})")
 
 

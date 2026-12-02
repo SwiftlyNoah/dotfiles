@@ -73,16 +73,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     room.stop()
   }
 
+  /// noahsmac:// links from the bar (Bar.swift).
+  func application(_ application: NSApplication, open urls: [URL]) {
+    for url in urls where url.scheme == "noahsmac" {
+      switch url.host {
+      case "menu":
+        NSApp.activate()
+        statusItem.menu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+      case "portal":
+        openPortal()
+      case "moon":
+        updateIcon(force: true)
+      default:
+        break
+      }
+    }
+  }
+
   /// The moon, unless AirDrop is on (radio waves). The moon takes the bars' color while they're
   /// on and fills with amber during wind down. The 3 s timer also catches the menu bar turning
   /// light or dark.
-  private func updateIcon() {
+  private func updateIcon(force: Bool = false) {
     let airDrop = AirDrop.isUp
     let lightBar = statusItem.button?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
     let moon = RoomIcon.of(room.state, palette: roomScenes?.palette ?? [:], lightMenuBar: lightBar)
     let key = airDrop ? "airdrop" : "\(moon)"
-    guard key != iconKey else { return }
+    guard force || key != iconKey else { return }
     iconKey = key
+    // The bar is always dark, so it gets the moon as a dark menu bar would show it.
+    Bar.publish(RoomIcon.of(room.state, palette: roomScenes?.palette ?? [:]), airDrop: airDrop)
     let image: NSImage?
     if airDrop {
       image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "Noah's Mac, AirDrop on")

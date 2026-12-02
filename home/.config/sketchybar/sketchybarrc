@@ -1,0 +1,23 @@
+#!/usr/bin/env lua
+-- The Lilac Moon bar. SketchyBar draws it; home.nix installs SketchyBar, SbarLua and the app
+-- font, and links this folder live, so saving a file here and `sketchybar --reload` shows it.
+--
+-- Where each pill's facts come from (each kept in one place):
+--   moon    Noah's Mac (apps/noahs-mac, Bar.swift): the room's color and wind down
+--   now     ~/me/_system/today.json (noah-os): the next thing, concerns
+--   alerts  ~/me/_system/freshness.json (noah-os): what's broken
+--   pool    claude-pool room --json
+--   studio  /Users/Shared/studio-sensors/latest.json (apps/studio-sensors)
+--   privacy Hammerspoon (home/.hammerspoon/init.lua): screen shared or mirrored, or ⌃⌥H
+local config = os.getenv("HOME") .. "/.config/sketchybar/"
+package.path = config .. "?.lua;" .. config .. "?/init.lua;"
+  .. os.getenv("HOME") .. "/.config/sketchybar-app-font/?.lua;" .. package.path
+
+sbar = require("sketchybar")
+
+sbar.begin_config()
+require("bar")
+require("items")
+sbar.end_config()
+
+sbar.event_loop()

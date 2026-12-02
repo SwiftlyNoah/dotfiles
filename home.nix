@@ -68,6 +68,7 @@ in
       ruff # claude-pool's scripts/check.sh lints with it
       vermin # claude-pool's scripts/check.sh lints with it
       maple-mono.NF # the font everything renders in: soft and round, with icons
+      sketchybar-app-font # the bar's app glyphs, one per app, in the bar's own color
     ];
 
     # Commit messages, lazygit and anything else that asks for an editor open VS Code.
@@ -89,6 +90,8 @@ in
     file =
       lib.mapAttrs (_: path: { source = live path; }) {
         ".config/wezterm" = "home/.config/wezterm";
+        # The Lilac Moon bar's Lua (programs.sketchybar below runs it).
+        ".config/sketchybar" = "home/.config/sketchybar";
         # The config and our chimes, not the folder: herdr keeps its sockets, logs and
         # sessions beside them, which belong to this Mac, not to the repo.
         ".config/herdr/config.toml" = "home/.config/herdr/config.toml";
@@ -112,6 +115,22 @@ in
         source = live "home/.config/git/hooks/dispatch";
       });
   };
+
+  # The Lilac Moon bar: SketchyBar, configured in Lua (home/.config/sketchybar, linked live
+  # above), started at login and kept running. Its pills float over the menu bar, which macOS
+  # keeps hidden (_HIHideMenuBar). The app font's icon map sits beside its config, where
+  # items/front_app.lua finds it.
+  programs.sketchybar = {
+    enable = true;
+    configType = "lua";
+    sbarLuaPackage = pkgs.sbarlua;
+    extraPackages = [
+      pkgs.jq
+      pkgs.blueutil # the headphones pill
+    ];
+  };
+  xdg.configFile."sketchybar-app-font/icon_map.lua".source =
+    "${pkgs.sketchybar-app-font}/lib/sketchybar-app-font/icon_map.lua";
 
   # The shared browsers' launcher apps, rebuilt when their icons change. On every switch,
   # since the icons live outside this repo (~/.config/agent-browser).
@@ -476,6 +495,9 @@ in
       };
       "com.apple.dock" = {
         autohide = true;
+        # It never slides out: the Lilac Moon bar, AltTab, ⌘Tab, the app hotkeys and Spotlight
+        # do its jobs. ⌥⌘D turns auto-hide off to bring it back.
+        autohide-delay = 1000.0;
         orientation = "left";
         tilesize = 44;
         # No "recent apps" section: each agent browser that ran would leave a plain Chrome

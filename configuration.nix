@@ -173,6 +173,49 @@
         StandardErrorPath = "/var/log/account-guard.log";
       };
     };
+
+    # The Studio's sensor log (apps/studio-sensors): macmon's power, load, memory pressure and
+    # temperatures every 10 seconds, plus who is using the Mac, in /Users/Shared/studio-sensors
+    # for every account and for `studio-stats` (home/bin) over ssh from other Macs. It runs as the
+    # account `studioSensors.user` names in local/config.json (a friend's, at his request), from
+    # boot, logged in or not; a Mac whose local config names none gets no job.
+    studio-sensors =
+      let
+        # 26.05's macmon (0.6.1) panics reading the M5 Max's sensors; 0.11.0 reads them.
+        # Drop this once the channel has 0.11 or newer.
+        macmon = pkgs.macmon.overrideAttrs (old: rec {
+          version = "0.11.0";
+          src = pkgs.fetchFromGitHub {
+            owner = "vladkens";
+            repo = "macmon";
+            tag = "v${version}";
+            hash = "sha256-TWrT5NG8XW/C7rgKMw06s+Ynsvly6bM1s+ffcV19tgo=";
+          };
+          cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+            inherit (old) pname;
+            inherit version src;
+            hash = "sha256-H6CaEsLR1yXtMTU8m30P1nUSG2QidK+IaOwzn6zgRxk=";
+          };
+          # It samples launchd, which the build sandbox can't see.
+          checkFlags = [ "--skip=procs::tests::samples_current_process" ];
+        });
+      in
+      lib.mkIf ((localConfig.studioSensors or null) != null) {
+        path = [
+          macmon
+          pkgs.python3
+        ];
+        command = "${pkgs.python3}/bin/python3 -I ${./apps/studio-sensors/studio-sensors}";
+        serviceConfig = {
+          UserName = localConfig.studioSensors.user;
+          RunAtLoad = true;
+          KeepAlive = true;
+          ThrottleInterval = 30;
+          ProcessType = "Background";
+          LowPriorityIO = true;
+          StandardErrorPath = "/Users/Shared/studio-sensors.log";
+        };
+      };
   };
 
   # The Hue Bridge sits alone on a private cable to the Studio's built-in Ethernet port (en0):

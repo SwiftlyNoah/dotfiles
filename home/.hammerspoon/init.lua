@@ -405,6 +405,7 @@ local function updateBackup()
     local status = hs.plist.readString(out or "") or {}
     if not status.Running then
       BackupItem:removeFromMenuBar()
+      if BarBackup then BarBackup("") end
       return
     end
     local progress = status.Progress or {}
@@ -427,6 +428,7 @@ local function updateBackup()
       hs.execute("/usr/bin/open 'x-apple.systempreferences:com.apple.Time-Machine-Settings.extension'")
     end })
     BackupItem:setTitle(title):setMenu(menu):returnToMenuBar()
+    if BarBackup then BarBackup(title) end
   end, { "status", "-X" }):start()
 end
 updateBackup()
@@ -488,6 +490,177 @@ end):start()
 -- macOS turns a tap off if it ever answers too slowly: turn it back on.
 LightKeyTimer = hs.timer.doEvery(30, function()
   if not LightKeyTap:isEnabled() then LightKeyTap:start() end
+end)
+
+-- The Lilac Moon bar (home/.config/sketchybar). Three things it can't do itself:
+-- - Private mode. While anything captures the screen (a Zoom or Meet share, a recording: macOS
+--   then shows its StatusIndicator, as it does for the camera and microphone), while a display
+--   is mirrored (a projector), or while ⌃⌥H holds it on, the bar's now line shows times and
+--   counts, never what's on my day. It hears `noah_privacy`; the bar asks for it with
+--   `hs -c 'BarPrivacy.push(true)'` when it starts, and stays private until it hears.
+-- - today.json and freshness.json are rewritten every noah-os tick: `noah_today` tells the bar
+--   at once instead of it reading them over and over.
+-- - Windows stay below it: with the menu bar hidden, macOS lets them reach the top edge, under
+--   the bar's pills. A window that does (opened, zoomed, dragged up) moves down to just below.
+local barPath = "/etc/profiles/per-user/" .. os.getenv("USER") .. "/bin/sketchybar"
+local BAR_BOTTOM = 44 -- points from a screen's top: the bar's 4 pt gap and 38 pt height, and 2 more
+local function barTrigger(args)
+  if hs.fs.attributes(barPath) == nil then return end
+  hs.task.new(barPath, nil, args):start()
+end
+
+-- Time Machine's progress (BackupItem above, hidden with the menu bar) shows in the bar's tray;
+-- a click there opens the same menu at the pointer.
+function BarBackup(title)
+  barTrigger({ "--trigger", "noah_backup", "TITLE=" .. (title or "") })
+end
+function BarBackupMenu()
+  BackupItem:popupMenu(hs.mouse.absolutePosition())
+end
+
+-- Focus, for the bar: the mode that's on, from macOS's own records (reading them needs Full
+-- Disk Access for Hammerspoon). `noah_focus` carries ID, MODE (its name) and TINT (its system color name);
+-- empty when no Focus is on.
+local dndDir = os.getenv("HOME") .. "/Library/DoNotDisturb/DB"
+local function readJSON(path)
+  local f = io.open(path)
+  if not f then return nil end
+  local text = f:read("a")
+  f:close()
+  return hs.json.decode(text)
+end
+local lastFocus
+local function pushFocus(force)
+  local id, name, tint = "", "", ""
+  local assertions = readJSON(dndDir .. "/Assertions.json")
+  local records = assertions and assertions.data and assertions.data[1] and assertions.data[1].storeAssertionRecords
+  if records and #records > 0 then
+    local details = records[#records].assertionDetails or {}
+    id = details.assertionDetailsModeIdentifier or ""
+    local modes = readJSON(dndDir .. "/ModeConfigurations.json")
+    local mode = modes and modes.data and modes.data[1] and modes.data[1].modeConfigurations
+      and modes.data[1].modeConfigurations[id] and modes.data[1].modeConfigurations[id].mode or {}
+    name, tint = mode.name or "Focus", mode.tintColorName or ""
+  end
+  if force or id ~= lastFocus then
+    lastFocus = id
+    barTrigger({ "--trigger", "noah_focus", "ID=" .. id, "MODE=" .. name, "TINT=" .. tint })
+  end
+end
+function BarFocus() pushFocus(true) end
+if hs.fs.attributes(dndDir) then
+  BarFocusWatcher = hs.pathwatcher.new(dndDir, function() pushFocus(false) end):start()
+end
+pushFocus(true)
+
+BarPrivacy = { manual = false, why = "", on = nil }
+local function mirrored()
+  -- A mirrored display isn't its own screen to hs.screen; CoreGraphics knows. Asked only when
+  -- the displays change, since system_profiler takes a moment.
+  local out = hs.execute("/usr/sbin/system_profiler SPDisplaysDataType 2>/dev/null")
+  return out and out:find("Mirror: On") ~= nil
+end
+local mirroring = mirrored()
+local function captured()
+  for _, w in ipairs(hs.window.list(true) or {}) do
+    if w.kCGWindowOwnerName == "Window Server" and w.kCGWindowName == "StatusIndicator" then return true end
+  end
+  return false
+end
+function BarPrivacy.push(force)
+  local why
+  if BarPrivacy.manual then why = "held on (ctrl alt H)"
+  elseif mirroring then why = "a display is mirrored"
+  elseif captured() then why = "the screen, camera or microphone is in use"
+  end
+  local on = why ~= nil
+  if force or on ~= BarPrivacy.on then
+    BarPrivacy.on = on
+    barTrigger({ "--trigger", "noah_privacy", "ON=" .. (on and "1" or "0"), "WHY=" .. (why or "") })
+  end
+end
+hs.hotkey.bind({ "ctrl", "alt" }, "H", function()
+  BarPrivacy.manual = not BarPrivacy.manual
+  hs.alert.show(BarPrivacy.manual and "Bar: private" or "Bar: back to normal", 0.8)
+  BarPrivacy.push()
+end)
+BarPrivacyTimer = hs.timer.doEvery(2, function() BarPrivacy.push() end)
+BarScreenWatcher = hs.screen.watcher.new(function()
+  mirroring = mirrored()
+  BarPrivacy.push()
+end):start()
+BarPrivacy.push(true)
+
+local systemDir = os.getenv("HOME") .. "/me/_system"
+if hs.fs.attributes(systemDir) then
+  BarTodayWatcher = hs.pathwatcher.new(systemDir, function(paths)
+    for _, p in ipairs(paths) do
+      if p:match("/today%.json$") or p:match("/freshness%.json$") then
+        barTrigger({ "--trigger", "noah_today" })
+        return
+      end
+    end
+  end):start()
+end
+
+local function keepBelowBar(window)
+  if not window or not window:isStandard() or window:isFullScreen() then return end
+  local screen = window:screen()
+  if not screen then return end
+  local full, frame = screen:fullFrame(), window:frame()
+  local top = full.y + BAR_BOTTOM
+  if frame.y >= top - 0.5 then return end
+  local bottom = math.min(frame.y + frame.h, full.y + full.h)
+  window:setFrame(hs.geometry.rect(frame.x, top, frame.w, math.max(200, bottom - top)), 0)
+end
+BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
+  if hs.fs.attributes(barPath) == nil then return end
+  BarWindows = hs.window.filter.new()
+    :subscribe({ hs.window.filter.windowCreated, hs.window.filter.windowMoved, hs.window.filter.windowVisible },
+      function(window) hs.timer.doAfter(0.05, function() keepBelowBar(window) end) end)
+  for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
+end, 1)
+
+-- The bar replaces macOS's menu bar, which stays hidden: the pointer stops one point short of a
+-- screen's top edge, where macOS would slide its own bar down over the pills. Holding ⌥ lets it
+-- through, for the app menus (⌘⇧/ searches them too, and ⌃F2 reaches them by keyboard). Only
+-- where no other display sits above, so the pointer still crosses to one stacked on top.
+local topEdges = {}
+local function measureTopEdges()
+  topEdges = {}
+  local screens = hs.screen.allScreens()
+  for _, s in ipairs(screens) do
+    local f = s:fullFrame()
+    local covered = false
+    for _, o in ipairs(screens) do
+      local g = o:fullFrame()
+      if o ~= s and g.y + g.h <= f.y + 1 and g.y + g.h >= f.y - 1 and g.x < f.x + f.w and g.x + g.w > f.x then
+        covered = true
+      end
+    end
+    if not covered then topEdges[#topEdges + 1] = { x = f.x, w = f.w, y = f.y } end
+  end
+end
+measureTopEdges()
+BarTopEdgeScreens = hs.screen.watcher.new(measureTopEdges):start()
+local moveTypes = { hs.eventtap.event.types.mouseMoved, hs.eventtap.event.types.leftMouseDragged,
+  hs.eventtap.event.types.rightMouseDragged, hs.eventtap.event.types.otherMouseDragged }
+BarTopEdge = hs.eventtap.new(moveTypes, function(event)
+  local p = event:location()
+  for _, e in ipairs(topEdges) do
+    if p.x >= e.x and p.x < e.x + e.w and p.y < e.y + 1 then
+      if event:getFlags().alt then return false end
+      local held = { x = p.x, y = e.y + 1 }
+      event:location(held)
+      hs.mouse.absolutePosition(held)
+      return false
+    end
+  end
+  return false
+end)
+if hs.fs.attributes(barPath) then BarTopEdge:start() end
+BarTopEdgeTimer = hs.timer.doEvery(30, function()
+  if hs.fs.attributes(barPath) and not BarTopEdge:isEnabled() then BarTopEdge:start() end
 end)
 
 -- This file is a live link into the dotfiles repo: watch the real file, and reload on a save.
