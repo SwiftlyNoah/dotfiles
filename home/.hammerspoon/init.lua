@@ -605,7 +605,9 @@ end
 -- thin Lilac Moon border in the band's own translucent color, with rounded inner corners, so the
 -- desktop sits inside one frame instead of under a strip. Drawn click-through above windows,
 -- which stay inside it.
-local FRAME = { top = 40, side = 8, radius = 16, gap = 2 }
+-- side + gap (16) is where the bar's outer pills start and end too (bar.lua's padding), so they
+-- line up with the windows' edges.
+local FRAME = { top = 40, side = 10, radius = 16, gap = 6 }
 local function frameColor()
   local ok, palette = pcall(hs.json.read, HOME .. "/.dotfiles/palette.json")
   local hex = ok and palette and palette.moon and palette.moon.base or "#1f1d30"

@@ -10,8 +10,10 @@ sbar.bar({
   y_offset = 0,
   margin = 0,
   corner_radius = 0,
-  padding_left = 0,
-  padding_right = 0,
+  -- The outer pills' edges line up with the windows' (Hammerspoon's frame: 10 pt side, 6 pt
+  -- gap), counting each pill's own gap (lilac.lua).
+  padding_left = 16 - L.gap,
+  padding_right = 16 - L.gap,
   -- Translucent and blurred, like WezTerm: the wallpaper's lilac glows through, and the blur
   -- leaves nothing of the menu bar under it to read. Hammerspoon carries the same color down the
   -- screen's sides and bottom as a frame (drawFrames in home/.hammerspoon/init.lua).

@@ -2,8 +2,6 @@
 -- the pills that show my life (the now line, concerns) collapse to counts and times. Hammerspoon
 -- watches for those and sends `noah_privacy` with ON=1 or ON=0 and WHY. Until it has said
 -- anything the bar stays private: it fails closed.
-local L = require("lilac")
-
 local P = { on = true, why = "waiting for Hammerspoon", listeners = {} }
 
 function P.private() return P.on end
@@ -16,21 +14,14 @@ end
 
 sbar.add("event", "noah_privacy")
 
-local badge = sbar.add("item", "privacy", {
-  position = "left",
-  drawing = true,
-  icon = { string = L.glyph.hidden, color = L.c("muted"), padding_left = 8, padding_right = 8 },
-  label = { drawing = false },
-  background = { drawing = false },
-})
-
 local function set(on, why)
   P.on, P.why = on, why or ""
-  badge:set({ drawing = on })
   for _, fn in ipairs(P.listeners) do fn(on) end
 end
 
-badge:subscribe("noah_privacy", function(env)
+-- An invisible item, only to hear the event; the now pill shows private mode (items/now.lua).
+local listener = sbar.add("item", "privacy", { drawing = false, updates = true })
+listener:subscribe("noah_privacy", function(env)
   set(env.ON == "1", env.WHY)
 end)
 

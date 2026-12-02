@@ -105,6 +105,8 @@ local function render()
   else
     icon, color, title, sub = L.glyph.moon, L.c("muted"), "Nothing else today", ""
   end
+  -- Private mode shows on the pill itself: its icon becomes a closed eye.
+  if private then icon, color = L.glyph.hidden, L.c("muted") end
   now:set({ drawing = true, icon = { string = icon, color = color }, label = { string = title } })
   when:set({ drawing = sub ~= "", label = { string = sub } })
   concern:set({ drawing = state.high > 0, label = { string = tostring(state.high) } })
