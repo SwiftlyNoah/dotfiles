@@ -1,6 +1,6 @@
 -- The bar is a Lilac Moon band across the whole top edge, drawn above everything, macOS's menu
--- bar included: that menu bar never hides (home.nix), so it never slides down, and the band
--- covers it, so it is never seen or clicked. The pills sit on the band, and the band runs on
+-- bar included: that menu bar stays hidden (home.nix), and when it slides down it does so
+-- under the band, so it is never seen. The pills sit on the band, and the band runs on
 -- around the screen as a frame (Hammerspoon).
 local L = require("lilac")
 
@@ -10,9 +10,8 @@ sbar.bar({
   y_offset = 0,
   margin = 0,
   corner_radius = 0,
-  -- No padding of the bar's own: a click in it would fall through the band to macOS's menu bar
-  -- (its clock opens Notification Center, which SketchyBar's windows don't survive). The outer
-  -- corners hold invisible strips (items/edges.lua) and the pills start where the windows' do.
+  -- No padding of the bar's own: the corners hold invisible strips (items/edges.lua) so a click
+  -- there can't reach macOS's clock, and the pills start where the windows' edges are.
   padding_left = 0,
   padding_right = 0,
   -- Translucent and blurred, like WezTerm: the wallpaper's lilac glows through, and the blur
