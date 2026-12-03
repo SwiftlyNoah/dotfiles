@@ -174,6 +174,28 @@
       };
     };
 
+    # The fans (apps/fan-control), automatic or at a speed set with `fan-speed` (home/bin) for a
+    # while: root, since only root can write to the SMC. It reads the one-line request only
+    # ${user}'s account can write, never goes below the fans' minimum, and hands them back to macOS
+    # when a set speed runs out, when the CPU passes 90°C, when the temperature reading (the
+    # sensor log below) goes stale, and when it stops. On with `fanControl` in local/config.json.
+    fan-control =
+      let
+        fanControl = pkgs.runCommandCC "fan-control" { } ''
+          mkdir -p $out/bin
+          $CC -O2 -Wall -Wextra -framework IOKit -o $out/bin/fan-control ${./apps/fan-control/fan-control.c}
+        '';
+      in
+      lib.mkIf (localConfig.fanControl or false) {
+        command = "${fanControl}/bin/fan-control daemon '/Users/${user}/Library/Application Support/fan-control/request' /Users/Shared/fan-control.json";
+        serviceConfig = {
+          RunAtLoad = true;
+          KeepAlive = true;
+          ThrottleInterval = 10;
+          StandardErrorPath = "/var/log/fan-control.log";
+        };
+      };
+
     # The Studio's sensor log (apps/studio-sensors): macmon's power, load, memory pressure and
     # temperatures every 10 seconds, plus who is using the Mac, in /Users/Shared/studio-sensors
     # for every account and for `studio-stats` (home/bin) over ssh from other Macs. It runs as the

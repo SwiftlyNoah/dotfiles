@@ -240,7 +240,7 @@ fine way to start.
   (`roomHost`, such as `studio`; `null` for none), and the tailnet machine whose portal it
   checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own), and
   the account the sensor log runs as (`studioSensors`: `{ "user": "<account>" }`; `null` for
-  no log).
+  no log), and whether the fan job runs (`fanControl`).
 - **`CLAUDE.md`**: notes for your agents that shouldn't be public, such as what each
   browser is signed in to. `claude-setup` imports it into `~/.claude/CLAUDE.md`.
 
@@ -429,6 +429,12 @@ the Dock and menu bar need.
   names, from boot: power, CPU and GPU load, memory pressure, temperatures, and how much each
   account is using. `studio-stats` shows them (`--json`, `--day`, `--watch`), on the Mac itself
   or from any other Mac over ssh, so either of you can see what there's room to run.
+- **The fans, by hand for a while**: with `fanControl` in the system account's settings, a root
+  job ([`apps/fan-control`](apps/fan-control)) sets the Mac's fans through the SMC from a one-line
+  request that only that account can write. `fan-speed 60 1h` runs them at 60% of their top
+  speed for an hour, `fan-speed auto` hands them back, and the bar's Studio pill does the same
+  with a slider. They never go below their minimum, and go back to macOS's own curve when the
+  time runs out, the CPU passes 90°C or the temperature reading goes stale.
 
 ## Make it yours
 

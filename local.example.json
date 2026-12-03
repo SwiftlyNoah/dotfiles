@@ -22,5 +22,6 @@
   "portalHost": null,
   "menuBarApp": true,
   "studioSensors": null,
-  "poolStatusItem": true
+  "poolStatusItem": true,
+  "fanControl": false
 }

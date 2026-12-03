@@ -1,8 +1,9 @@
 -- The Studio: CPU as a small framed trace with its percentage, then memory pressure (the number
 -- that says whether there's room to run more; "used" counts cache), tinted when macOS starts to
 -- squeeze. From the sensor log (apps/studio-sensors) every 10 seconds; on a Mac that isn't the
--- Studio, from `studio-stats --json` over ssh every 30. Hover for power, temperatures and who is
--- using it.
+-- Studio, from `studio-stats --json` over ssh every 30. Hover for power, temperatures, the fans
+-- and who is using it; click to pin it open and set the fans (fan-speed, apps/fan-control):
+-- a speed, for how long, or back to automatic.
 local L = require("lilac")
 local U = require("util")
 
@@ -17,7 +18,7 @@ local FIELDS = [[
   (["CPU", "\(.cpu_pct | floor)%  ·  performance \(.pcpu_pct | floor)%, efficiency \(.ecpu_pct | floor)%"] | @tsv),
   (["GPU", "\(.gpu_pct | floor)%  ·  \(.gpu_mhz) MHz"] | @tsv),
   (["Memory", "\(.mem.pressure_pct)% pressure  ·  about \((.mem.total_gb * (100 - .mem.pressure_pct) / 100) | floor) of \(.mem.total_gb | floor) GB free" + (if .mem.swap_gb > 0 then "  ·  swap \(.mem.swap_gb) GB" else "" end)] | @tsv),
-  (["Heat", "CPU \(.temp_c.cpu | floor)°C · GPU \(.temp_c.gpu | floor)°C · fans \(.fans_rpm | map(tostring) | join(", ")) rpm"] | @tsv),
+  (["Heat", "CPU \(.temp_c.cpu | floor)°C · GPU \(.temp_c.gpu | floor)°C"] | @tsv),
   (.users | to_entries | sort_by(-.value.cpu_pct) | .[] | ["who:" + .key, "\(.value.cpu_pct)% CPU · \(.value.mem_gb | floor) GB"] | @tsv),
   (.top[]? | ["top:" + .name, "\(.user) · \(.cpu_pct)% CPU"] | @tsv)
 ]]
@@ -60,6 +61,77 @@ for i = 1, ROWS do
   })
 end
 
+-- The fans: their speed and who has them, then the controls (only on the Mac that runs
+-- fan-control). Speeds are % of the fans' top speed.
+local FAN_STATE = "/Users/Shared/fan-control.json"
+local FAN_SPEED = U.quote(U.home .. "/.dotfiles/home/bin/fan-speed")
+local HAS_FANS = os.execute("test -f " .. U.quote(FAN_STATE))
+-- A click on the duration cycles through these; the slider uses whichever shows.
+local DURATIONS = { { "15 minutes", "15m" }, { "an hour", "1h" }, { "4 hours", "4h" }, { "until I change it", nil } }
+local duration = 2
+local fan_row, fan_slider, fan_for, fan_auto, show_fans
+if HAS_FANS then
+  local function popup_row(name, opts)
+    opts.position = "popup." .. cpu.name
+    opts.icon = opts.icon or {}
+    opts.icon.font, opts.icon.width, opts.icon.padding_left = L.text(12.5, "Medium"), 140, 14
+    opts.label = opts.label or {}
+    opts.label.font, opts.label.padding_right = opts.label.font or L.text(12.5, "Regular"), 16
+    return sbar.add("item", "studio.fan." .. name, opts)
+  end
+  fan_row = popup_row("state", { icon = { string = "Fans", color = L.c("subtle") }, label = { string = "…" } })
+  fan_slider = sbar.add("slider", "studio.fan.slider", 200, {
+    position = "popup." .. cpu.name,
+    slider = {
+      highlight_color = L.c("foam"),
+      background = { height = 6, corner_radius = 3, color = L.c("overlay") },
+      knob = { string = "\u{F09DE}", font = L.text(16.0), color = L.c("bright") },
+    },
+    icon = { string = "Set speed", font = L.text(12.5, "Medium"), color = L.c("muted"), width = 140, padding_left = 14 },
+    background = { height = 28, color = 0x00000000 },
+    padding_right = 16,
+  })
+  fan_for = popup_row("for", { icon = { string = "For", color = L.c("muted") }, label = { string = DURATIONS[duration][1], color = L.c("iris") } })
+  fan_auto = popup_row("auto", { icon = { string = "" }, label = { string = "Back to automatic", color = L.c("iris") } })
+
+  fan_slider:subscribe("mouse.clicked", function(env)
+    local p = math.floor(tonumber(env.PERCENTAGE) or 0)
+    local d = DURATIONS[duration][2]
+    sbar.exec(FAN_SPEED .. " " .. p .. (d and (" " .. d) or "") .. " >/dev/null")
+    sbar.delay(2.5, function() show_fans() end)
+  end)
+  fan_for:subscribe("mouse.clicked", function()
+    duration = duration % #DURATIONS + 1
+    fan_for:set({ label = { string = DURATIONS[duration][1] } })
+  end)
+  fan_auto:subscribe("mouse.clicked", function()
+    sbar.exec(FAN_SPEED .. " auto >/dev/null")
+    sbar.delay(2.5, function() show_fans() end)
+  end)
+end
+
+local FAN_FIELDS = [[[.mode, (.percent // -1), (.until // 0), (.why // ""),
+  ((.fans // []) | if length > 0 then (map(.percent) | add / length | floor) else -1 end),
+  ((.fans // []) | map(.rpm | floor | tostring) | join(", "))] | @tsv]]
+
+show_fans = function()
+  if not HAS_FANS then return end
+  sbar.exec("jq -r " .. U.quote(FAN_FIELDS) .. " " .. U.quote(FAN_STATE) .. " 2>/dev/null", function(out)
+    local f = U.rows(out)[1]
+    if not f then return end
+    local mode, set, until_, why, now_pct, rpms = f[1], tonumber(f[2]) or -1, tonumber(f[3]) or 0, f[4] or "", tonumber(f[5]) or -1, f[6] or ""
+    local text
+    if mode == "manual" then
+      text = string.format("%d%% · set to %d%% %s", now_pct, set, until_ > 0 and ("until " .. U.clock(until_)) or "until changed")
+    else
+      text = string.format("%d%% · automatic", now_pct) .. (why ~= "" and ("  ·  " .. why) or "")
+    end
+    fan_row:set({ label = { string = text .. "  ·  " .. rpms .. " rpm", color = mode == "manual" and L.c("foam") or L.c("text") } })
+    fan_slider:set({ slider = { percentage = mode == "manual" and set or now_pct } })
+    fan_auto:set({ drawing = mode == "manual" })
+  end)
+end
+
 local function show(out)
   local list = U.rows(out)
   local f = list[1]
@@ -95,29 +167,38 @@ end
 
 local function update()
   sbar.exec(SOURCE .. " 2>/dev/null | jq -r " .. U.quote(FIELDS), show)
+  show_fans()
 end
 
 -- One hover for the whole pill: moving from CPU to memory mustn't close and reopen the popup,
 -- so a leave waits a moment for the other half to claim the pointer.
-local inside = 0
+-- A click pins it open, for the fan controls; a click outside the bar closes it.
+local inside, pinned = 0, false
 local function enter()
   inside = inside + 1
+  show_fans()
   cpu:set({ popup = { drawing = true } })
 end
 local function leave()
   inside = math.max(0, inside - 1)
   sbar.delay(0.12, function()
-    if inside == 0 then cpu:set({ popup = { drawing = false } }) end
+    if inside == 0 and not pinned then cpu:set({ popup = { drawing = false } }) end
   end)
+end
+local function click()
+  pinned = not pinned
+  show_fans()
+  cpu:set({ popup = { drawing = pinned or inside > 0 } })
 end
 
 cpu:subscribe({ "routine", "forced", "system_woke" }, update)
 for _, it in ipairs({ cpu, mem }) do
   it:subscribe("mouse.entered", enter)
   it:subscribe("mouse.exited", leave)
+  it:subscribe("mouse.clicked", click)
 end
 cpu:subscribe("mouse.exited.global", function()
-  inside = 0
+  inside, pinned = 0, false
   cpu:set({ popup = { drawing = false } })
 end)
 update()
