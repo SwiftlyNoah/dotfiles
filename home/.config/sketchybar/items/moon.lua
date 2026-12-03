@@ -23,7 +23,7 @@ local moon = sbar.add("item", "moon", {
   },
   label = { drawing = false },
   background = L.pill,
-  padding_left = L.gap,
+  padding_left = 0, -- the corner strip (items/edges.lua) runs right up to it
   padding_right = L.gap,
   popup = { align = "left" },
 })

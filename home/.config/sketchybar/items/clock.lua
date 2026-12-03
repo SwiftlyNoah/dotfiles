@@ -7,7 +7,7 @@ local seconds = sbar.add("item", "clock.seconds", {
   position = "right",
   icon = { drawing = false },
   label = { font = L.text(13.0, "Regular"), color = L.c("muted"), padding_left = 0, padding_right = 12 },
-  padding_right = L.gap,
+  padding_right = 0, -- the corner strip (items/edges.lua) runs right up to it
   click_script = "open -g 'noahsmac://portal'",
 })
 

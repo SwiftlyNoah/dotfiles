@@ -641,7 +641,8 @@ drawFrames()
 BarFrameScreens = hs.screen.watcher.new(function() hs.timer.doAfter(1, drawFrames) end):start()
 
 -- The bar's watchdog. SketchyBar has once lost its windows while it kept running (2026-12-02),
--- leaving no bar and nothing to say why. Every 10 seconds this looks for the band itself, a
+-- leaving no bar and nothing to say why (a click through to macOS's clock opening Notification
+-- Center did it). Every 3 seconds this looks for the band itself, a
 -- full-width window at the top of the main screen; missing twice in a row, the bar restarts.
 local barMissing = 0
 local function bandShowing()
@@ -656,7 +657,7 @@ local function bandShowing()
   end
   return false
 end
-BarWatchdog = hs.timer.doEvery(10, function()
+BarWatchdog = hs.timer.doEvery(3, function()
   if hs.fs.attributes(barPath) == nil then return end
   if bandShowing() then barMissing = 0 return end
   barMissing = barMissing + 1

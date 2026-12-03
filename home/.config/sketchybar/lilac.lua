@@ -78,6 +78,10 @@ M.popup = {
 
 -- The gap between two pills, split across their sides.
 M.gap = 4
+-- The outer side of the first and last pill: from the screen's edge to where the windows'
+-- edges are (Hammerspoon's frame: 10 pt side and 6 pt gap), so the pills line up with them and
+-- the corners are filled (items/edges.lua).
+M.edge = 16
 
 -- Severity, as the portal colors it: love acts now, gold soon, foam is a heads up.
 M.severity = { high = "love", medium = "gold", low = "foam" }

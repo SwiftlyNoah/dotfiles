@@ -10,10 +10,11 @@ sbar.bar({
   y_offset = 0,
   margin = 0,
   corner_radius = 0,
-  -- The outer pills' edges line up with the windows' (Hammerspoon's frame: 10 pt side, 6 pt
-  -- gap), counting each pill's own gap (lilac.lua).
-  padding_left = 16 - L.gap,
-  padding_right = 16 - L.gap,
+  -- No padding of the bar's own: a click in it would fall through the band to macOS's menu bar
+  -- (its clock opens Notification Center, which SketchyBar's windows don't survive). The outer
+  -- corners hold invisible strips (items/edges.lua) and the pills start where the windows' do.
+  padding_left = 0,
+  padding_right = 0,
   -- Translucent and blurred, like WezTerm: the wallpaper's lilac glows through, and the blur
   -- leaves nothing of the menu bar under it to read. Hammerspoon carries the same color down the
   -- screen's sides and bottom as a frame (drawFrames in home/.hammerspoon/init.lua).
