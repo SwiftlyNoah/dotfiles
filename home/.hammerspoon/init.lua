@@ -640,11 +640,30 @@ end
 drawFrames()
 BarFrameScreens = hs.screen.watcher.new(function() hs.timer.doAfter(1, drawFrames) end):start()
 
--- The bar's watchdog. SketchyBar has once lost its windows while it kept running (2026-12-02),
--- leaving no bar and nothing to say why (a click through to macOS's clock opening Notification
--- Center did it). Every 3 seconds this looks for the band itself, a
--- full-width window at the top of the main screen; missing twice in a row, the bar restarts.
-local barMissing = 0
+-- The bar's watchdog. SketchyBar has lost its windows while it kept running (2026-12-02, a click
+-- through to macOS's clock opening Notification Center), leaving no bar. Every 3 seconds this
+-- looks for the band itself, a full-width window at the top of the main screen, and reloads
+-- SketchyBar when it has been missing three times in a row. It holds back whenever the band
+-- can't be seen anyway (screen locked or asleep: on 2026-12-03 a night of those restarts left
+-- launchd refusing to start the bar at all), whenever SketchyBar isn't running (launchd starts
+-- it again by itself), and to one reload a minute and five an hour.
+local barMissing, barRestarts, barScreensAway, barRestarting = 0, {}, false, false
+-- For a look from the hs tool: hs -c 'return BarWatch()'.
+function BarWatch()
+  return string.format("missing=%d away=%s restarting=%s restarts=%d", barMissing, tostring(barScreensAway),
+    tostring(barRestarting), #barRestarts)
+end
+BarScreenSleep = hs.caffeinate.watcher.new(function(event)
+  local w = hs.caffeinate.watcher
+  if event == w.screensDidSleep or event == w.screensDidLock or event == w.systemWillSleep
+    or event == w.sessionDidResignActive then
+    barScreensAway = true
+  elseif event == w.screensDidWake or event == w.screensDidUnlock or event == w.systemDidWake
+    or event == w.sessionDidBecomeActive then
+    barScreensAway = false
+    barMissing = 0
+  end
+end):start()
 local function bandShowing()
   local screen = hs.screen.primaryScreen()
   if not screen then return true end
@@ -657,16 +676,34 @@ local function bandShowing()
   end
   return false
 end
+local function barRunning()
+  return #hs.application.applicationsForBundleID("com.felixkratz.sketchybar") > 0
+    or hs.execute("/usr/bin/pgrep -qf sketchybar && echo yes"):find("yes") ~= nil
+end
 BarWatchdog = hs.timer.doEvery(3, function()
-  if hs.fs.attributes(barPath) == nil then return end
+  -- A reload that never reported back holds off the next only for 30 seconds.
+  if barRestarting and os.time() - barRestarting > 30 then barRestarting = false end
+  if hs.fs.attributes(barPath) == nil or barScreensAway or barRestarting then return end
+  local session = hs.caffeinate.sessionProperties() or {}
+  if session.CGSSessionScreenIsLocked then barMissing = 0 return end
   if bandShowing() then barMissing = 0 return end
+  if not barRunning() then barMissing = 0 return end
   barMissing = barMissing + 1
-  if barMissing >= 2 then
-    barMissing = 0
-    print("bar: the band was missing; restarting SketchyBar")
-    hs.task.new("/bin/launchctl", nil,
-      { "kickstart", "-k", "gui/" .. hs.execute("/usr/bin/id -u"):gsub("%s+", "") .. "/org.nix-community.home.sketchybar" }):start()
+  if barMissing < 3 then return end
+  barMissing = 0
+  local now = os.time()
+  for i = #barRestarts, 1, -1 do if now - barRestarts[i] > 3600 then table.remove(barRestarts, i) end end
+  if #barRestarts >= 5 or (barRestarts[#barRestarts] and now - barRestarts[#barRestarts] < 60) then
+    print("bar: the band is missing, but SketchyBar was reloaded recently; holding off")
+    return
   end
+  barRestarts[#barRestarts + 1] = now
+  barRestarting = now
+  -- A reload rebuilds the bar's windows in the running SketchyBar and returns at once (a
+  -- launchctl restart can hang while launchd throttles the job).
+  print("bar: the band was missing; reloading SketchyBar")
+  local task = hs.task.new(barPath, function() barRestarting = false end, { "--reload" })
+  if not (task and task:start()) then barRestarting = false end
 end)
 
 local function keepBelowBar(window)
