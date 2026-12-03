@@ -485,10 +485,9 @@ in
         AppleInterfaceStyle = "Dark";
         KeyRepeat = 2; # fast key repeat
         InitialKeyRepeat = 15; # short delay before repeat
-        # The menu bar hides: then it isn't there to take a click that misses the Lilac Moon
-        # bar's pills, and when it slides down it does so under the bar, which is drawn above it
-        # (home/.config/sketchybar, topmost).
-        _HIHideMenuBar = true;
+        # The menu bar never hides, so it never slides down over the Lilac Moon bar, which is
+        # drawn above it and covers it whole, taking every click (home/.config/sketchybar).
+        _HIHideMenuBar = false;
         AppleShowAllExtensions = true;
         # The alert sound: "Lilac", herdr's agent-needs-me chime (home/.config/herdr/sounds).
         "com.apple.sound.beep.sound" = "${config.home.homeDirectory}/Library/Sounds/Lilac.aiff";

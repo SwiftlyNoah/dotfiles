@@ -1,6 +1,6 @@
 -- The bar is a Lilac Moon band across the whole top edge, drawn above everything, macOS's menu
--- bar included: that menu bar stays hidden (home.nix), and when it slides down it does so
--- under the band, so it is never seen. The pills sit on the band, and the band runs on
+-- bar included: that menu bar never hides (home.nix), so it never slides down over the band,
+-- and the band covers it, so it is never seen or clicked (items/init.lua). The pills sit on the band, and the band runs on
 -- around the screen as a frame (Hammerspoon).
 local L = require("lilac")
 
