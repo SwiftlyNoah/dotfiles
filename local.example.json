@@ -21,5 +21,6 @@
   "roomHost": null,
   "portalHost": null,
   "menuBarApp": true,
-  "studioSensors": null
+  "studioSensors": null,
+  "poolStatusItem": true
 }

@@ -38,6 +38,9 @@ let
   gitName = git.name or "SwiftlyNoah";
   email = git.email or "devnoahapps@gmail.com";
   menuBarApp = (localConfig.menuBarApp or true) != false;
+  # Noah's Pool's own menu bar item; false hides it (the app keeps running, and the Lilac Moon
+  # bar's pool pill opens it). Per account, since other pool members keep theirs.
+  poolStatusItem = (localConfig.poolStatusItem or true) != false;
   trackpad = {
     Clicking = true; # tap to click
     FirstClickThreshold = 0; # a light click
@@ -576,6 +579,9 @@ in
         # The window under the pointer is the one ⌘Tab switches to on release.
         mouseHoverEnabled = "true";
       };
+      # Noah's Pool's menu bar item, shown unless this account's settings say otherwise
+      # (poolStatusItem above); read live (claude-pool docs/menubar.md).
+      "com.claude-pool.menubar".ShowStatusItem = poolStatusItem;
       # Hammerspoon runs with no Dock or menu bar icon (its Time Machine item is its own).
       "org.hammerspoon.Hammerspoon" = {
         MJShowDockIconKey = false;

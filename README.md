@@ -229,7 +229,8 @@ fine way to start.
   its GitHub `repo` and your member `name` in it; leave it `null` for none), the permission mode
   `cc` starts pool sessions in (`claudePermissionMode`, such as `"auto"`; `null` skips every
   prompt, `-d`), whether to run Noah's Mac, the menu bar app (`menuBarApp`; its room and portal
-  are mine), the dates `mac-update` leaves
+  are mine), whether Noah's Pool shows its own menu bar item (`poolStatusItem`; `false` leaves
+  it to the bar's pool pill), the dates `mac-update` leaves
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), and the folders whose data must never leave this Mac,
