@@ -66,6 +66,26 @@ let
       ) "workspaceAuthors.personVariable must be a variable name";
       variable;
   menuBarApp = (localConfig.menuBarApp or true) != false;
+  # Lilac Moon is my own. Another account wears another palette from palette.json with
+  # `"theme"` in its local config (the shared arcus account: "arcus"): its WezTerm, herdr and
+  # status line are copies recolored by palette.py, rebuilt when the originals change, and no
+  # Lilac Moon wallpaper is built there. `"wallpaper"` gives the account one picture of its
+  # own for every display (wallpaper/new-displays.sh), linked live from where it lives.
+  theme = localConfig.theme or "lilac-moon";
+  lilacMoon = theme == "lilac-moon";
+  palettes = builtins.fromJSON (builtins.readFile ./palette.json);
+  themed =
+    assert lib.assertMsg (
+      lilacMoon || (builtins.hasAttr theme palettes && theme != "moon" && theme != "dawn")
+    ) "theme: \"lilac-moon\" or another palette in palette.json, not \"${theme}\"";
+    path:
+    if lilacMoon then
+      live path
+    else
+      pkgs.runCommand (baseNameOf path) { } ''
+        ${pkgs.python3}/bin/python3 -I ${./palette.py} --recolor ${theme} ${./. + "/${path}"} ${./palette.json} > $out
+      '';
+  wallpaper = localConfig.wallpaper or null;
   trackpad = {
     Clicking = true; # tap to click
     FirstClickThreshold = 0; # a light click
@@ -123,11 +143,15 @@ in
     ];
 
     file =
-      lib.mapAttrs (_: path: { source = live path; }) {
-        ".config/wezterm" = "home/.config/wezterm";
-        # The config and our chimes, not the folder: herdr keeps its sockets, logs and
-        # sessions beside them, which belong to this Mac, not to the repo.
+      lib.mapAttrs (_: path: { source = themed path; }) {
+        ".config/wezterm/wezterm.lua" = "home/.config/wezterm/wezterm.lua";
+        # The config, not the folder: herdr keeps its sockets, logs and sessions beside it,
+        # which belong to this Mac, not to the repo.
         ".config/herdr/config.toml" = "home/.config/herdr/config.toml";
+        # Claude Code's status line (home/.claude/settings.json runs it from here).
+        ".claude/statusline.sh" = "home/.claude/statusline.sh";
+      }
+      // lib.mapAttrs (_: path: { source = live path; }) {
         ".config/herdr/sounds" = "home/.config/herdr/sounds";
         # The Mac's alert sound, the same "Lilac" as herdr's agent-needs-me chime (synth.py).
         "Library/Sounds/Lilac.aiff" = "home/Library/Sounds/Lilac.aiff";
@@ -146,7 +170,19 @@ in
       }
       // lib.genAttrs (map (hook: ".config/git/hooks/${hook}") gitHooks) (_: {
         source = live "home/.config/git/hooks/dispatch";
-      });
+      })
+      // {
+        # What wallpaper/new-displays.sh reads: the theme, and the account's own picture.
+        ".config/dotfiles/theme".text = theme;
+      }
+      // lib.optionalAttrs (wallpaper != null) {
+        "Pictures/Wallpapers/fixed.png".source = config.lib.file.mkOutOfStoreSymlink (
+          if lib.hasPrefix "~/" wallpaper then
+            config.home.homeDirectory + lib.removePrefix "~" wallpaper
+          else
+            wallpaper
+        );
+      };
   };
 
   # The shared browsers' launcher apps, rebuilt when their icons change. On every switch,

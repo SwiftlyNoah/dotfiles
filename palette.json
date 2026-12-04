@@ -1,5 +1,5 @@
 {
-  "about": "Lilac Moon, the one source of its colors. moon is Rosé Pine Moon with my own ground (base), softer text and a lilac selection; dawn is plain Rosé Pine Dawn, for the README's light mode. The wallpaper scripts and the README images read this file; `python3 palette.py --check` (part of `nix flake check`) holds WezTerm, herdr and the status line to it; noahbrauner.com reads it for its tokens.",
+  "about": "Lilac Moon, the one source of its colors, and the other themes an account can wear instead. moon is Rosé Pine Moon with my own ground (base), softer text and a lilac selection; dawn is plain Rosé Pine Dawn, for the README's light mode. arcus is Arcus Trading Group's ink and blue, for the shared arcus account (`\"theme\": \"arcus\"` in local/config.json): the same names as moon, each in the role moon's color of that name plays. The wallpaper scripts and the README images read this file; `python3 palette.py --check` (part of `nix flake check`) holds WezTerm, herdr and the status line to moon, and home.nix recolors them for another theme with `palette.py --recolor`; noahbrauner.com reads it for its tokens.",
   "moon": {
     "base": "#1f1d30",
     "surface": "#2a273f",
@@ -35,5 +35,24 @@
     "low": "#f4ede8",
     "med": "#dfdad9",
     "high": "#cecacd"
+  },
+  "arcus": {
+    "base": "#0b1f3d",
+    "surface": "#112848",
+    "overlay": "#183564",
+    "muted": "#52698f",
+    "subtle": "#7f93b3",
+    "text": "#d5deeb",
+    "bright": "#eef2f8",
+    "love": "#f07c8e",
+    "gold": "#f2c46d",
+    "rose": "#f2a08f",
+    "pine": "#4a86d8",
+    "foam": "#86d4c0",
+    "iris": "#7fb4ff",
+    "low": "#0e2343",
+    "med": "#1c3a64",
+    "high": "#2a4a78",
+    "selection": "#1f4a85"
   }
 }
