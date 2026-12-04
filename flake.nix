@@ -137,6 +137,8 @@
             find home -name '*.lua' -exec luac -p {} +
             jq empty palette.json
             python3 palette.py --check
+            # sshd's phone-keys command (configuration.nix, phoneKeys) against forged lines and hostile files.
+            python3 -I ssh/test_phone_keys.py
             touch $out
           '';
     };

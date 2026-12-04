@@ -15,7 +15,10 @@ let
   # and fd7a:115c:a1e0::/48 addresses or ranges; none by default, like every other account), and
   # with `ssh` the environment variables its keys may set (`ssh.environment`). Its SSH keys are in
   # /etc/ssh/authorized_keys.d/<user>, a root-owned file outside this public repo, so the account
-  # can't add a key. Checked here, since each value lands in pf rules and sshd's configuration.
+  # can't add a key. The one exception is a phone claude-pool pairs to it: from the account's own
+  # ~/.ssh/authorized_keys, sshd takes only the lines in claude-pool's phone-key form, whose key can
+  # do nothing but run that account's claude-pool (phoneKeys, below). Checked here, since each value
+  # lands in pf rules and sshd's configuration.
   octet = text: builtins.stringLength text <= 3 && lib.toInt text <= 255;
   tailnetAddress =
     address:
@@ -86,6 +89,61 @@ let
       name
     ) (localConfig.sshOwnKeys or [ ])
   );
+  # sshd's AuthorizedKeysCommand for the shared ssh accounts: ssh/phone_keys.py with their names
+  # written in, on the store's python3 in isolated mode. It prints, for one of those accounts only,
+  # the lines of its ~/.ssh/authorized_keys that are exactly claude-pool's phone-key form (restrict,
+  # a forced `<home>/coding/claude-pool/claude-pool remote serve <the key's id>`, and nothing that
+  # widens it), rebuilt from their checked parts, so the account can let in its paired phones but
+  # can't give itself a shell key. sshd runs it as phoneKeysUser, a hidden service account with a
+  # group of its own, which may only search that home and ~/.ssh and read authorized_keys (the
+  # activation below).
+  phoneKeysUser = "_phonekeys";
+  phoneKeys =
+    let
+      source = builtins.readFile ./ssh/phone_keys.py;
+      marker = "\nACCOUNTS = frozenset()  # the shared ssh accounts: configuration.nix writes them in\n";
+      accounts = "\nACCOUNTS = frozenset(${builtins.toJSON (map (account: account.name) sshAccounts)})\n";
+    in
+    assert lib.assertMsg (lib.hasInfix marker source)
+      "ssh/phone_keys.py has no ACCOUNTS line to write the accounts into";
+    pkgs.writeScript "phone-keys" (
+      "#!${pkgs.python3.interpreter} -I\n" + builtins.replaceStrings [ marker ] [ accounts ] source
+    );
+  # Installed root-owned outside the store, since sshd refuses a command in a folder its group can
+  # write (it checks every folder up from the command's real path, and /nix/store is group nixbld,
+  # 1775), and replaced whole. Then each shared ssh account lets phoneKeysUser search its home and
+  # ~/.ssh and read ~/.ssh/authorized_keys with ACLs that the account adds itself (sudo -u), so a
+  # link it planted leads only where it could already write; ~/.ssh hands that read on to each file
+  # made in it, so the file claude-pool replaces whole stays readable. Nothing else changes: an
+  # ~/.ssh that is missing is made 0700. The account can take these ACLs away again, which only
+  # stops its phones (phone-keys then prints nothing). An account made later gets them at the next
+  # switch.
+  phoneKeysActivation = lib.optionalString (sshAccounts != [ ]) (
+    ''
+      tmp=$(/usr/bin/mktemp /etc/ssh/.phone-keys.XXXXXX)
+      /bin/cat ${phoneKeys} > "$tmp"
+      /usr/sbin/chown root:wheel "$tmp"
+      /bin/chmod 0555 "$tmp"
+      /bin/mv -f "$tmp" /etc/ssh/phone-keys
+    ''
+    + lib.concatMapStrings (
+      account:
+      let
+        as = "/usr/bin/sudo -n -u ${account.name} --";
+      in
+      ''
+        if /usr/bin/id -u ${account.name} >/dev/null 2>&1 && [ -d ~${account.name} ]; then
+          home=~${account.name}
+          { ${as} /bin/mkdir -p -m 0700 "$home/.ssh" &&
+            ${as} /bin/chmod +a "user:${phoneKeysUser} allow search" "$home" "$home/.ssh" &&
+            ${as} /bin/chmod +a "user:${phoneKeysUser} allow read,file_inherit,only_inherit" "$home/.ssh" &&
+            { [ ! -f "$home/.ssh/authorized_keys" ] ||
+              ${as} /bin/chmod +a "user:${phoneKeysUser} allow read" "$home/.ssh/authorized_keys"; }
+          } || echo "warning: sshd can't read the phone keys of ${account.name} until this works" >&2
+        fi
+      ''
+    ) sshAccounts
+  );
 in
 {
   # Determinate already manages the Nix daemon, so nix-darwin shouldn't.
@@ -93,7 +151,28 @@ in
 
   nixpkgs.config.allowUnfree = true;
 
-  users.users.${user}.home = "/Users/${user}";
+  users = lib.mkMerge [
+    { users.${user}.home = "/Users/${user}"; }
+    # phoneKeysUser (above): a hidden service account with no shell, no home and a group of its own,
+    # so it reads nothing through staff. uid and gid 410 are free here, among the services' users
+    # below 500 and clear of Apple's and the Nix build users' (350 up).
+    (lib.mkIf (sshAccounts != [ ]) {
+      knownUsers = [ phoneKeysUser ];
+      knownGroups = [ phoneKeysUser ];
+      users.${phoneKeysUser} = {
+        uid = 410;
+        gid = 410;
+        description = "SSH phone keys";
+        home = "/var/empty";
+        shell = "/usr/bin/false";
+        isHidden = true;
+      };
+      groups.${phoneKeysUser} = {
+        gid = 410;
+        description = "SSH phone keys";
+      };
+    })
+  ];
 
   system = {
     primaryUser = user;
@@ -152,7 +231,8 @@ in
     # Homebrew's JDK as the system Java, so /usr/bin/java and java_home find it. Homebrew
     # keeps it out of /Library/Java on its own (keg-only).
     ln -sfn /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk /Library/Java/JavaVirtualMachines/openjdk-21.jdk
-  '';
+  ''
+  + phoneKeysActivation;
 
   # Touch ID or my Apple Watch for sudo (a double-click of its side button), including
   # inside herdr and other terminal multiplexers. The Watch covers a keyboard without Touch ID.
@@ -410,11 +490,15 @@ in
   # SSH into the `sharedAccounts` that have `ssh`: their keys come only from a root-owned file,
   # /etc/ssh/authorized_keys.d/<user> (%u is the account's real name, however it was typed), never
   # from the account's own ~/.ssh/authorized_keys, which stays in use only for `sshOwnKeys` (above).
-  # A key there may set the variables the account names with environment="NAME=value" (who is
-  # connecting, for commits; advisory, since the account can also set them itself). sshd allows
-  # PermitUserEnvironment only outside a Match block, so it names those variables for every
-  # account, which may set nothing else. This file comes before sshd_config's own
-  # AuthorizedKeysFile, so its value is the one used; a Match block here ends with the file.
+  # The one exception is AuthorizedKeysCommand, phone-keys (phoneKeys, above), run for every
+  # account: for a shared ssh account it prints the claude-pool phone keys in that account's own
+  # file, and for any other account nothing. It gets %u and %U (the uid) and checks both against the
+  # account it looks up itself. A key in the root-owned file may set the variables the account
+  # names with environment="NAME=value" (who is connecting, for commits; advisory, since the
+  # account can also set them itself); a phone key sets none. sshd allows PermitUserEnvironment
+  # only outside a Match block, so it names those variables for every account, which may set
+  # nothing else. This file comes before sshd_config's own AuthorizedKeysFile, so its value is the
+  # one used; a Match block here ends with the file.
   # Every account but Noah's and `sshOwnKeys` takes keys only: no password or keyboard-interactive
   # login. Written as "everyone except" because Match User compares the name as typed and macOS
   # logs in ARCUS as arcus; a shared account's password is for fast user switching at the Mac.
@@ -424,6 +508,8 @@ in
     ''
     + ''
       AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
+      AuthorizedKeysCommand /etc/ssh/phone-keys %u %U
+      AuthorizedKeysCommandUser ${phoneKeysUser}
       Match User ${lib.concatStringsSep "," sshOwnKeys}
         AuthorizedKeysFile .ssh/authorized_keys
       Match User *,${lib.concatMapStringsSep "," (name: "!" + name) ([ user ] ++ sshOwnKeys)}
