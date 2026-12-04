@@ -480,6 +480,9 @@ in
   # PermitUserEnvironment only outside a Match block, so it names those variables for every
   # account, which may set nothing else. This file comes before sshd_config's own
   # AuthorizedKeysFile, so its value is the one used; a Match block here ends with the file.
+  # Every account but Noah's and `sshOwnKeys` takes keys only: no password or keyboard-interactive
+  # login. Written as "everyone except" because Match User compares the name as typed and macOS
+  # logs in ARCUS as arcus; a shared account's password is for fast user switching at the Mac.
   services.openssh.extraConfig = lib.optionalString (sshAccounts != [ ]) (
     lib.optionalString (sshEnvironment != [ ]) ''
       PermitUserEnvironment ${lib.concatStringsSep "," sshEnvironment}
@@ -488,6 +491,10 @@ in
       AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
       Match User ${lib.concatStringsSep "," sshOwnKeys}
         AuthorizedKeysFile .ssh/authorized_keys
+      Match User *,${lib.concatMapStringsSep "," (name: "!" + name) ([ user ] ++ sshOwnKeys)}
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        AuthenticationMethods publickey
     ''
   );
 
