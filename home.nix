@@ -37,6 +37,34 @@ let
   git = if (localConfig.git or null) == null then { } else localConfig.git;
   gitName = git.name or "SwiftlyNoah";
   email = git.email or "devnoahapps@gmail.com";
+  # Commits are signed with this Mac's SSH key unless your settings say `"sign": false` (an
+  # account people share, whose commits go through pull requests instead).
+  signCommits = git.sign or true;
+  # In an account people share, each person's name and email, keyed by the name their herdr
+  # workspaces start with, and the variable their SSH key sets (home/lib/workspace-author.zsh).
+  workspaceAuthors = localConfig.workspaceAuthors or null;
+  workspacePeople =
+    if workspaceAuthors == null then
+      { }
+    else
+      lib.mapAttrs (
+        person: author:
+        assert lib.assertMsg (
+          builtins.match "[a-z][a-z0-9_-]*" person != null
+        ) "workspaceAuthors: people are named in lowercase letters, digits, - and _";
+        "${author.name} <${author.email}>"
+      ) workspaceAuthors.people;
+  workspacePersonVariable =
+    let
+      variable = if workspaceAuthors == null then null else workspaceAuthors.personVariable or null;
+    in
+    if variable == null then
+      "WORKSPACE_PERSON"
+    else
+      assert lib.assertMsg (
+        builtins.match "[A-Z][A-Z0-9_]*" variable != null
+      ) "workspaceAuthors.personVariable must be a variable name";
+      variable;
   menuBarApp = (localConfig.menuBarApp or true) != false;
   trackpad = {
     Clicking = true; # tap to click
@@ -620,6 +648,20 @@ in
         # `herdr --remote` run none. Appended, so Nix's tools stay ahead of Homebrew's.
         typeset -U path
         path+=(/opt/homebrew/bin /opt/homebrew/sbin)
+      ''
+      + lib.optionalString (workspacePeople != { }) ''
+        # Commits are made as the person this shell's herdr workspace, or SSH key, names.
+        typeset -gA workspace_authors=(${
+          lib.concatStringsSep " " (
+            lib.mapAttrsToList (
+              person: author: "${lib.escapeShellArg person} ${lib.escapeShellArg author}"
+            ) workspacePeople
+          )
+        })
+        workspace_person_variable=${workspacePersonVariable}
+        f=${config.home.homeDirectory}/.dotfiles/home/lib/workspace-author.zsh
+        [[ -r $f ]] && source $f
+        unset f
       '';
       initContent = ''
         bindkey '^f' autosuggest-accept
@@ -680,7 +722,7 @@ in
       signing = {
         format = "ssh";
         key = "~/.ssh/id_ed25519.pub";
-        signByDefault = true;
+        signByDefault = signCommits;
       };
       settings = {
         user = {

@@ -207,7 +207,7 @@ on [`local.example.json`](local.example.json), and copying that to `local/config
 fine way to start.
 
 - **`config.json`**: the name and email your commits are made as (`git`: `name` and `email`;
-  `null` leaves mine), your shared browsers (`browsers`: each one's launcher name, port,
+  `null` leaves mine; `"sign": false` there leaves commits unsigned), your shared browsers (`browsers`: each one's launcher name, port,
   the `folders` whose sessions use it, `everySession` to give every session it too, as
   `<id>-browser`, and a `key` that opens it with `⌥`; `defaultBrowser` takes every other session), a `⌘⇧` key for each of your Chrome profiles
   (`chromeProfiles`: each a `key`, the Google account `email` it is signed in to, and the `name` `chrome-profiles` gives it), the repos `work-bootstrap` sets up (`workRepos`), a Claude settings
@@ -223,7 +223,11 @@ fine way to start.
   lists under Favorites, in order (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
   and the ssh host whose noah-os the menu bar's Room section uses on a Mac without its own
   (`roomHost`, such as `studio`; `null` for none), and the tailnet machine whose portal it
-  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own).
+  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own). In an
+  account people share, `workspaceAuthors` names each person (`people`: their name, keyed by
+  the word their workspaces start with, to `name` and `email`) and the variable their SSH key
+  sets (`personVariable`). On the Mac's system account, `sharedAccounts` lists other accounts
+  it guards and lets in over SSH (below).
 - **`CLAUDE.md`**: notes for your agents that shouldn't be public, such as what each
   browser is signed in to. `claude-setup` imports it into `~/.claude/CLAUDE.md`.
 
@@ -403,6 +407,17 @@ the Dock and menu bar need.
 - **Keep your home folder owner only** (`chmod 700 ~`): macOS makes it readable by every
   account in `staff`. An admin account can still read everything with sudo, so give a friend a
   Standard account unless they need to manage the Mac.
+- **An account people share** (two people's company work, say) is one more account set up the
+  same way, plus a line in `sharedAccounts` in the system account's settings: its `user`, its
+  browsers' `browserPorts`, which pf then keeps from every other account, the system's too, the
+  tailnet addresses it alone may reach (`tailnetAllow`, empty for none), and `ssh` with the
+  variables its keys may set (`environment`). sshd then takes its keys only from
+  `/etc/ssh/authorized_keys.d/<user>`, a root-owned file the account can't change, and never
+  forwards an SSH agent into it; each key there sets who is connecting
+  (`environment="ARCUS_PERSON=ryan"`). In that account's own settings, `workspaceAuthors`
+  makes each commit that of the person whose herdr workspace it comes from: `herdr-workspace ryan
+  desk` makes "ryan · desk", and its shells commit as Ryan. A workspace named for no one
+  commits as the account's own `git` identity, and `herdr-workspace` refuses to make one.
 - **Chrome is one app for the whole Mac**: the morning upgrade waits while another account's
   Chrome runs (it says whose), since replacing it would cost that Chrome its sign-ins. A
   friend logging out when they leave lets it go ahead.
@@ -457,9 +472,10 @@ home/
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
   bin/                    mac-check, mac-update, github-setup, claude-setup, mac-system-owner,
                           agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
-                          agent-browser-doctor, work-bootstrap, vpn
+                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
   lib/local-config.zsh    reads your own settings
+  lib/workspace-author.zsh commits as the person a shared account's workspace names
   lib/agent-browser-mcp/  the browser server's npm pin
 docs/                     forwards the old GitHub Pages link to noahbrauner.com/lilac-moon
 .github/                  CI, the daily flake.lock update, Dependabot, README images

@@ -7,6 +7,48 @@
   ...
 }:
 
+let
+  # Other accounts on this Mac that this one's system guards and lets in over SSH
+  # (`sharedAccounts` in local/config.json), such as an account two people share. Each names its
+  # `user`, its shared browsers' `browserPorts` (only that account may connect to them), the
+  # tailnet addresses it may start connections to (`tailnetAllow`, addresses or CIDR ranges; none
+  # by default, like every other account), and with `ssh` the environment variables its keys may
+  # set (`ssh.environment`). Its SSH keys are in /etc/ssh/authorized_keys.d/<user>, a root-owned
+  # file outside this public repo, so the account can't add a key or change what one sets.
+  # Checked here, since each value lands in pf rules and sshd's configuration.
+  sharedAccounts = map (
+    account:
+    let
+      name = account.user;
+      ports = account.browserPorts or [ ];
+      allow = account.tailnetAllow or [ ];
+      environment = (account.ssh or { }).environment or [ ];
+    in
+    assert lib.assertMsg (
+      builtins.match "[a-z_][a-z0-9_-]{0,30}" name != null && name != user
+    ) "sharedAccounts: bad user \"${name}\"";
+    assert lib.assertMsg (builtins.all (
+      port: builtins.isInt port && port > 1024 && port < 65536
+    ) ports) "sharedAccounts.${name}: browserPorts must be port numbers above 1024";
+    assert lib.assertMsg (builtins.all (
+      address: builtins.match "[0-9a-fA-F:.]+(/[0-9]{1,3})?" address != null
+    ) allow) "sharedAccounts.${name}: tailnetAllow takes IP addresses and CIDR ranges only";
+    assert lib.assertMsg (builtins.all (
+      variable: builtins.match "[A-Z][A-Z0-9_]*" variable != null
+    ) environment) "sharedAccounts.${name}: ssh.environment takes variable names only";
+    {
+      inherit
+        name
+        ports
+        allow
+        environment
+        ;
+      ssh = account ? ssh;
+    }
+  ) (localConfig.sharedAccounts or [ ]);
+  sshAccounts = builtins.filter (account: account.ssh) sharedAccounts;
+  sshEnvironment = lib.unique (lib.concatMap (account: account.environment) sshAccounts);
+in
 {
   # Determinate already manages the Nix daemon, so nix-darwin shouldn't.
   nix.enable = false;
@@ -126,6 +168,9 @@
     #   reach every device on it (King, the phone). Other people's accounts (uid 500 and up)
     #   can't start a connection to it; connections coming in (their own phone over SSH, through
     #   a machine share) and MagicDNS still work. Services' users are below 500 and unaffected.
+    # - `sharedAccounts` (above): each one's browser ports, which only that account may connect
+    #   to (${user} neither), and the tailnet addresses it alone may reach. An account that
+    #   doesn't exist yet gets its rules once it does.
     # The rules live in an anchor under com.apple, which /etc/pf.conf loads. A reload of pf.conf
     # (macOS, a VPN client) can drop them, and accounts come and go, so this job checks every
     # 15 seconds and loads them again when either changed. Log: /var/log/account-guard.log.
@@ -147,6 +192,19 @@
                 lib.concatMapStringsSep " " (browser: toString browser.port) localConfig.browsers
               } } user != ${user}\n"
           }"
+          ${lib.concatMapStrings (account: ''
+            if uid=$(/usr/bin/id -u ${account.name} 2>/dev/null) && [ "$uid" -ge 500 ]; then
+              rules="''${rules}${
+                lib.optionalString (account.ports != [ ])
+                  "block out quick proto tcp from any to 127.0.0.1 port { ${
+                    lib.concatMapStringsSep " " toString account.ports
+                  } } user != $uid\n"
+              }${
+                lib.optionalString (account.allow != [ ])
+                  "pass out quick on ! lo0 proto { tcp udp } from any to { ${lib.concatStringsSep ", " account.allow} } user $uid\n"
+              }"
+            fi
+          '') sharedAccounts}
           if [ -n "$others" ]; then
             rules="$rules"$(printf '%s\n' \
               "pass out quick on ! lo0 proto { tcp udp } from any to $magicdns port 53 user { $others}" \
@@ -292,6 +350,23 @@
     enableBashCompletion = false;
     promptInit = "";
   };
+
+  # SSH into the `sharedAccounts` that have `ssh`: their keys come only from a root-owned file,
+  # /etc/ssh/authorized_keys.d/<user> (never the account's own ~/.ssh/authorized_keys), and no
+  # one forwards their SSH agent into them. A key there may set the variables the account names
+  # with environment="NAME=value" (who is connecting, say). sshd allows PermitUserEnvironment
+  # only outside a Match block, so it names those variables for every account, which may set
+  # nothing else. A Match block in this file ends with the file.
+  services.openssh.extraConfig = lib.optionalString (sshAccounts != [ ]) (
+    lib.optionalString (sshEnvironment != [ ]) ''
+      PermitUserEnvironment ${lib.concatStringsSep "," sshEnvironment}
+    ''
+    + lib.concatMapStrings (account: ''
+      Match User ${account.name}
+        AuthorizedKeysFile /etc/ssh/authorized_keys.d/${account.name}
+        AllowAgentForwarding no
+    '') sshAccounts
+  );
 
   # Dev servers (Expo, Firebase emulator, Proxyman, Android emulator) all bind
   # listening sockets. Stealth mode keeps them from answering probes on untrusted

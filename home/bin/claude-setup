@@ -28,8 +28,6 @@ source "${0:A:h:h}/lib/local-config.zsh"
 readonly POOL_GITHUB=$(local_config .claudePool.repo)
 readonly NAME=${CLAUDE_POOL_NAME:-$(local_config .claudePool.name)}
 
-gh auth status >/dev/null 2>&1 || { print -- "Sign in to GitHub first: gh auth login, then run claude-setup again."; exit 1; }
-
 print -- "==> CLAUDE.md"
 # A real file, not a link into the repo: claude-pool writes its note into it.
 [[ -L $CLAUDE_MD ]] && rm "$CLAUDE_MD"
@@ -45,6 +43,9 @@ print -- "==> claude-pool"
 pool=false
 if [[ -z $POOL_GITHUB ]]; then
   print -- "  skipped: no pool in your settings (claudePool). \`cc\` starts plain claude."
+elif ! gh auth status >/dev/null 2>&1; then
+  print -- "  skipped: not signed in to GitHub, which the pool's private repo needs. Run gh auth login,"
+  print -- "  then claude-setup again."
 elif [[ -d $POOL_REPO/.git ]] || gh repo clone "$POOL_GITHUB" "$POOL_REPO" 2>/dev/null; then
   pool=true
   "$POOL_REPO/claude-pool" install --name "${NAME:-$USER}" --menubar

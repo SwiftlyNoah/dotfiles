@@ -16,5 +16,7 @@
   "sidebarFolders": [],
   "roomHost": null,
   "portalHost": null,
-  "menuBarApp": true
+  "menuBarApp": true,
+  "sharedAccounts": [],
+  "workspaceAuthors": null
 }
