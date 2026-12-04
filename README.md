@@ -42,7 +42,8 @@ to the chimes.
   and packs them into one dynamic wallpaper. macOS shows the frame that matches where the
   sun really is, so the lake goes dark at the actual dusk, in any season. Every display
   gets one built for its size, on its own: plug in a new monitor and Hammerspoon has it
-  wearing Lilac Moon about a minute later. `wallpaper/deskmat.py` paints the same night lake
+  wearing Lilac Moon about a minute later. An account with its own picture at
+  `~/Pictures/Wallpapers/fixed.png` wears that on every display instead. `wallpaper/deskmat.py` paints the same night lake
   as the print file for the desk mat.
 - **Noah's Mac in the menu bar** (the moon, [`apps/noahs-mac`](apps/noahs-mac)): my room's
   lights and automations, live from noah-os's `noah room` (the moon takes the light bars'
