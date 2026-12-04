@@ -433,7 +433,7 @@ the Dock and menu bar need.
   browsers' `browserPorts`, which pf then keeps from every other account, the system's too, the
   tailnet addresses it alone may reach (`tailnetAllow`, empty for none), and `ssh` with the
   variables its keys may set (`environment`). sshd then takes every account's keys from
-  `/etc/ssh/authorized_keys.d/<user>`, root-owned files no account can change, except the
+  `/etc/ssh/shared_keys.d/<user>`, root-owned files no account can change, except the
   accounts named in `sshOwnKeys` (and the system's), which keep their own
   `~/.ssh/authorized_keys`: failing closed, since macOS takes any spelling of an account's
   name. A key there can say who is connecting (`environment="ARCUS_PERSON=ryan"`), for commits
