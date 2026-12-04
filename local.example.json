@@ -16,5 +16,9 @@
   "sidebarFolders": [],
   "roomHost": null,
   "portalHost": null,
-  "menuBarApp": true
+  "menuBarApp": true,
+  "sharedAccounts": [],
+  "sshOwnKeys": [],
+  "workspaceAuthors": null,
+  "claudeAiConnectors": true
 }

@@ -7,6 +7,86 @@
   ...
 }:
 
+let
+  # Other accounts on this Mac that this one's system guards and lets in over SSH
+  # (`sharedAccounts` in local/config.json), such as an account two people share. Each names its
+  # `user`, its shared browsers' `browserPorts` (only that account may connect to them, or listen
+  # on them), the tailnet addresses it may start connections to (`tailnetAllow`: 100.64.0.0/10
+  # and fd7a:115c:a1e0::/48 addresses or ranges; none by default, like every other account), and
+  # with `ssh` the environment variables its keys may set (`ssh.environment`). Its SSH keys are in
+  # /etc/ssh/authorized_keys.d/<user>, a root-owned file outside this public repo, so the account
+  # can't add a key. Checked here, since each value lands in pf rules and sshd's configuration.
+  octet = text: builtins.stringLength text <= 3 && lib.toInt text <= 255;
+  tailnetAddress =
+    address:
+    let
+      v4 = builtins.match "100\\.(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})(/([1-9][0-9]?))?" address;
+      v6 = builtins.match "fd7a:115c:a1e0:([0-9a-f:]*[0-9a-f]|:)(/([1-9][0-9]{1,2}))?" address;
+      second = lib.toInt (builtins.elemAt v4 0);
+      v4Prefix = builtins.elemAt v4 4;
+      v6Prefix = builtins.elemAt v6 2;
+    in
+    if v4 != null then
+      second >= 64
+      && second <= 127
+      && builtins.all octet (lib.sublist 1 2 v4)
+      && (v4Prefix == null || (lib.toInt v4Prefix >= 10 && lib.toInt v4Prefix <= 32))
+    else
+      v6 != null
+      && !(lib.hasInfix ":::" address)
+      && builtins.length (lib.splitString "::" address) <= 2
+      && builtins.all (group: builtins.stringLength group <= 4) (
+        lib.splitString ":" (lib.head (lib.splitString "/" address))
+      )
+      && (v6Prefix == null || (lib.toInt v6Prefix >= 48 && lib.toInt v6Prefix <= 128));
+  sharedAccounts = map (
+    account:
+    let
+      name = account.user;
+      ports = account.browserPorts or [ ];
+      allow = account.tailnetAllow or [ ];
+      environment = (account.ssh or { }).environment or [ ];
+    in
+    assert lib.assertMsg (
+      builtins.match "[a-z_][a-z0-9_-]{0,30}" name != null && name != user
+    ) "sharedAccounts: bad user \"${name}\"";
+    assert lib.assertMsg (builtins.all (
+      port: builtins.isInt port && port > 1024 && port < 65536
+    ) ports) "sharedAccounts.${name}: browserPorts must be port numbers above 1024";
+    assert lib.assertMsg (builtins.all tailnetAddress allow)
+      "sharedAccounts.${name}: tailnetAllow takes tailnet addresses and ranges only (100.64.0.0/10, fd7a:115c:a1e0::/48)";
+    assert lib.assertMsg (builtins.all (
+      variable: builtins.match "[A-Z][A-Z0-9_]*" variable != null
+    ) environment) "sharedAccounts.${name}: ssh.environment takes variable names only";
+    {
+      inherit
+        name
+        ports
+        allow
+        environment
+        ;
+      ssh = account ? ssh;
+    }
+  ) (localConfig.sharedAccounts or [ ]);
+  sshAccounts = builtins.filter (account: account.ssh) sharedAccounts;
+  sshEnvironment = lib.unique (lib.concatMap (account: account.environment) sshAccounts);
+  # With such an account, sshd reads keys only from /etc/ssh/authorized_keys.d/<user> by default,
+  # and an account's own ~/.ssh/authorized_keys only for the accounts named here (`sshOwnKeys` in
+  # local/config.json; this one always). Failing closed matters: macOS finds an account by any
+  # spelling of its name (ARCUS, its full name), and sshd's Match User sees only the spelling
+  # typed, so a rule written for "arcus" alone could be stepped around.
+  sshOwnKeys = lib.unique (
+    [ user ]
+    ++ map (
+      name:
+      assert lib.assertMsg (
+        builtins.match "[a-z_][a-z0-9_-]{0,30}" name != null
+        && !(builtins.elem name (map (account: account.name) sharedAccounts))
+      ) "sshOwnKeys: \"${name}\" must be an account name, and not a shared account's";
+      name
+    ) (localConfig.sshOwnKeys or [ ])
+  );
+in
 {
   # Determinate already manages the Nix daemon, so nix-darwin shouldn't.
   nix.enable = false;
@@ -126,6 +206,9 @@
     #   reach every device on it (King, the phone). Other people's accounts (uid 500 and up)
     #   can't start a connection to it; connections coming in (their own phone over SSH, through
     #   a machine share) and MagicDNS still work. Services' users are below 500 and unaffected.
+    # - `sharedAccounts` (above): each one's browser ports, which only that account may connect
+    #   to (${user} neither), and the tailnet addresses it alone may reach. An account that
+    #   doesn't exist yet gets its rules once it does.
     # The rules live in an anchor under com.apple, which /etc/pf.conf loads. A reload of pf.conf
     # (macOS, a VPN client) can drop them, and accounts come and go, so this job checks every
     # 15 seconds and loads them again when either changed. Log: /var/log/account-guard.log.
@@ -141,23 +224,54 @@
         while :; do
           others=$(/usr/bin/dscl . -list /Users UniqueID |
             /usr/bin/awk -v owner="$owner" '$2 >= 500 && $2 != owner { printf "%s ", $2 }')
+          # Only ${user} may connect to its browsers' ports (out), or listen on them (in: for a
+          # connection coming in, pf's user is the one listening), so no other account can stand
+          # in for one of those browsers while it is closed.
           rules="${
-            lib.optionalString ((localConfig.browsers or [ ]) != [ ])
-              "block out quick proto tcp from any to 127.0.0.1 port { ${
-                lib.concatMapStringsSep " " (browser: toString browser.port) localConfig.browsers
-              } } user != ${user}\n"
+            lib.optionalString ((localConfig.browsers or [ ]) != [ ]) (
+              let
+                ports = lib.concatMapStringsSep " " (browser: toString browser.port) localConfig.browsers;
+              in
+              "block out quick proto tcp from any to 127.0.0.1 port { ${ports} } user != ${user}\n"
+              + "block in quick on lo0 proto tcp from any to 127.0.0.1 port { ${ports} } user != ${user}\n"
+            )
           }"
+          # The shared accounts' rules, which come before the tailnet's blocks for the others.
+          shared=
+          ${lib.concatMapStrings (account: ''
+            if uid=$(/usr/bin/id -u ${account.name} 2>/dev/null) && [ "$uid" -ge 500 ]; then
+              shared="''${shared}${
+                lib.optionalString (account.ports != [ ]) (
+                  let
+                    ports = lib.concatMapStringsSep " " toString account.ports;
+                  in
+                  "block out quick proto tcp from any to 127.0.0.1 port { ${ports} } user != $uid\n"
+                  + "block in quick on lo0 proto tcp from any to 127.0.0.1 port { ${ports} } user != $uid\n"
+                )
+              }${
+                lib.optionalString (account.allow != [ ])
+                  "pass out quick on ! lo0 proto { tcp udp } from any to { ${lib.concatStringsSep ", " account.allow} } user $uid\n"
+              }"
+            fi
+          '') sharedAccounts}
+          blocks=
           if [ -n "$others" ]; then
-            rules="$rules"$(printf '%s\n' \
+            blocks=$(printf '%s\n' \
               "pass out quick on ! lo0 proto { tcp udp } from any to $magicdns port 53 user { $others}" \
               "block out quick on ! lo0 proto tcp from any to $tailnet flags S/SA user { $others}" \
               "block out quick on ! lo0 proto udp from any to $tailnet user { $others}")
           fi
-          if [ "$rules" != "$loaded" ] || ! /sbin/pfctl -a "$anchor" -s rules 2>/dev/null | /usr/bin/grep -q .; then
-            if printf '%s\n' "$rules" | /sbin/pfctl -a "$anchor" -f - 2>&1; then
-              loaded=$rules
+          if [ "$rules$shared$blocks" != "$loaded" ] || ! /sbin/pfctl -a "$anchor" -s rules 2>/dev/null | /usr/bin/grep -q .; then
+            if printf '%s\n' "$rules$shared$blocks" | /sbin/pfctl -a "$anchor" -f - 2>&1; then
+              loaded=$rules$shared$blocks
               echo "$(/bin/date -u +%FT%TZ) rules loaded:"
-              printf '%s\n' "$rules"
+              printf '%s\n' "$loaded"
+            # pf takes an anchor whole or not at all: a shared account's rules it can't load must
+            # not cost everyone else theirs.
+            elif [ -n "$shared" ] && printf '%s\n' "$rules$blocks" | /sbin/pfctl -a "$anchor" -f - 2>&1; then
+              loaded=$rules$shared$blocks
+              echo "$(/bin/date -u +%FT%TZ) the shared accounts' rules failed to load; loaded the rest:"
+              printf '%s\n' "$rules$blocks"
             fi
           fi
           if ! /sbin/pfctl -s info 2>/dev/null | /usr/bin/grep -q '^Status: Enabled'; then
@@ -292,6 +406,25 @@
     enableBashCompletion = false;
     promptInit = "";
   };
+
+  # SSH into the `sharedAccounts` that have `ssh`: their keys come only from a root-owned file,
+  # /etc/ssh/authorized_keys.d/<user> (%u is the account's real name, however it was typed), never
+  # from the account's own ~/.ssh/authorized_keys, which stays in use only for `sshOwnKeys` (above).
+  # A key there may set the variables the account names with environment="NAME=value" (who is
+  # connecting, for commits; advisory, since the account can also set them itself). sshd allows
+  # PermitUserEnvironment only outside a Match block, so it names those variables for every
+  # account, which may set nothing else. This file comes before sshd_config's own
+  # AuthorizedKeysFile, so its value is the one used; a Match block here ends with the file.
+  services.openssh.extraConfig = lib.optionalString (sshAccounts != [ ]) (
+    lib.optionalString (sshEnvironment != [ ]) ''
+      PermitUserEnvironment ${lib.concatStringsSep "," sshEnvironment}
+    ''
+    + ''
+      AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
+      Match User ${lib.concatStringsSep "," sshOwnKeys}
+        AuthorizedKeysFile .ssh/authorized_keys
+    ''
+  );
 
   # Dev servers (Expo, Firebase emulator, Proxyman, Android emulator) all bind
   # listening sockets. Stealth mode keeps them from answering probes on untrusted
