@@ -221,6 +221,10 @@ fine way to start.
   expected to be used again (`archive`), and the folders whose data must never leave this Mac,
   where `claude-deepseek` refuses to start (`privateFolders`), and the folders Finder's sidebar
   lists under Favorites, in order (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
+  the theme (`theme`: Lilac Moon is mine, so another account names another palette in
+  `palette.json`, such as `"arcus"`, and its WezTerm, herdr and status line are recolored into it
+  and no Lilac Moon wallpaper is built), one picture for every display (`wallpaper`, a path,
+  leading `~` for home; it goes to `~/Pictures/Wallpapers/fixed.png`),
   and the ssh host whose noah-os the menu bar's Room section uses on a Mac without its own
   (`roomHost`, such as `studio`; `null` for none), and the tailnet machine whose portal it
   checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own). In an
