@@ -18,6 +18,12 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rm -rf "$LOCK"' EXIT
 
+# An account that wears its own picture (the shared arcus account wears Arcus's) puts it at
+# ~/Pictures/Wallpapers/fixed.png: every display gets that, and Lilac Moon is never built.
+if [ -f "$WALLPAPERS/fixed.png" ]; then
+  exec swift displays.swift fixed "$WALLPAPERS/fixed.png" >&2
+fi
+
 swift displays.swift sizes | while read -r W H; do
   if [ "$W $H" = "3024 1964" ]; then
     FILE="$WALLPAPERS/lilac-moon-dynamic.heic"
