@@ -104,6 +104,14 @@ in
       # `npm install -g` can't write into the read-only Nix store, so global CLIs live here.
       # mac-update keeps them at their latest release.
       NPM_CONFIG_PREFIX = "${config.home.homeDirectory}/.npm-global";
+    }
+    # `"claudeAiConnectors": false` keeps the claude.ai connectors of the account Claude Code is
+    # signed in to (mail, calendar, files) out of every session here: for an account people share
+    # that is signed in to one person's Claude. A switch for sessions, not a lock: anyone with a
+    # shell here can turn it back on (ENABLE_CLAUDEAI_MCP_SERVERS=true), and the sign-in still
+    # carries those connectors.
+    // lib.optionalAttrs ((localConfig.claudeAiConnectors or true) == false) {
+      ENABLE_CLAUDEAI_MCP_SERVERS = "false";
     };
     # Where the Claude Code native installer puts `claude` (and claude-pool its own
     # command). Dropping this makes `claude` vanish from every new shell. It lives here

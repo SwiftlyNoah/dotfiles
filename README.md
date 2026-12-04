@@ -420,6 +420,16 @@ the Dock and menu bar need.
   makes each commit that of the person whose herdr workspace it comes from: `herdr-workspace ryan
   desk` makes "ryan · desk", and its shells commit as Ryan. A workspace named for no one
   commits as the account's own `git` identity, and `herdr-workspace` refuses to make one.
+  Everything signed in there is everyone's who has a shell there:
+  - **Claude**: signed in to one person's account, its sessions would get that person's
+    claude.ai connectors (mail, calendar, files). `"claudeAiConnectors": false` in the shared
+    account's settings keeps them out (`ENABLE_CLAUDEAI_MCP_SERVERS=false` in every shell; set
+    it `true` and `./rebuild.sh` to have them). A switch, not a lock: anyone there can turn it on.
+  - **1Password**: sign it in as a guest who holds only the vault the agents need, never as a
+    person's own account, which would hand every session there that person's vaults.
+  - **GitHub**: a deploy key per repo, which can push. "Pull requests only" holds only where the
+    repo's branch protection enforces it; on a free organization's private repo it can't, so
+    there it is a convention.
 - **Chrome is one app for the whole Mac**: the morning upgrade waits while another account's
   Chrome runs (it says whose), since replacing it would cost that Chrome its sign-ins. A
   friend logging out when they leave lets it go ahead.

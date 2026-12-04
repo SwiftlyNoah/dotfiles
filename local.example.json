@@ -19,5 +19,6 @@
   "menuBarApp": true,
   "sharedAccounts": [],
   "sshOwnKeys": [],
-  "workspaceAuthors": null
+  "workspaceAuthors": null,
+  "claudeAiConnectors": true
 }
