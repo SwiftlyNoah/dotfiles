@@ -1,4 +1,5 @@
 {
+  config,
   lib,
   pkgs,
   user,
@@ -90,8 +91,10 @@ let
     ) (localConfig.sshOwnKeys or [ ])
   );
   # sshd's AuthorizedKeysCommand for the shared ssh accounts: ssh/phone_keys.py with their names
-  # written in, on the store's python3 in isolated mode. It prints, for one of those accounts only,
-  # the lines of its ~/.ssh/authorized_keys that are exactly claude-pool's phone-key form (restrict,
+  # written in, on the store's python3 in isolated mode and without site (-IS: nixpkgs' python
+  # adds the folders NIX_PYTHONPATH names at site time, isolated or not, so -I alone would let the
+  # environment load code). It prints, for one of those accounts only, the lines of its
+  # ~/.ssh/authorized_keys that are exactly claude-pool's phone-key form (restrict,
   # a forced `<home>/coding/claude-pool/claude-pool remote serve <the key's id>`, and nothing that
   # widens it), rebuilt from their checked parts, so the account can let in its paired phones but
   # can't give itself a shell key. sshd runs it as phoneKeysUser, a hidden service account with a
@@ -107,7 +110,7 @@ let
     assert lib.assertMsg (lib.hasInfix marker source)
       "ssh/phone_keys.py has no ACCOUNTS line to write the accounts into";
     pkgs.writeScript "phone-keys" (
-      "#!${pkgs.python3.interpreter} -I\n" + builtins.replaceStrings [ marker ] [ accounts ] source
+      "#!${pkgs.python3.interpreter} -IS\n" + builtins.replaceStrings [ marker ] [ accounts ] source
     );
   # Installed root-owned outside the store, since sshd refuses a command in a folder its group can
   # write (it checks every folder up from the command's real path, and /nix/store is group nixbld,
@@ -497,8 +500,12 @@ in
   # names with environment="NAME=value" (who is connecting, for commits; advisory, since the
   # account can also set them itself); a phone key sets none. sshd allows PermitUserEnvironment
   # only outside a Match block, so it names those variables for every account, which may set
-  # nothing else. This file comes before sshd_config's own AuthorizedKeysFile, so its value is the
-  # one used; a Match block here ends with the file.
+  # nothing else. This file (100-nix-darwin.conf) comes before sshd_config's own
+  # AuthorizedKeysFile and nix-darwin's 101-authorized-keys.conf, and sshd keeps the first value it
+  # reads, so its AuthorizedKeysFile and AuthorizedKeysCommand are the ones used; a Match block
+  # here ends with the file. That leaves 101's command, which prints the keys in
+  # users.users.<name>.openssh.authorizedKeys, unused for every account, so setting such a key
+  # while a shared account has ssh is an error (the assertion below).
   # Every account but Noah's and `sshOwnKeys` takes keys only: no password or keyboard-interactive
   # login. Written as "everyone except" because Match User compares the name as typed and macOS
   # logs in ARCUS as arcus; a shared account's password is for fast user switching at the Mac.
@@ -518,6 +525,17 @@ in
         AuthenticationMethods publickey
     ''
   );
+  assertions = [
+    {
+      assertion =
+        sshAccounts == [ ]
+        || builtins.all (
+          account:
+          account.openssh.authorizedKeys.keys == [ ] && account.openssh.authorizedKeys.keyFiles == [ ]
+        ) (builtins.attrValues config.users.users);
+      message = "users.users.<name>.openssh.authorizedKeys would go unused: with a shared ssh account, sshd's AuthorizedKeysCommand is phone-keys (configuration.nix, services.openssh.extraConfig)";
+    }
+  ];
 
   # Dev servers (Expo, Firebase emulator, Proxyman, Android emulator) all bind
   # listening sockets. Stealth mode keeps them from answering probes on untrusted
