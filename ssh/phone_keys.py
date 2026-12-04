@@ -1,6 +1,6 @@
 """sshd's AuthorizedKeysCommand for the shared accounts (`sharedAccounts` with `ssh` in local/config.json).
 
-Such an account's SSH keys come only from the root-owned /etc/ssh/authorized_keys.d/<user>, so sshd never reads the
+Such an account's SSH keys come only from the root-owned /etc/ssh/shared_keys.d/<user>, so sshd never reads the
 account's own ~/.ssh/authorized_keys. claude-pool pairs a phone by writing the phone's key there, in one fixed form: a
 key that can only run claude-pool's `remote serve`. This command prints exactly those lines from that file, rebuilt
 from their checked parts, and nothing else, so the account can let its paired phones in but can never give itself an
