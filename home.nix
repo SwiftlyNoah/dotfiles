@@ -83,8 +83,22 @@ let
       live path
     else
       pkgs.runCommand (baseNameOf path) { } ''
-        ${pkgs.python3}/bin/python3 -I ${./palette.py} --recolor ${theme} ${./. + "/${path}"} ${./palette.json} > $out
+        ${recolor "${./. + "/${path}"}"} > $out
       '';
+  # A folder the same way, file by file, for a config linked as a whole folder: an account that
+  # switches theme keeps its link where it was (a file link in its place would be written
+  # through the old folder link, into the repo).
+  themedFolder =
+    path:
+    if lilacMoon then
+      live path
+    else
+      pkgs.runCommand (baseNameOf path) { } ''
+        mkdir $out
+        for f in ${./. + "/${path}"}/*; do ${recolor "$f"} > "$out/$(basename "$f")"; done
+      '';
+  recolor =
+    file: "${pkgs.python3}/bin/python3 -I ${./palette.py} --recolor ${theme} ${file} ${./palette.json}";
   wallpaper = localConfig.wallpaper or null;
   trackpad = {
     Clicking = true; # tap to click
@@ -144,7 +158,6 @@ in
 
     file =
       lib.mapAttrs (_: path: { source = themed path; }) {
-        ".config/wezterm/wezterm.lua" = "home/.config/wezterm/wezterm.lua";
         # The config, not the folder: herdr keeps its sockets, logs and sessions beside it,
         # which belong to this Mac, not to the repo.
         ".config/herdr/config.toml" = "home/.config/herdr/config.toml";
@@ -174,6 +187,8 @@ in
       // {
         # What wallpaper/new-displays.sh reads: the theme, and the account's own picture.
         ".config/dotfiles/theme".text = theme;
+        # The folder, as it always was: see themedFolder.
+        ".config/wezterm".source = themedFolder "home/.config/wezterm";
       }
       // lib.optionalAttrs (wallpaper != null) {
         "Pictures/Wallpapers/fixed.png".source = config.lib.file.mkOutOfStoreSymlink (
