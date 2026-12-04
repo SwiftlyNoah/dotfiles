@@ -20,11 +20,11 @@ let
   tailnetAddress =
     address:
     let
-      v4 = builtins.match "100\\.([0-9]{1,3})\\.([0-9]{1,3})\\.([0-9]{1,3})(/([0-9]{1,2}))?" address;
-      v6 = builtins.match "fd7a:115c:a1e0:[0-9a-f:]*[0-9a-f](/([0-9]{2,3}))?" address;
+      v4 = builtins.match "100\\.(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})\\.(0|[1-9][0-9]{0,2})(/([1-9][0-9]?))?" address;
+      v6 = builtins.match "fd7a:115c:a1e0:([0-9a-f:]*[0-9a-f]|:)(/([1-9][0-9]{1,2}))?" address;
       second = lib.toInt (builtins.elemAt v4 0);
       v4Prefix = builtins.elemAt v4 4;
-      v6Prefix = builtins.elemAt v6 1;
+      v6Prefix = builtins.elemAt v6 2;
     in
     if v4 != null then
       second >= 64
@@ -75,7 +75,17 @@ let
   # local/config.json; this one always). Failing closed matters: macOS finds an account by any
   # spelling of its name (ARCUS, its full name), and sshd's Match User sees only the spelling
   # typed, so a rule written for "arcus" alone could be stepped around.
-  sshOwnKeys = lib.unique ([ user ] ++ (localConfig.sshOwnKeys or [ ]));
+  sshOwnKeys = lib.unique (
+    [ user ]
+    ++ map (
+      name:
+      assert lib.assertMsg (
+        builtins.match "[a-z_][a-z0-9_-]{0,30}" name != null
+        && !(builtins.elem name (map (account: account.name) sharedAccounts))
+      ) "sshOwnKeys: \"${name}\" must be an account name, and not a shared account's";
+      name
+    ) (localConfig.sshOwnKeys or [ ])
+  );
 in
 {
   # Determinate already manages the Nix daemon, so nix-darwin shouldn't.
