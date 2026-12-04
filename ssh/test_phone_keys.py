@@ -7,6 +7,7 @@ import base64
 import hashlib
 import importlib.util
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -282,9 +283,27 @@ class Files(unittest.TestCase):
         self.write(phone(command=self.command()))
         for kwargs in ({"uid": self.uid + 1}, {"uid": "x"}, {"uid": "-1"}, {"uid": ""}, {"uid": "５"},
                        {"account": self.account(name="ARCUS")}, {"account": self.account(name="other")},
-                       {"account": False}, {"account": self.account(uid=0), "uid": 0}):
+                       {"account": False}):
             with self.subTest(kwargs=kwargs):
                 self.assertEqual(self.run_for(**kwargs)[0], None)
+
+    def test_root_is_never_the_account(self):
+        """Even an account at uid 0 whose home passes every file check (read_lines stands in for a root-owned home here)
+        gets nothing: the uid check stops it before the file is read."""
+        read = []
+
+        def read_lines(home, uid):
+            read.append(uid)
+            return [phone(command=self.command()).encode()]
+        saved, pk.read_lines = pk.read_lines, read_lines
+        try:
+            self.assertEqual(self.run_for()[0], [phone(command=self.command())])     # the stand-in does read
+            read.clear()
+            self.assertIsNone(self.run_for(account=self.account(uid=0), uid=0)[0])
+        finally:
+            pk.read_lines = saved
+        self.assertEqual(read, [])
+        self.assertIn("is not uid", self.warnings[-1])
 
     def test_wrong_owner(self):
         self.write(phone(command=self.command()))
@@ -379,11 +398,39 @@ class Files(unittest.TestCase):
                 self.assertIsNone(pk.phone_keys(argv, frozenset({"arcus"}), lambda name: self.account()))
 
 
+def shebang_flags():
+    """The interpreter flags configuration.nix's shebang for the script gives (phoneKeys there)."""
+    found = re.findall(r'"#!\$\{pkgs\.python3\.interpreter\}((?: -[A-Za-z]+)*)\\n"',
+                       (HERE.parent / "configuration.nix").read_text())
+    if len(found) != 1:
+        raise AssertionError("configuration.nix has no single shebang for phone-keys")
+    return found[0].split()
+
+
 class Script(unittest.TestCase):
+    def run_script(self, env):
+        return subprocess.run([sys.executable, *shebang_flags(), str(HERE / "phone_keys.py"), "arcus",
+                               str(os.getuid())], capture_output=True, env=env, check=False)
+
     def test_unbaked_script_prints_nothing(self):
         """As a script, with no accounts written in, it prints nothing for anyone, and reads no environment."""
-        run = subprocess.run([sys.executable, "-I", str(HERE / "phone_keys.py"), "arcus", str(os.getuid())],
-                             capture_output=True, env={"HOME": "/nonexistent"}, check=False)
+        run = self.run_script({"HOME": "/nonexistent"})
+        self.assertEqual((run.returncode, run.stdout), (0, b""))
+
+    def test_environment_loads_no_code(self):
+        """Under the shebang's flags, no variable makes the interpreter run code from elsewhere: not PYTHONPATH or
+        PYTHONSTARTUP (-I), nor nixpkgs' NIX_PYTHONPATH, whose folders site adds with their .pth files (-S)."""
+        self.assertIn("-IS", shebang_flags())
+        planted = Path(tempfile.mkdtemp(prefix="phone-keys-planted."))
+        code = "import os; os.write(1, b'planted ran\\n')\n"
+        (planted / "planted.pth").write_text(code)
+        (planted / "sitecustomize.py").write_text(code)
+        (planted / "usercustomize.py").write_text(code)
+        (planted / "re.py").write_text(code)
+        env = {"HOME": str(planted), "NIX_PYTHONPATH": str(planted), "NIX_PYTHONPREFIX": str(planted),
+               "PYTHONPATH": str(planted), "PYTHONSTARTUP": str(planted / "re.py"), "PYTHONUSERBASE": str(planted)}
+        run = self.run_script(env)
+        self.assertNotIn(b"planted ran", run.stdout + run.stderr)
         self.assertEqual((run.returncode, run.stdout), (0, b""))
 
     def test_marker_line_for_the_accounts(self):

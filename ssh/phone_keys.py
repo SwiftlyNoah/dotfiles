@@ -20,7 +20,7 @@ else may write, an oversized file or any line in another shape prints nothing fo
 since sshd sends the command's stderr to /dev/null, and to stderr for a run by hand.
 
 configuration.nix installs it root-owned in /etc/ssh with the shared ssh accounts written in below, and runs it on
-the store's python3 in isolated mode (-I). Its tests are test_phone_keys.py, beside it.
+the store's python3 in isolated mode without site (-IS). Its tests are test_phone_keys.py, beside it.
 """
 
 import base64
