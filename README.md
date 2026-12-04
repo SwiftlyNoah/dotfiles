@@ -42,8 +42,7 @@ to the chimes.
   and packs them into one dynamic wallpaper. macOS shows the frame that matches where the
   sun really is, so the lake goes dark at the actual dusk, in any season. Every display
   gets one built for its size, on its own: plug in a new monitor and Hammerspoon has it
-  wearing Lilac Moon about a minute later. An account with its own picture at
-  `~/Pictures/Wallpapers/fixed.png` wears that on every display instead. `wallpaper/deskmat.py` paints the same night lake
+  wearing Lilac Moon about a minute later. `wallpaper/deskmat.py` paints the same night lake
   as the print file for the desk mat.
 - **Noah's Mac in the menu bar** (the moon, [`apps/noahs-mac`](apps/noahs-mac)): my room's
   lights and automations, live from noah-os's `noah room` (the moon takes the light bars'
@@ -222,6 +221,10 @@ fine way to start.
   expected to be used again (`archive`), and the folders whose data must never leave this Mac,
   where `claude-deepseek` refuses to start (`privateFolders`), and the folders Finder's sidebar
   lists under Favorites, in order (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
+  the theme (`theme`: Lilac Moon is mine, so another account names another palette in
+  `palette.json`, such as `"arcus"`, and its WezTerm, herdr and status line are recolored into it
+  and no Lilac Moon wallpaper is built), one picture for every display (`wallpaper`, a path,
+  leading `~` for home; it goes to `~/Pictures/Wallpapers/fixed.png`),
   and the ssh host whose noah-os the menu bar's Room section uses on a Mac without its own
   (`roomHost`, such as `studio`; `null` for none), and the tailnet machine whose portal it
   checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own). In an

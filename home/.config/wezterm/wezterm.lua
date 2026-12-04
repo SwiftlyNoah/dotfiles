@@ -11,6 +11,11 @@ moon.cursor_border = "#908caa"
 moon.cursor_fg = "#1f1d30"
 moon.selection_bg = "#4a3f66" -- iris mixed into the ground
 moon.selection_fg = "#e0def4"
+-- The sixteen terminal colors, written out though they're the built-in scheme's own, so that
+-- another theme's recolor (palette.py --recolor) reaches them too: overlay, love, foam, gold,
+-- pine, iris, rose, bright; muted in place of overlay for the bright black.
+moon.ansi = { "#393552", "#eb6f92", "#9ccfd8", "#f6c177", "#3e8fb0", "#c4a7e7", "#ea9a97", "#e0def4" }
+moon.brights = { "#6e6a86", "#eb6f92", "#9ccfd8", "#f6c177", "#3e8fb0", "#c4a7e7", "#ea9a97", "#e0def4" }
 config.color_schemes = { Moon = moon }
 config.color_scheme = "Moon"
 

@@ -18,10 +18,14 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rm -rf "$LOCK"' EXIT
 
-# An account that wears its own picture (the shared arcus account wears Arcus's) puts it at
-# ~/Pictures/Wallpapers/fixed.png: every display gets that, and Lilac Moon is never built.
+# An account with a picture of its own (`"wallpaper"` in its local config, which home.nix links
+# to ~/Pictures/Wallpapers/fixed.png) gives every display that. One in another theme than Lilac
+# Moon (`"theme"`, which home.nix writes to ~/.config/dotfiles/theme) never builds Lilac Moon.
 if [ -f "$WALLPAPERS/fixed.png" ]; then
   swift displays.swift fixed "$WALLPAPERS/fixed.png" >&2
+  exit 0
+fi
+if [ "$(cat "$HOME/.config/dotfiles/theme" 2>/dev/null || echo lilac-moon)" != lilac-moon ]; then
   exit 0
 fi
 

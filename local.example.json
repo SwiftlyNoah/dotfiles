@@ -20,5 +20,7 @@
   "sharedAccounts": [],
   "sshOwnKeys": [],
   "workspaceAuthors": null,
-  "claudeAiConnectors": true
+  "claudeAiConnectors": true,
+  "theme": "lilac-moon",
+  "wallpaper": null
 }
