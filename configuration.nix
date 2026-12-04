@@ -15,7 +15,7 @@ let
   # on them), the tailnet addresses it may start connections to (`tailnetAllow`: 100.64.0.0/10
   # and fd7a:115c:a1e0::/48 addresses or ranges; none by default, like every other account), and
   # with `ssh` the environment variables its keys may set (`ssh.environment`). Its SSH keys are in
-  # /etc/ssh/authorized_keys.d/<user>, a root-owned file outside this public repo, so the account
+  # /etc/ssh/shared_keys.d/<user>, a root-owned file outside this public repo, so the account
   # can't add a key. The one exception is a phone claude-pool pairs to it: from the account's own
   # ~/.ssh/authorized_keys, sshd takes only the lines in claude-pool's phone-key form, whose key can
   # do nothing but run that account's claude-pool (phoneKeys, below). Checked here, since each value
@@ -74,7 +74,7 @@ let
   ) (localConfig.sharedAccounts or [ ]);
   sshAccounts = builtins.filter (account: account.ssh) sharedAccounts;
   sshEnvironment = lib.unique (lib.concatMap (account: account.environment) sshAccounts);
-  # With such an account, sshd reads keys only from /etc/ssh/authorized_keys.d/<user> by default,
+  # With such an account, sshd reads keys only from /etc/ssh/shared_keys.d/<user> by default,
   # and an account's own ~/.ssh/authorized_keys only for the accounts named here (`sshOwnKeys` in
   # local/config.json; this one always). Failing closed matters: macOS finds an account by any
   # spelling of its name (ARCUS, its full name), and sshd's Match User sees only the spelling
@@ -491,8 +491,9 @@ in
   };
 
   # SSH into the `sharedAccounts` that have `ssh`: their keys come only from a root-owned file,
-  # /etc/ssh/authorized_keys.d/<user> (%u is the account's real name, however it was typed), never
+  # /etc/ssh/shared_keys.d/<user> (%u is the account's real name, however it was typed), never
   # from the account's own ~/.ssh/authorized_keys, which stays in use only for `sshOwnKeys` (above).
+  # Not /etc/ssh/authorized_keys.d: nix-darwin refuses to activate while that folder exists.
   # The one exception is AuthorizedKeysCommand, phone-keys (phoneKeys, above), run for every
   # account: for a shared ssh account it prints the claude-pool phone keys in that account's own
   # file, and for any other account nothing. It gets %u and %U (the uid) and checks both against the
@@ -514,7 +515,7 @@ in
       PermitUserEnvironment ${lib.concatStringsSep "," sshEnvironment}
     ''
     + ''
-      AuthorizedKeysFile /etc/ssh/authorized_keys.d/%u
+      AuthorizedKeysFile /etc/ssh/shared_keys.d/%u
       AuthorizedKeysCommand /etc/ssh/phone-keys %u %U
       AuthorizedKeysCommandUser ${phoneKeysUser}
       Match User ${lib.concatStringsSep "," sshOwnKeys}
