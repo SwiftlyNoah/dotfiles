@@ -577,12 +577,15 @@ function BarPrivacy.push(force)
     barTrigger({ "--trigger", "noah_privacy", "ON=" .. (on and "1" or "0"), "WHY=" .. (why or "") })
   end
 end
-hs.hotkey.bind({ "ctrl", "alt" }, "H", function()
-  BarPrivacy.manual = not BarPrivacy.manual
-  hs.alert.show(BarPrivacy.manual and "Bar: private" or "Bar: back to normal", 0.8)
-  BarPrivacy.push()
-end)
-BarPrivacyTimer = hs.timer.doEvery(2, function() BarPrivacy.push() end)
+-- Only where the bar is installed (a Lilac Moon account: home.nix's programs.sketchybar).
+if hs.fs.attributes(barPath) then
+  hs.hotkey.bind({ "ctrl", "alt" }, "H", function()
+    BarPrivacy.manual = not BarPrivacy.manual
+    hs.alert.show(BarPrivacy.manual and "Bar: private" or "Bar: back to normal", 0.8)
+    BarPrivacy.push()
+  end)
+  BarPrivacyTimer = hs.timer.doEvery(2, function() BarPrivacy.push() end)
+end
 BarScreenWatcher = hs.screen.watcher.new(function()
   mirroring = mirrored()
   BarPrivacy.push()

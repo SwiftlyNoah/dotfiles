@@ -69,6 +69,40 @@ let
   # Noah's Pool's own menu bar item; false hides it (the app keeps running, and the Lilac Moon
   # bar's pool pill opens it). Per account, since other pool members keep theirs.
   poolStatusItem = (localConfig.poolStatusItem or true) != false;
+  # Lilac Moon is my own. Another account wears another palette from palette.json with
+  # `"theme"` in its local config (the shared arcus account: "arcus"): its WezTerm, herdr and
+  # status line are copies recolored by palette.py, rebuilt when the originals change, and no
+  # Lilac Moon wallpaper is built there. `"wallpaper"` gives the account one picture of its
+  # own for every display (wallpaper/new-displays.sh), linked live from where it lives.
+  theme = localConfig.theme or "lilac-moon";
+  lilacMoon = theme == "lilac-moon";
+  palettes = builtins.fromJSON (builtins.readFile ./palette.json);
+  themed =
+    assert lib.assertMsg (
+      lilacMoon || (builtins.hasAttr theme palettes && theme != "moon" && theme != "dawn")
+    ) "theme: \"lilac-moon\" or another palette in palette.json, not \"${theme}\"";
+    path:
+    if lilacMoon then
+      live path
+    else
+      pkgs.runCommand (baseNameOf path) { } ''
+        ${recolor "${./. + "/${path}"}"} > $out
+      '';
+  # A folder the same way, file by file, for a config linked as a whole folder: an account that
+  # switches theme keeps its link where it was (a file link in its place would be written
+  # through the old folder link, into the repo).
+  themedFolder =
+    path:
+    if lilacMoon then
+      live path
+    else
+      pkgs.runCommand (baseNameOf path) { } ''
+        mkdir $out
+        for f in ${./. + "/${path}"}/*; do ${recolor "$f"} > "$out/$(basename "$f")"; done
+      '';
+  recolor =
+    file: "${pkgs.python3}/bin/python3 -I ${./palette.py} --recolor ${theme} ${file} ${./palette.json}";
+  wallpaper = localConfig.wallpaper or null;
   trackpad = {
     Clicking = true; # tap to click
     FirstClickThreshold = 0; # a light click
@@ -127,13 +161,14 @@ in
     ];
 
     file =
-      lib.mapAttrs (_: path: { source = live path; }) {
-        ".config/wezterm" = "home/.config/wezterm";
-        # The Lilac Moon bar's Lua (programs.sketchybar below runs it).
-        ".config/sketchybar" = "home/.config/sketchybar";
-        # The config and our chimes, not the folder: herdr keeps its sockets, logs and
-        # sessions beside them, which belong to this Mac, not to the repo.
+      lib.mapAttrs (_: path: { source = themed path; }) {
+        # The config, not the folder: herdr keeps its sockets, logs and sessions beside it,
+        # which belong to this Mac, not to the repo.
         ".config/herdr/config.toml" = "home/.config/herdr/config.toml";
+        # Claude Code's status line (home/.claude/settings.json runs it from here).
+        ".claude/statusline.sh" = "home/.claude/statusline.sh";
+      }
+      // lib.mapAttrs (_: path: { source = live path; }) {
         ".config/herdr/sounds" = "home/.config/herdr/sounds";
         # The Mac's alert sound, the same "Lilac" as herdr's agent-needs-me chime (synth.py).
         "Library/Sounds/Lilac.aiff" = "home/Library/Sounds/Lilac.aiff";
@@ -152,15 +187,34 @@ in
       }
       // lib.genAttrs (map (hook: ".config/git/hooks/${hook}") gitHooks) (_: {
         source = live "home/.config/git/hooks/dispatch";
-      });
+      })
+      // {
+        # What wallpaper/new-displays.sh reads: the theme, and the account's own picture.
+        ".config/dotfiles/theme".text = theme;
+        # The folder, as it always was: see themedFolder.
+        ".config/wezterm".source = themedFolder "home/.config/wezterm";
+      }
+      // lib.optionalAttrs lilacMoon {
+        # The Lilac Moon bar's Lua (programs.sketchybar below runs it).
+        ".config/sketchybar".source = live "home/.config/sketchybar";
+      }
+      // lib.optionalAttrs (wallpaper != null) {
+        "Pictures/Wallpapers/fixed.png".source = config.lib.file.mkOutOfStoreSymlink (
+          if lib.hasPrefix "~/" wallpaper then
+            config.home.homeDirectory + lib.removePrefix "~" wallpaper
+          else
+            wallpaper
+        );
+      };
   };
 
   # The Lilac Moon bar: SketchyBar, configured in Lua (home/.config/sketchybar, linked live
   # above), started at login and kept running. It's drawn over the menu bar, which macOS never
-  # hides (_HIHideMenuBar), so the menu bar is never seen. The app font's icon map sits beside its config, where
-  # items/front_app.lua finds it.
+  # hides (_HIHideMenuBar), so the menu bar is never seen. The app font's icon map sits beside
+  # its config, where items/front_app.lua finds it. Lilac Moon accounts only: another theme
+  # keeps macOS's own menu bar and Dock.
   programs.sketchybar = {
-    enable = true;
+    enable = lilacMoon;
     configType = "lua";
     sbarLuaPackage = pkgs.sbarlua;
     extraPackages = [
@@ -169,8 +223,9 @@ in
       pkgs.switchaudio-osx # Controls' sound outputs
     ];
   };
-  xdg.configFile."sketchybar-app-font/icon_map.lua".source =
-    "${pkgs.sketchybar-app-font}/lib/sketchybar-app-font/icon_map.lua";
+  xdg.configFile."sketchybar-app-font/icon_map.lua" = lib.mkIf lilacMoon {
+    source = "${pkgs.sketchybar-app-font}/lib/sketchybar-app-font/icon_map.lua";
+  };
 
   # The shared browsers' launcher apps, rebuilt when their icons change. On every switch,
   # since the icons live outside this repo (~/.config/agent-browser).
@@ -521,9 +576,10 @@ in
         AppleInterfaceStyle = "Dark";
         KeyRepeat = 2; # fast key repeat
         InitialKeyRepeat = 15; # short delay before repeat
-        # The menu bar never hides, so it never slides down over the Lilac Moon bar, which is
-        # drawn above it and covers it whole, taking every click (home/.config/sketchybar).
-        _HIHideMenuBar = false;
+        # On Lilac Moon the menu bar never hides, so it never slides down over the Lilac Moon
+        # bar, which is drawn above it and covers it whole, taking every click
+        # (home/.config/sketchybar). Another theme has no bar and auto-hides it.
+        _HIHideMenuBar = !lilacMoon;
         AppleShowAllExtensions = true;
         # The alert sound: "Lilac", herdr's agent-needs-me chime (home/.config/herdr/sounds).
         "com.apple.sound.beep.sound" = "${config.home.homeDirectory}/Library/Sounds/Lilac.aiff";
@@ -537,9 +593,6 @@ in
       };
       "com.apple.dock" = {
         autohide = true;
-        # It never slides out: the Lilac Moon bar, AltTab, ⌘Tab, the app hotkeys and Spotlight
-        # do its jobs. ⌥⌘D turns auto-hide off to bring it back.
-        autohide-delay = 1000.0;
         orientation = "left";
         tilesize = 44;
         # No "recent apps" section: each agent browser that ran would leave a plain Chrome
@@ -553,7 +606,11 @@ in
         wvous-bl-corner = 1;
         wvous-br-corner = 1;
         showAppExposeGestureEnabled = true;
-      };
+      }
+      # On Lilac Moon it never slides out: the bar, AltTab, ⌘Tab, the app hotkeys and Spotlight
+      # do its jobs, and ⌥⌘D turns auto-hide off to bring it back. Another theme keeps macOS's
+      # own delay.
+      // lib.optionalAttrs lilacMoon { autohide-delay = 1000.0; };
       # List view everywhere (search results too), the path bar and the preview pane, no
       # desktop icons, View, Use Groups (⌃⌘0) by Date Added, and the Trash emptied of what
       # has been in it for 30 days.
