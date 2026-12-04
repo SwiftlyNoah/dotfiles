@@ -21,7 +21,8 @@ trap 'rm -rf "$LOCK"' EXIT
 # An account that wears its own picture (the shared arcus account wears Arcus's) puts it at
 # ~/Pictures/Wallpapers/fixed.png: every display gets that, and Lilac Moon is never built.
 if [ -f "$WALLPAPERS/fixed.png" ]; then
-  exec swift displays.swift fixed "$WALLPAPERS/fixed.png" >&2
+  swift displays.swift fixed "$WALLPAPERS/fixed.png" >&2
+  exit 0
 fi
 
 swift displays.swift sizes | while read -r W H; do
