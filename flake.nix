@@ -110,7 +110,7 @@
                 deadnix
                 gitleaks
                 jq
-                lua
+                lua5_4 # the bar (SbarLua) and Hammerspoon both run 5.4 or newer: `//`, `<<`, `\u{...}`
                 nixfmt
                 python3
                 shellcheck

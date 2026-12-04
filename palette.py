@@ -4,7 +4,7 @@
     python3 palette.py --check
     python3 palette.py --recolor THEME FILE [PALETTE_JSON]
 
-WezTerm's Lua, herdr's TOML and the status line's shell write their colors out. Every color
+WezTerm's and the bar's Lua, herdr's TOML and the status line's shell write their colors out. Every color
 there must be one of Lilac Moon's (moon in palette.json), and the status line's RGB triples
 must match the hex beside them. The Python that paints with the palette reads the file itself.
 
@@ -26,6 +26,7 @@ FILES = [
     "home/.config/wezterm/wezterm.lua",
     "home/.config/herdr/config.toml",
     "home/.claude/statusline.sh",
+    "home/.config/sketchybar/lilac.lua",
 ]
 RGB = re.compile(r"rgb (\d+) (\d+) (\d+)\)(\s*#\s*)(#[0-9a-fA-F]{6})")
 HERDR_BASE = re.compile(r'^name = "rose-pine"$', re.M)

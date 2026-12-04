@@ -370,6 +370,71 @@ in
         StandardErrorPath = "/var/log/account-guard.log";
       };
     };
+
+    # The fans (apps/fan-control), automatic or at a speed set with `fan-speed` (home/bin) for a
+    # while: root, since only root can write to the SMC. It reads the one-line request only
+    # ${user}'s account can write, never goes below the fans' minimum, and hands them back to macOS
+    # when a set speed runs out, when the CPU passes 90°C, when the temperature reading (the
+    # sensor log below) goes stale, and when it stops. On with `fanControl` in local/config.json.
+    fan-control =
+      let
+        fanControl = pkgs.runCommandCC "fan-control" { } ''
+          mkdir -p $out/bin
+          $CC -O2 -Wall -Wextra -framework IOKit -o $out/bin/fan-control ${./apps/fan-control/fan-control.c}
+        '';
+      in
+      lib.mkIf (localConfig.fanControl or false) {
+        command = "${fanControl}/bin/fan-control daemon '/Users/${user}/Library/Application Support/fan-control/request' /Users/Shared/fan-control.json";
+        serviceConfig = {
+          RunAtLoad = true;
+          KeepAlive = true;
+          ThrottleInterval = 10;
+          StandardErrorPath = "/var/log/fan-control.log";
+        };
+      };
+
+    # The Studio's sensor log (apps/studio-sensors): macmon's power, load, memory pressure and
+    # temperatures every 10 seconds, plus who is using the Mac, in /Users/Shared/studio-sensors
+    # for every account and for `studio-stats` (home/bin) over ssh from other Macs. It runs as the
+    # account `studioSensors.user` names in local/config.json (a friend's, at his request), from
+    # boot, logged in or not; a Mac whose local config names none gets no job.
+    studio-sensors =
+      let
+        # 26.05's macmon (0.6.1) panics reading the M5 Max's sensors; 0.11.0 reads them.
+        # Drop this once the channel has 0.11 or newer.
+        macmon = pkgs.macmon.overrideAttrs (old: rec {
+          version = "0.11.0";
+          src = pkgs.fetchFromGitHub {
+            owner = "vladkens";
+            repo = "macmon";
+            tag = "v${version}";
+            hash = "sha256-TWrT5NG8XW/C7rgKMw06s+Ynsvly6bM1s+ffcV19tgo=";
+          };
+          cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+            inherit (old) pname;
+            inherit version src;
+            hash = "sha256-H6CaEsLR1yXtMTU8m30P1nUSG2QidK+IaOwzn6zgRxk=";
+          };
+          # It samples launchd, which the build sandbox can't see.
+          checkFlags = [ "--skip=procs::tests::samples_current_process" ];
+        });
+      in
+      lib.mkIf ((localConfig.studioSensors or null) != null) {
+        path = [
+          macmon
+          pkgs.python3
+        ];
+        command = "${pkgs.python3}/bin/python3 -I ${./apps/studio-sensors/studio-sensors}";
+        serviceConfig = {
+          UserName = localConfig.studioSensors.user;
+          RunAtLoad = true;
+          KeepAlive = true;
+          ThrottleInterval = 30;
+          ProcessType = "Background";
+          LowPriorityIO = true;
+          StandardErrorPath = "/Users/Shared/studio-sensors.log";
+        };
+      };
   };
 
   # The Hue Bridge sits alone on a private cable to the Studio's built-in Ethernet port (en0):

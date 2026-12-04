@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""The Studio's sensor log: macmon's readings every 10 seconds, kept small, for anyone on the Mac.
+
+Runs as the account `studioSensors.user` names in local/config.json (configuration.nix starts it
+at boot as a launchd daemon, logged in or not). Each reading is one compact JSON line:
+
+  power (W), CPU and GPU load (%), memory pressure and swap, temperatures, fans, and who is using
+  the Mac (CPU and memory per account, plus the three busiest processes by name only).
+
+macmon's per-core arrays are left out: a day is about 6 MB instead of about 26.
+
+Files, in /Users/Shared/studio-sensors (every account can read them; nothing in them is private):
+  latest.json        the newest reading, replaced atomically (what `studio-stats` and the bar read)
+  YYYY-MM-DD.jsonl   one line per reading, local date; files older than KEEP_DAYS are removed
+The running account also gets ~/sensor_logs, a link to that folder.
+
+It reads only: macmon (no sudo needed on Apple silicon) and `ps`. It never stops, starts or
+signals another process.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DIR = Path(os.environ.get("STUDIO_SENSORS_DIR", "/Users/Shared/studio-sensors"))
+INTERVAL_MS = 10_000
+KEEP_DAYS = 120  # past the M5 Ultra keep-or-cancel call (about 2027-01-10) with room to spare
+GB = 1024**3
+SERVICE_PREFIXES = ("nb",)  # the portal's own users: nbportal, nbbuild, nbdeploy
+
+
+def r(x: float | None, n: int = 1) -> float | None:
+    return None if x is None else round(float(x), n)
+
+
+def human_users() -> set[str]:
+    """Accounts with a real home folder and a uid of 500 or more: the people on this Mac."""
+    out = set()
+    for p in pwd.getpwall():
+        if p.pw_uid >= 500 and p.pw_dir.startswith("/Users/") and not p.pw_name.startswith("_"):
+            out.add(p.pw_name)
+    return out
+
+
+def who_is_using(ncpu: int, people: set[str]) -> tuple[dict, list]:
+    """CPU (% of the whole Mac) and resident memory per account, and the three busiest processes."""
+    try:
+        ps = subprocess.run(
+            ["/bin/ps", "-axo", "user=,pcpu=,rss=,comm="],
+            capture_output=True, text=True, timeout=10, check=True,
+        ).stdout
+    except (subprocess.SubprocessError, OSError):
+        return {}, []
+    users: dict[str, dict] = {}
+    procs = []
+    for line in ps.splitlines():
+        parts = line.split(None, 3)
+        if len(parts) < 4:
+            continue
+        user, pcpu, rss, comm = parts
+        try:
+            cpu, mem = float(pcpu), int(rss) * 1024
+        except ValueError:
+            continue
+        if user in people:
+            group = user
+        elif user.startswith(SERVICE_PREFIXES):
+            group = "services"
+        else:
+            group = "system"
+        u = users.setdefault(group, {"cpu_pct": 0.0, "mem_gb": 0.0, "procs": 0})
+        u["cpu_pct"] += cpu / ncpu
+        u["mem_gb"] += mem / GB
+        u["procs"] += 1
+        procs.append((cpu / ncpu, mem / GB, group, os.path.basename(comm)))
+    for u in users.values():
+        u["cpu_pct"], u["mem_gb"] = r(u["cpu_pct"]), r(u["mem_gb"], 2)
+    procs.sort(reverse=True)
+    top = [{"user": g, "name": n[:40], "cpu_pct": r(c), "mem_gb": r(m, 2)} for c, m, g, n in procs[:3]]
+    return users, top
+
+
+def compact(raw: dict, ncpu: int, people: set[str]) -> dict:
+    mem = raw.get("memory") or {}
+    temp = raw.get("temp") or {}
+    users, top = who_is_using(ncpu, people)
+    return {
+        "t": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "power_w": {
+            "all": r(raw.get("all_power")),
+            "sys": r(raw.get("sys_power")),
+            "cpu": r(raw.get("cpu_power")),
+            "gpu": r(raw.get("gpu_power")),
+            "ane": r(raw.get("ane_power")),
+        },
+        "cpu_pct": r((raw.get("cpu_usage_pct") or 0) * 100),
+        "ecpu_pct": r((raw.get("ecpu_scaled_ratio") or 0) * 100),
+        "pcpu_pct": r((raw.get("pcpu_scaled_ratio") or 0) * 100),
+        "gpu_pct": r((raw.get("gpu_scaled_ratio") or 0) * 100),
+        "gpu_mhz": raw.get("gpu_freq_mhz"),
+        "mem": {
+            # Pressure is the number that matters: "used" counts the file cache, which macOS
+            # hands back the moment anything needs it.
+            "pressure_pct": mem.get("pressure_percent"),
+            "pressure_level": mem.get("pressure_level"),  # 0 normal, 1 warn, 2 critical
+            "used_gb": r((mem.get("ram_usage") or 0) / GB),
+            "total_gb": r((mem.get("ram_total") or 0) / GB),
+            "swap_gb": r((mem.get("swap_usage") or 0) / GB, 2),
+        },
+        "temp_c": {"cpu": r(temp.get("cpu_temp_avg")), "gpu": r(temp.get("gpu_temp_avg"))},
+        "fans_rpm": [f.get("rpm") for f in raw.get("fans") or []],
+        "users": users,
+        "top": top,
+    }
+
+
+def write_latest(rec: dict) -> None:
+    tmp = DIR / ".latest.json.tmp"
+    tmp.write_text(json.dumps(rec, separators=(",", ":")) + "\n")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, DIR / "latest.json")
+
+
+def append_day(rec: dict) -> None:
+    path = DIR / f"{rec['t'][:10]}.jsonl"
+    new = not path.exists()
+    with open(path, "a") as f:
+        f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+    if new:
+        os.chmod(path, 0o644)
+        prune()
+
+
+def prune() -> None:
+    cutoff = (dt.date.today() - dt.timedelta(days=KEEP_DAYS)).isoformat()
+    for p in DIR.glob("????-??-??.jsonl"):
+        if p.stem < cutoff:
+            p.unlink(missing_ok=True)
+
+
+def setup() -> None:
+    DIR.mkdir(mode=0o755, exist_ok=True)
+    st = DIR.stat()
+    if st.st_uid != os.getuid() or st.st_mode & 0o022:
+        sys.exit(f"studio-sensors: {DIR} must be this account's and not writable by others")
+    link = Path.home() / "sensor_logs"
+    if not link.exists() and not link.is_symlink():
+        link.symlink_to(DIR)
+
+
+def main() -> None:
+    os.umask(0o022)
+    setup()
+    macmon = shutil.which("macmon")
+    if not macmon:
+        sys.exit("studio-sensors: macmon is not on PATH")
+    ncpu = os.cpu_count() or 1
+    people = human_users()
+    while True:
+        proc = subprocess.Popen(
+            [macmon, "pipe", "-i", str(INTERVAL_MS)],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            try:
+                raw = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            rec = compact(raw, ncpu, people)
+            write_latest(rec)
+            append_day(rec)
+        proc.wait()
+        print(f"studio-sensors: macmon exited {proc.returncode}; restarting in 30 s", file=sys.stderr)
+        time.sleep(30)
+
+
+if __name__ == "__main__":
+    main()

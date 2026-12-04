@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""fan-speed: the Mac Studio's fans, automatic or at a set speed for a while.
+
+  fan-speed                 how fast they're running and who's in charge (macOS or you)
+  fan-speed 60 1h           60% of their top speed for an hour (30m, 2h, 90m; at most 24h)
+  fan-speed 100             full speed until changed
+  fan-speed auto            back to macOS's own curve
+  fan-speed --json          the state as JSON (for the bar)
+
+The fan-control job (apps/fan-control, run as root) applies it within 2 seconds. It never goes
+below the fans' own minimum, and hands them back to macOS when a set speed runs out, when the CPU
+passes 90°C, or when the temperature reading goes stale.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+REQUEST = Path.home() / "Library/Application Support/fan-control/request"
+STATE = Path("/Users/Shared/fan-control.json")
+MAX_SECONDS = 24 * 3600
+
+
+def duration(text: str) -> int:
+    m = re.fullmatch(r"(\d+)\s*(m|min|h|hr)?", text.strip().lower())
+    if not m:
+        sys.exit(f"fan-speed: '{text}' isn't a duration like 30m or 2h")
+    n, unit = int(m.group(1)), m.group(2) or "m"
+    seconds = n * 3600 if unit.startswith("h") else n * 60
+    if not 0 < seconds <= MAX_SECONDS:
+        sys.exit("fan-speed: a set speed lasts from a minute to 24 hours")
+    return seconds
+
+
+def write(line: str) -> None:
+    REQUEST.parent.mkdir(parents=True, exist_ok=True)
+    tmp = REQUEST.with_suffix(".tmp")
+    tmp.write_text(line + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, REQUEST)
+
+
+def state() -> dict:
+    try:
+        return json.loads(STATE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def show() -> None:
+    s = state()
+    fans = s.get("fans") or []
+    if not fans:
+        sys.exit("fan-speed: no reading from fan-control yet; is its job running?")
+    speeds = ", ".join(f"{f['percent']:.0f}% ({f['rpm']:.0f} rpm)" for f in fans)
+    if s.get("mode") == "manual":
+        until = s.get("until") or 0
+        when = "until changed" if not until else "until " + dt.datetime.fromtimestamp(until).strftime("%-I:%M %p")
+        print(f"Fans {speeds}: set to {s.get('percent')}% {when}")
+    else:
+        why = f" ({s['why']})" if s.get("why") else ""
+        print(f"Fans {speeds}: automatic{why}")
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if not args:
+        show()
+    elif args == ["--json"]:
+        print(json.dumps(state()))
+    elif args == ["auto"]:
+        write("auto")
+        print("Fans: back to automatic within 2 seconds.")
+    elif args[0].rstrip("%").isdigit() and len(args) <= 2:
+        percent = int(args[0].rstrip("%"))
+        if not 0 <= percent <= 100:
+            sys.exit("fan-speed: a speed is 0 to 100 (% of the fans' top speed)")
+        until = int(time.time()) + duration(args[1]) if len(args) == 2 else 0
+        write(f"manual {percent} {until}")
+        print(f"Fans: {percent}% " + ("until changed" if not until else
+              "until " + dt.datetime.fromtimestamp(until).strftime("%-I:%M %p")) + ", within 2 seconds.")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
