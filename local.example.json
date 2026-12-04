@@ -23,5 +23,9 @@
   "menuBarApp": true,
   "studioSensors": null,
   "poolStatusItem": true,
-  "fanControl": false
+  "fanControl": false,
+  "sharedAccounts": [],
+  "sshOwnKeys": [],
+  "workspaceAuthors": null,
+  "claudeAiConnectors": true
 }

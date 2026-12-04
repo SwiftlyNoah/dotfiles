@@ -37,6 +37,34 @@ let
   git = if (localConfig.git or null) == null then { } else localConfig.git;
   gitName = git.name or "SwiftlyNoah";
   email = git.email or "devnoahapps@gmail.com";
+  # Commits are signed with this Mac's SSH key unless your settings say `"sign": false` (an
+  # account people share, whose commits go through pull requests instead).
+  signCommits = git.sign or true;
+  # In an account people share, each person's name and email, keyed by the name their herdr
+  # workspaces start with, and the variable their SSH key sets (home/lib/workspace-author.zsh).
+  workspaceAuthors = localConfig.workspaceAuthors or null;
+  workspacePeople =
+    if workspaceAuthors == null then
+      { }
+    else
+      lib.mapAttrs (
+        person: author:
+        assert lib.assertMsg (
+          builtins.match "[a-z][a-z0-9_-]*" person != null
+        ) "workspaceAuthors: people are named in lowercase letters, digits, - and _";
+        "${author.name} <${author.email}>"
+      ) workspaceAuthors.people;
+  workspacePersonVariable =
+    let
+      variable = if workspaceAuthors == null then null else workspaceAuthors.personVariable or null;
+    in
+    if variable == null then
+      "WORKSPACE_PERSON"
+    else
+      assert lib.assertMsg (
+        builtins.match "[A-Z][A-Z0-9_]*" variable != null
+      ) "workspaceAuthors.personVariable must be a variable name";
+      variable;
   menuBarApp = (localConfig.menuBarApp or true) != false;
   # Noah's Pool's own menu bar item; false hides it (the app keeps running, and the Lilac Moon
   # bar's pool pill opens it). Per account, since other pool members keep theirs.
@@ -80,6 +108,14 @@ in
       # `npm install -g` can't write into the read-only Nix store, so global CLIs live here.
       # mac-update keeps them at their latest release.
       NPM_CONFIG_PREFIX = "${config.home.homeDirectory}/.npm-global";
+    }
+    # `"claudeAiConnectors": false` keeps the claude.ai connectors of the account Claude Code is
+    # signed in to (mail, calendar, files) out of every session here: for an account people share
+    # that is signed in to one person's Claude. A switch for sessions, not a lock: anyone with a
+    # shell here can turn it back on (ENABLE_CLAUDEAI_MCP_SERVERS=true), and the sign-in still
+    # carries those connectors.
+    // lib.optionalAttrs ((localConfig.claudeAiConnectors or true) == false) {
+      ENABLE_CLAUDEAI_MCP_SERVERS = "false";
     };
     # Where the Claude Code native installer puts `claude` (and claude-pool its own
     # command). Dropping this makes `claude` vanish from every new shell. It lives here
@@ -651,6 +687,20 @@ in
         # `herdr --remote` run none. Appended, so Nix's tools stay ahead of Homebrew's.
         typeset -U path
         path+=(/opt/homebrew/bin /opt/homebrew/sbin)
+      ''
+      + lib.optionalString (workspacePeople != { }) ''
+        # Commits are made as the person this shell's herdr workspace, or SSH key, names.
+        typeset -gA workspace_authors=(${
+          lib.concatStringsSep " " (
+            lib.mapAttrsToList (
+              person: author: "${lib.escapeShellArg person} ${lib.escapeShellArg author}"
+            ) workspacePeople
+          )
+        })
+        workspace_person_variable=${workspacePersonVariable}
+        f=${config.home.homeDirectory}/.dotfiles/home/lib/workspace-author.zsh
+        [[ -r $f ]] && source $f
+        unset f
       '';
       initContent = ''
         bindkey '^f' autosuggest-accept
@@ -711,7 +761,7 @@ in
       signing = {
         format = "ssh";
         key = "~/.ssh/id_ed25519.pub";
-        signByDefault = true;
+        signByDefault = signCommits;
       };
       settings = {
         user = {

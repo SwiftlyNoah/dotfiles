@@ -1,0 +1,41 @@
+#!/bin/zsh
+# Makes a herdr workspace named for the person it belongs to, "<person> · <name>", in an account
+# people share (`workspaceAuthors` in local/config.json). Commits from its panes are that
+# person's (home/lib/workspace-author.zsh). A workspace without a person is refused.
+#
+#   herdr-workspace <person> <name>   e.g. herdr-workspace noah portal
+#   herdr-workspace <name>            for the person your SSH key names (the person variable)
+#
+# It opens in the current folder.
+emulate -L zsh
+setopt err_exit no_unset pipe_fail extended_glob
+export PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/opt/homebrew/bin:$PATH"
+source "${0:A:h:h}/lib/local-config.zsh"
+
+people=(${(f)"$(local_config '.workspaceAuthors.people // {} | keys[]')"})
+var=$(local_config '.workspaceAuthors.personVariable')
+var=${var:-WORKSPACE_PERSON}
+(( ${#people} )) || { print -u2 -- "herdr-workspace: no workspaceAuthors in this account's settings."; exit 1; }
+
+person=
+if (( $# >= 2 )) && (( ${people[(Ie)${(L)1}]} )); then
+  person=${(L)1}
+  shift
+elif (( $# >= 1 )) && [[ -n ${(P)var:-} ]]; then
+  person=${(L)${(P)var}}
+fi
+name="$*"
+name=${${name##[[:space:]]#}%%[[:space:]]#}
+if [[ -z $person || -z $name ]] || ! (( ${people[(Ie)$person]} )); then
+  print -u2 -- "Usage: herdr-workspace <person> <name>, where <person> is one of: ${(j:, :)people}."
+  print -u2 -- "Every workspace here names whose it is, so commits from it are theirs."
+  exit 2
+fi
+# A name that already starts with a person would read as theirs.
+first=${(L)${name%% *}}
+if (( ${people[(Ie)$first]} )); then
+  print -u2 -- "herdr-workspace: give the name without a person (\"${name#* }\"); it adds \"$person · \"."
+  exit 2
+fi
+
+exec herdr workspace create --label "$person · $name" --cwd "$PWD" --focus
