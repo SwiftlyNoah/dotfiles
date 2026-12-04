@@ -101,43 +101,80 @@
 
       formatter.${system} = pkgs.nixfmt;
 
-      # `nix flake check` runs this, locally and in CI.
-      checks.${system}.lint =
-        pkgs.runCommand "lint"
-          {
-            nativeBuildInputs = with pkgs; [
-              deadnix
-              gitleaks
-              jq
-              lua
-              nixfmt
-              python3
-              shellcheck
-              statix
-              zsh
-            ];
-          }
-          ''
-            cd ${./.}
-            gitleaks dir . --redact --no-banner --log-level warn
-            shellcheck bootstrap.sh rebuild.sh wallpaper/build.sh wallpaper/new-displays.sh home/.claude/hooks/*.sh home/.claude/statusline.sh home/.config/git/hooks/dispatch apps/noahs-mac/Tests/fake-noah apps/noahs-mac/Tests/fake-ssh
-            # Each script in the language its first line names (menubar-hidden is Python).
-            for f in home/bin/* home/lib/*.zsh; do
-              case "$(head -n 1 "$f")" in
-                *python*) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" ;;
-                *) zsh -n "$f" ;;
-              esac
-            done
-            nixfmt --check ./*.nix
-            deadnix --fail .
-            statix check .
-            jq empty home/.claude/settings.json home/lib/agent-browser-mcp/*.json local.example.json
-            python3 -c 'import sys, tomllib; [tomllib.load(open(f, "rb")) for f in sys.argv[1:]]' \
-              home/.config/herdr/config.toml
-            find home -name '*.lua' -exec luac -p {} +
-            jq empty palette.json
-            python3 palette.py --check
-            touch $out
-          '';
+      # `nix flake check` runs these, locally and in CI.
+      checks.${system} = {
+        lint =
+          pkgs.runCommand "lint"
+            {
+              nativeBuildInputs = with pkgs; [
+                deadnix
+                gitleaks
+                jq
+                lua
+                nixfmt
+                python3
+                shellcheck
+                statix
+                zsh
+              ];
+            }
+            ''
+              cd ${./.}
+              gitleaks dir . --redact --no-banner --log-level warn
+              shellcheck bootstrap.sh rebuild.sh wallpaper/build.sh wallpaper/new-displays.sh home/.claude/hooks/*.sh home/.claude/statusline.sh home/.config/git/hooks/dispatch apps/noahs-mac/Tests/fake-noah apps/noahs-mac/Tests/fake-ssh
+              # Each script in the language its first line names (menubar-hidden is Python).
+              for f in home/bin/* home/lib/*.zsh; do
+                case "$(head -n 1 "$f")" in
+                  *python*) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" ;;
+                  *) zsh -n "$f" ;;
+                esac
+              done
+              nixfmt --check ./*.nix
+              deadnix --fail .
+              statix check .
+              jq empty home/.claude/settings.json home/lib/agent-browser-mcp/*.json local.example.json
+              python3 -c 'import sys, tomllib; [tomllib.load(open(f, "rb")) for f in sys.argv[1:]]' \
+                home/.config/herdr/config.toml
+              find home -name '*.lua' -exec luac -p {} +
+              jq empty palette.json
+              python3 palette.py --check
+              # sshd's phone-keys command (configuration.nix, phoneKeys) against forged lines and hostile files.
+              python3 -I ssh/test_phone_keys.py
+              touch $out
+            '';
+
+        # configuration.nix with a shared ssh account (a made-up one: this flake has no local/)
+        # refuses users.users.<name>.openssh.authorizedKeys, which its phone-keys command would leave
+        # unused (services.openssh.extraConfig there), and has no failing assertion without them.
+        shared-ssh =
+          let
+            failing =
+              modules:
+              map (assertion: assertion.message) (
+                builtins.filter (assertion: !assertion.assertion)
+                  ((mkMac { inherit user system; }).extendModules {
+                    specialArgs.localConfig = localConfig // {
+                      sharedAccounts = [
+                        {
+                          user = "phonetest";
+                          ssh = { };
+                        }
+                      ];
+                    };
+                    inherit modules;
+                  }).config.assertions
+              );
+            refused =
+              messages: builtins.any (lib.hasPrefix "users.users.<name>.openssh.authorizedKeys") messages;
+          in
+          assert lib.assertMsg (failing [ ] == [ ]) "a shared ssh account fails: ${toString (failing [ ])}";
+          assert lib.assertMsg (refused (failing [
+            { users.users.${user}.openssh.authorizedKeys.keys = [ "ssh-ed25519 AAAA test" ]; }
+          ])) "openssh.authorizedKeys.keys is taken with a shared ssh account";
+          assert lib.assertMsg (refused (failing [
+            { users.users.someone.openssh.authorizedKeys.keyFiles = [ ./local.example.json ]; }
+          ])) "openssh.authorizedKeys.keyFiles is taken with a shared ssh account";
+          pkgs.runCommand "shared-ssh" { } "touch $out";
+      };
     };
 }
