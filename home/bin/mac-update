@@ -78,6 +78,9 @@ else
   # installed. Every cask but Chrome goes the plain way.
   outdated=(${(f)"$(brew outdated --cask --quiet)"})
   casks=(${outdated:#google-chrome})
+  # The scheduled run leaves 1Password alone: an upgrade relaunches it locked, which stalls every
+  # agent sign-in until Noah unlocks it. It updates in a run he starts at the desk.
+  [[ $mode == --scheduled ]] && casks=(${casks:#1password})
   (( $#casks )) && brew upgrade --cask $casks
   # Chrome is replaced with the shared browsers closed (agent-browser-pause): run from under
   # them, they lost every sign-in on 2026-11-18. With another Chrome open (mine, or a
