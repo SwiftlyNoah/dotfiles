@@ -16,7 +16,7 @@
   if [[ -n ${HERDR_WORKSPACE_ID:-} ]]; then
     # A pane takes the environment of whoever started herdr's server, so here only the label counts.
     if [[ -x $herdr ]] && json=$($herdr workspace get "$HERDR_WORKSPACE_ID" 2>/dev/null) &&
-      [[ $json =~ '"label":"([A-Za-z0-9_-]+)[ "]' ]]; then
+      [[ $json =~ '"label"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]+)[ "]' ]]; then
       person=${(L)match[1]}
     fi
   else

@@ -18,5 +18,6 @@
   "portalHost": null,
   "menuBarApp": true,
   "sharedAccounts": [],
+  "sshOwnKeys": [],
   "workspaceAuthors": null
 }

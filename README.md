@@ -397,7 +397,7 @@ the Dock and menu bar need.
 - **New tools for everyone** go in `configuration.nix` from the system's account, as always.
 - **Each account's shared browser needs its own port** (`browsers` in its settings). The system
   account's browsers can be driven by anything that reaches their port, so pf lets only that
-  account connect to them (`account-guard` in `configuration.nix`).
+  account connect to them, or listen on them (`account-guard` in `configuration.nix`).
 - **Tailscale signs in the whole Mac**, to the system account's tailnet. A friend reaches the
   Mac from their own phone or laptop through a machine share (the Mac's Share button in
   Tailscale's admin console): it keeps its tailnet name and address, which is what
@@ -411,10 +411,12 @@ the Dock and menu bar need.
   same way, plus a line in `sharedAccounts` in the system account's settings: its `user`, its
   browsers' `browserPorts`, which pf then keeps from every other account, the system's too, the
   tailnet addresses it alone may reach (`tailnetAllow`, empty for none), and `ssh` with the
-  variables its keys may set (`environment`). sshd then takes its keys only from
-  `/etc/ssh/authorized_keys.d/<user>`, a root-owned file the account can't change, and never
-  forwards an SSH agent into it; each key there sets who is connecting
-  (`environment="ARCUS_PERSON=ryan"`). In that account's own settings, `workspaceAuthors`
+  variables its keys may set (`environment`). sshd then takes every account's keys from
+  `/etc/ssh/authorized_keys.d/<user>`, root-owned files no account can change, except the
+  accounts named in `sshOwnKeys` (and the system's), which keep their own
+  `~/.ssh/authorized_keys`: failing closed, since macOS takes any spelling of an account's
+  name. A key there can say who is connecting (`environment="ARCUS_PERSON=ryan"`), for commits
+  only: the account can set that itself. In that account's own settings, `workspaceAuthors`
   makes each commit that of the person whose herdr workspace it comes from: `herdr-workspace ryan
   desk` makes "ryan · desk", and its shells commit as Ryan. A workspace named for no one
   commits as the account's own `git` identity, and `herdr-workspace` refuses to make one.
