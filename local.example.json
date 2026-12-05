@@ -21,6 +21,7 @@
   "sshOwnKeys": [],
   "workspaceAuthors": null,
   "claudeAiConnectors": true,
+  "opServiceAccount": null,
   "theme": "lilac-moon",
   "wallpaper": null
 }

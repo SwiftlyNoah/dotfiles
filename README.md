@@ -431,6 +431,9 @@ the Dock and menu bar need.
     it `true` and `./rebuild.sh` to have them). A switch, not a lock: anyone there can turn it on.
   - **1Password**: sign it in as a guest who holds only the vault the agents need, never as a
     person's own account, which would hand every session there that person's vaults.
+    For the CLI, a service account limited to that vault: its token in the account's login
+    keychain, named by `"opServiceAccount"` in its settings, and every shell exports it as
+    `OP_SERVICE_ACCOUNT_TOKEN`, so `op` never waits for someone to click Authorize.
   - **GitHub**: a deploy key per repo, which can push. "Pull requests only" holds only where the
     repo's branch protection enforces it; on a free organization's private repo it can't, so
     there it is a convention.
