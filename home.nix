@@ -792,6 +792,9 @@ in
         gpg.ssh.allowedSignersFile = "~/.ssh/allowed_signers";
         core.hooksPath = "${config.xdg.configHome}/git/hooks";
         init.defaultBranch = "main";
+        # The Arcus desk's shared checkout belongs to ryaneto (group arcus), so git in another account
+        # (arcus, noahbrauner) refuses it as "dubious ownership" without this.
+        safe.directory = [ "/opt/atg/atg" ];
         pull.rebase = true;
         rebase.autoStash = true;
         push = {
