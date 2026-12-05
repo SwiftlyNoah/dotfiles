@@ -15,7 +15,7 @@
 # Optional, per browser, in ~/.config/agent-browser/<name>/ (outside this repo):
 #   theme-color   one hex line (#RRGGBB), its Chrome color
 #   theme-variant words for its look: "vibrant" (else Chrome's tonal style, muted in dark mode), "light"
-#                 (light mode, where the color shows most; else it follows the Mac)
+#                 or "dark" (else it follows the Mac; the color shows most in light)
 #   icon.png      the icon of its launcher app and of the badge on its windows (1024x1024)
 #
 # Each runs windowed and hidden: agents drive its tabs from behind, and opening its
@@ -283,6 +283,7 @@ agent_browser_preferences() {
       # And its mode: 0 follows the Mac, 1 light (where the color shows most), 2 dark.
       local -i scheme=0
       [[ -f $CONFIG/theme-variant && $(<"$CONFIG/theme-variant") == *light* ]] && scheme=1
+      [[ -f $CONFIG/theme-variant && $(<"$CONFIG/theme-variant") == *dark* ]] && scheme=2
       theme="{\"user_color\": $argb, \"user_color2\": $argb, \"color_variant\": $variant, \"color_variant2\": $variant, \"color_scheme\": $scheme, \"color_scheme2\": $scheme}"
     else
       print -u2 -- "agent-browser: $CONFIG/theme-color is not #RRGGBB"
