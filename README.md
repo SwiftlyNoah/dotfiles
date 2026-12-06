@@ -301,6 +301,33 @@ keeps a launchd job off external disks until the job has the removable volume pe
 until then each such disk gets one line in the log (`/Volumes/T9 not writable by this job`)
 and the run fails in job health.
 
+macOS gives that permission to the program launchd started, which for every job here is
+`/bin/sh` (home-manager starts each as `/bin/sh -c "/bin/wait4path /nix/store && exec ..."`),
+and allowing `/bin/sh` would let every shell script launchd runs onto every external disk. So
+`mac-tidy` runs through **Mac Jobs** (`apps/mac-jobs`), a tiny app that runs one script from a
+fixed list in `home/bin` (`mac-tidy`, `mac-backup`), passing on the rest of its arguments and
+the script's exit status, and refuses anything else with one line. It first makes itself the
+script's responsible process, as Terminal is for the commands it runs, so the permission is
+the app's and nothing else's. The rebuild builds it into `~/Applications/Mac Jobs.app` with
+the Xcode command line tools, signed ad hoc, and only when `main.c` or `build.sh` changed:
+macOS ties the permission to the app's code, and the same source always gives the same code
+(`zsh apps/mac-jobs/test.zsh` checks that, and the rest).
+
+Giving it the permission, once, after the rebuild that installs it:
+
+1. Plug in T9 and Archive, and run mac-tidy through the app in a terminal:
+   `~/Applications/Mac\ Jobs.app/Contents/MacOS/mac-jobs mac-tidy`. macOS asks whether
+   "Mac Jobs" may access files on a removable volume: Allow.
+2. If it didn't ask, or Don't Allow was clicked, turn on Removable Volumes under Mac Jobs in
+   System Settings, Privacy & Security, Files and Folders.
+
+It worked when that run prints no `not writable by this job` line, and after the next hourly
+run (at :15) `jq .ok ~/.local/state/job-health/mac-tidy.json` says `true`. A change to
+`main.c` or `build.sh` makes new code, so after the rebuild that brings one, do this again.
+A job added later that writes to an external disk (`mac-backup`'s, when they land) takes
+`app = true` in `home.nix`, as `mac-tidy` has; the app already runs `mac-backup`, and
+`mac-jobs mac-backup drill` its drill.
+
 ## Security
 
 My Mac does company work, so it gets the device rules a security review expects from any
@@ -503,6 +530,7 @@ local.example.json        the format of your own settings (local/, ignored here)
 palette.json              Lilac Moon's colors, the one source (palette.py checks the configs)
 wallpaper/                the dynamic wallpaper and the desk mat's print file
 apps/noahs-mac/           Noah's Mac, the menu bar app (build.sh builds and installs it, test.sh tests it)
+apps/mac-jobs/            Mac Jobs, the app mac-tidy runs through to write to external disks (build.sh, test.zsh)
 home/
   AGENTS.md               rules for every coding agent
   .claude/                Claude Code settings, hooks and status line
