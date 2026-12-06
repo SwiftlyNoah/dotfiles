@@ -257,7 +257,8 @@ There are attacks on old software every day, so everything here runs the latest 
 and nothing waits on me remembering to update it.
 
 - **Every morning**, a launchd job upgrades Homebrew formulae and casks, the npm CLIs and
-  uv's Pythons, then sends a notification saying what changed.
+  uv's Pythons, then sends a notification saying what changed. One that fails (a cask that
+  asks for my password) holds back only itself, and the notification names it.
 - **Every day**, a GitHub Action moves `flake.lock` forward (Node, Python and every other
   Nix package) and Homebrew itself to its newest release, builds the whole Mac to prove it
   works, and pushes. The morning job tells me when that's waiting.
