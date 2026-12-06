@@ -8,13 +8,15 @@
 # restic and git are the real ones, on temp folders. The Keychain is a stub that mac-backup
 # runs by its absolute path (MAC_BACKUP_SECURITY), so the real one is never reached. HOME, job
 # health, restic's cache and the drill's restore folder are all inside one temp folder.
+# mac-backup runs as zsh -f, so nix-darwin's /etc/zshenv leaves the PATH given here alone.
 emulate -L zsh
 setopt extended_glob
 mac_backup=${0:A:h}/mac-backup
 integer fails=0
 
-if (( ! $+commands[restic] || ! $+commands[git] || ! $+commands[jq] )); then
-  print "FAIL  restic, git and jq must be on PATH (nix shell nixpkgs#restic -c zsh $0)"
+missing=(${(f)"$(for tool in restic git jq; (( $+commands[$tool] )) || print $tool)"})
+if (( $#missing )); then
+  print "FAIL  not on PATH: $missing (nix shell nixpkgs#restic -c zsh $0); PATH=$PATH"
   exit 1
 fi
 
@@ -50,8 +52,8 @@ config() { # sources JSON, [repository]
   print -r -- "{\"backup\": {\"targets\": [{\"name\": \"disk\", \"repository\": \"${2:-~/disk/restic}\"}],
     \"sources\": $1, \"bundles\": [\"~/coding\"]}}" >$DOTFILES_LOCAL_CONFIG
 }
-mb() { out=$(zsh $mac_backup "$@" 2>&1); st=$?; }
-in_snapshot() { zsh $mac_backup restic disk ls latest 2>/dev/null | grep -xF -- $HOME/$1 >/dev/null; }
+mb() { out=$(zsh -f $mac_backup "$@" 2>&1); st=$?; }
+in_snapshot() { zsh -f $mac_backup restic disk ls latest 2>/dev/null | grep -xF -- $HOME/$1 >/dev/null; }
 
 # A stand-in for /usr/bin/security: each item is a file in $STUB_KEYCHAIN, <account>.<service>.
 # It logs every command line it gets, so the test can prove no password was ever in one.
@@ -112,7 +114,7 @@ sources='[{"path": "~/me"}, {"path": "~/Documents/Claude"},
 config $sources
 
 # Without restic, one line says so, in job health too. Nothing on this PATH holds restic.
-out=$(PATH=/usr/bin:/bin zsh $mac_backup run 2>&1); st=$?
+out=$(PATH=/usr/bin:/bin zsh -f $mac_backup run 2>&1); st=$?
 like "without restic: one line" "<->:<->:<-> restic is not installed \(home.nix installs it: run rebuild.sh\)" "$out"
 health mac-backup
 like "without restic: job health fails" "failed restic is not installed*" "$ok $REPLY"
@@ -157,13 +159,13 @@ for file in me/app/node_modules me/tool/__pycache__ me/tagged/data .config/claud
   no "run: leaves out ~/$file" in_snapshot $file
 done
 yes "run: removes the bundles afterwards" [ ! -e $HOME/.local/state/mac-backup/bundles ]
-zsh $mac_backup restic disk dump latest $HOME/.local/state/mac-backup/bundles/coding/solo.bundle >$root/solo.bundle
+zsh -f $mac_backup restic disk dump latest $HOME/.local/state/mac-backup/bundles/coding/solo.bundle >$root/solo.bundle
 yes "run: the bundle restores the repo" git clone -q $root/solo.bundle $root/solo-restored
 yes "run: with its commit" [ "$(<$root/solo-restored/main.txt)" = "made-up code" ]
 
 # Thinning keeps a day's newest snapshot, and restic also keeps the oldest while the monthly
 # slots are not yet full.
-snapshots() { zsh $mac_backup restic disk snapshots --json | jq -r 'map(.short_id) | join(" ")'; }
+snapshots() { zsh -f $mac_backup restic disk snapshots --json | jq -r 'map(.short_id) | join(" ")'; }
 first=$(snapshots)
 mb run
 mb run

@@ -144,7 +144,8 @@
             '';
 
         # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh).
-        # Each stubs the tools it calls and writes only to temp folders.
+        # Each stubs the tools it calls and writes only to temp folders. zsh -f: without it,
+        # nix-darwin's /etc/zshenv replaces this PATH with the system's.
         tests =
           pkgs.runCommand "tests"
             {
@@ -158,7 +159,7 @@
             ''
               cd ${./.}
               for t in home/bin/*.test.zsh home/lib/*.test.zsh; do
-                zsh "$t"
+                zsh -f "$t"
               done
               touch $out
             '';
