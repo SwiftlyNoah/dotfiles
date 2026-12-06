@@ -24,7 +24,9 @@ run() {
   local -a failing=("$@")
   : >$scratch/calls
   (
+    # USER as launchd sets it: the nix flake check build runs without one.
     export HOME=$scratch DOTFILES_LOCAL_CONFIG=$scratch/config.json JOB_HEALTH_DIR=$scratch/job-health
+    export USER=${USER:-$(id -un)}
     brew() {
       local -a args=("$@") words
       local entry
