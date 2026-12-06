@@ -2,20 +2,27 @@
 # Keeps the internal disk light: removes what builds, browsers and agent sessions leave behind
 # once nothing uses it any more, stops processes that idle agent sessions left running, copies folders from local/config.json's `copies` to an
 # external disk, and moves old transcripts to its `archive` disk, whenever those disks are
-# plugged in. The hourly launchd job in home.nix runs it.
+# plugged in. It also keeps the dotfiles jobs' logs under 10 MB (home/lib/log-rotate.zsh).
+# The hourly launchd job in home.nix runs it.
 #
 #   mac-tidy             tidy, printing what was removed and how much space is free
 #   mac-tidy --dry-run   print what would be removed, removing nothing
 #
 # Nothing is removed while a process has a file open in it (which includes a shell or
 # build whose working directory is inside it). Every run leaves its result in job health
-# (home/lib/job-health.zsh): it fails when a copy or an archive move fails.
+# (home/lib/job-health.zsh): it fails when an external disk is not writable, or a copy, an
+# archive move or a log rotation fails.
+#
+# MAC_TIDY_VOLUMES (where external disks mount, /Volumes) and MAC_TIDY_SESSIONS (Claude Code's
+# scratch folder, /private/tmp/claude-<uid>) point elsewhere for tests.
 emulate -L zsh
 setopt no_unset pipe_fail null_glob extended_glob
 export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 source "${0:A:h:h}/lib/local-config.zsh"
+source "${0:A:h:h}/lib/log-rotate.zsh"
 source "${0:A:h:h}/lib/job-health.zsh"
 job_health_start mac-tidy 60 "$HOME/Library/Logs/mac-tidy.log" # hourly at :15 (home.nix)
+volumes=${MAC_TIDY_VOLUMES:-/Volumes}
 
 readonly CLONE_MIN_AGE_MINUTES=60
 readonly SCRATCH_IDLE_DAYS=3
@@ -39,11 +46,29 @@ session_idle() { # dir
 untouched() { # dir, days
   [[ -z $(find $1 -mtime -$2 -print -quit 2>/dev/null) ]]
 }
-sessions=(/private/tmp/claude-$UID/*/[[:xdigit:]](#c8)-[[:xdigit:]](#c4)-*(/N))
+sessions=(${MAC_TIDY_SESSIONS:-/private/tmp/claude-$UID}/*/[[:xdigit:]](#c8)-[[:xdigit:]](#c4)-*(/N))
 in_use() { [[ $'\n'$open_paths$'\n' == *$'\n'$1(/*|)$'\n'* ]]; }
 remove() { # path, reason
   print -r -- "remove $(du -sh "$1" 2>/dev/null | cut -f1)  $1  ($2)"
   (( dry_run )) || rm -rf "$1"
+}
+# Whether this job may write to an external disk, tried once per disk and run with a temp
+# file. macOS keeps a launchd job off external disks until it has the removable volume
+# permission; then every write there fails, so the disk is skipped with one line.
+typeset -A writable
+volume_writable() { # volume
+  if (( ! ${+writable[$1]} )); then
+    local probe denied="$1 not writable by this job (macOS removable volume permission), skipped"
+    if probe=$(mktemp "$1/.mac-tidy-probe.XXXXXX" 2>/dev/null); then
+      rm -f "$probe"
+      writable[$1]=1
+    else
+      writable[$1]=0
+      print -r -- $denied
+      job_health_fail $denied
+    fi
+  fi
+  (( writable[$1] ))
 }
 
 print -- "mac-tidy $(date '+%Y-%m-%d %H:%M'), $(free_gb) GB free"
@@ -131,8 +156,9 @@ fi
 # connected. Nothing is deleted on either side.
 local_config '.copies[]? | [.from, .to] | @tsv' | while IFS=$'\t' read -r from to; do
   from=$(local_path "$from") to=$(local_path "$to")
-  volume=${(M)to##/Volumes/[^/]##}
+  volume=${(M)to##$volumes/[^/]##}
   [[ -d $from && -n $volume && -d $volume ]] || continue
+  (( dry_run )) || volume_writable $volume || continue
   print -r -- "copy $from -> $to"
   (( dry_run )) || { mkdir -p "$to" && rsync -a "$from/" "$to/"; } || job_health_fail "copying to $volume failed"
 done
@@ -141,7 +167,8 @@ done
 # their session folders) idle for two weeks move there, under "Claude transcripts", whenever
 # it is connected. `claude --resume` no longer lists them; moving one back restores it.
 archive=$(local_path "$(local_config .archive)")
-if [[ -n $archive && -d ${(M)archive##/Volumes/[^/]##} ]]; then
+archive_volume=${(M)archive##$volumes/[^/]##}
+if [[ -n $archive_volume && -d $archive_volume ]] && { (( dry_run )) || volume_writable $archive_volume; }; then
   # Project folders only, not links to them (claude-pool links one project to another).
   projects=($HOME/.claude/projects/*(N/))
   for transcript in ${^projects}/*.jsonl(N.md+$TRANSCRIPT_IDLE_DAYS); do
@@ -154,8 +181,17 @@ if [[ -n $archive && -d ${(M)archive##/Volumes/[^/]##} ]]; then
     to="$archive/Claude transcripts/${${transcript:h}:t}"
     mkdir -p "$to" && rsync -a --remove-source-files "$transcript" ${session}(N/) "$to/" &&
       { [[ ! -d $session ]] || find "$session" -type d -empty -delete; } ||
-      job_health_fail "moving transcripts to ${(M)archive##/Volumes/[^/]##} failed"
+      job_health_fail "moving transcripts to $archive_volume failed"
   done
+fi
+
+# Logs: each log this account's launchd jobs from home.nix write, once over 10 MB, is gzipped
+# beside itself and emptied, keeping three copies. Nothing else in ~/Library/Logs is touched.
+job_logs
+if (( dry_run )); then
+  rotate_logs -n $reply
+else
+  rotate_logs $reply || job_health_fail "rotating a job log failed"
 fi
 
 free="$(free_gb) GB free"
