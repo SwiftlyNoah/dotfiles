@@ -1,0 +1,179 @@
+-- The moon's menu, drawn from an invented menu.json the way Noah's Mac writes it: opening it asks
+-- Noah's Mac to freshen it, a scene shows both its colors and keeps its dot when checked, one
+-- group opens at a time at each level, a missing menu.json is said in words, and with BAR_TEST=1
+-- no row's click reaches outside the bar.
+package.path = (debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "?.lua;" .. package.path
+local S = require("stub")
+local test, eq = S.test, S.eq
+
+local MENU = [[{"rows": [
+  {"kind": "section", "text": "Room · Evening · 70.5°F"},
+  {"kind": "info", "text": "Automations on · at the desk"},
+  {"kind": "item", "text": "Focus", "hotkey": "⌃⌥F", "link": "noahsmac://room?do=scene:focus"},
+  {"kind": "group", "text": "More scenes", "id": "room.1"},
+  {"kind": "item", "text": "Evening", "checked": true, "dots": ["#f6c177"], "link": "noahsmac://room?do=scene:evening", "group": "room.1"},
+  {"kind": "separator", "group": "room.1"},
+  {"kind": "item", "text": "Lilac Moon", "dots": ["#c4a7e7", "#ea9a97"], "link": "noahsmac://room?do=scene:lilac-moon", "group": "room.1"},
+  {"kind": "item", "text": "Room off", "subtitle": "Automations stay on", "link": "noahsmac://room?do=off"},
+  {"kind": "group", "text": "Wake-up time", "subtitle": "8:00 am from the sleep schedule", "id": "room.2"},
+  {"kind": "item", "text": "Use sleep schedule", "checked": true, "link": "noahsmac://room?do=wake-time:auto", "group": "room.2"},
+  {"kind": "group", "text": "Every morning", "id": "room.3", "group": "room.2"},
+  {"kind": "item", "text": "7:45 am", "link": "noahsmac://room?do=wake-time:07:45", "group": "room.3"},
+  {"kind": "group", "text": "Tomorrow only", "id": "room.4", "group": "room.2"},
+  {"kind": "item", "text": "8:15 am", "link": "noahsmac://room?do=wake-time:08:15:tomorrow", "group": "room.4"},
+  {"kind": "item", "text": "Open room page", "enabled": false, "link": "noahsmac://room?do=open-page"},
+  {"kind": "section", "text": "Portal"},
+  {"kind": "item", "text": "Copy link", "link": "noahsmac://copy-link"},
+  {"kind": "section", "text": "AirDrop"},
+  {"kind": "item", "text": "Turn on for 10 minutes", "link": "noahsmac://airdrop?minutes=10"},
+  {"kind": "section", "text": "Wallpaper"},
+  {"kind": "group", "text": "Hold one time of day", "id": "wallpaper"},
+  {"kind": "item", "text": "Dawn", "subtitle": "6:00 am", "link": "noahsmac://wallpaper?frame=0", "group": "wallpaper"}
+]}]]
+-- Every link a click may open: the enabled rows'.
+local LINKS = {
+  "noahsmac://room?do=scene:focus", "noahsmac://room?do=scene:evening", "noahsmac://room?do=scene:lilac-moon",
+  "noahsmac://room?do=off", "noahsmac://room?do=wake-time:auto", "noahsmac://room?do=wake-time:07:45",
+  "noahsmac://room?do=wake-time:08:15:tomorrow", "noahsmac://copy-link", "noahsmac://airdrop?minutes=10",
+  "noahsmac://wallpaper?frame=0",
+}
+local CLOSED, OPEN, CHECK, DOT = "\u{F0142}", "\u{F0140}", "\u{F012C}", "\u{F09DE}"
+
+-- Written before S.load stands in for the shell.
+local dir = S.home .. "/Library/Application Support/Noah's Mac"
+assert(os.execute('mkdir -p "' .. dir .. '"'))
+local file = assert(io.open(dir .. "/menu.json", "w"))
+file:write(MENU)
+file:close()
+
+local LOG = "/tmp/bar-test-side-effects.log"
+local function load(rules)
+  return S.load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG }, rules = rules })
+end
+
+-- The menu's rows on show, in order, by label.
+local function rows(W)
+  local list = {}
+  for _, name in ipairs(W.order) do
+    if name:match("^moon%.row%.") then list[#list + 1] = { name = name, label = W.label(name), icon = W.icon(name) } end
+  end
+  table.sort(list, function(a, b) return tonumber(a.name:match("%d+$")) < tonumber(b.name:match("%d+$")) end)
+  return list
+end
+
+local function row(W, label)
+  for _, r in ipairs(rows(W)) do
+    if r.label:find(label, 1, true) == 1 then return r.name end
+  end
+  error("no row " .. label)
+end
+
+local function click(W, name) W.fire("mouse.clicked", nil, name) end
+
+local function labels(W)
+  local out = {}
+  for _, r in ipairs(rows(W)) do out[#out + 1] = r.label end
+  return table.concat(out, " | ")
+end
+
+local function popup(W) return W.items.moon.props.popup.drawing end
+
+-- What a command written to the side-effect log would have run, or nil for one that wasn't.
+local function logged(cmd)
+  local inner = cmd:match("^printf '%%s\\n' '(.*)' >> '" .. LOG:gsub("%p", "%%%0") .. "'$")
+  return inner and (inner:gsub([['"'"']], "'"))
+end
+
+test("a click opens the menu from menu.json and asks Noah's Mac to freshen it", function()
+  local W = load()
+  click(W, "moon")
+  eq(popup(W), true, "popup")
+  eq(labels(W), table.concat({ "Room · Evening · 70.5°F", "Automations on · at the desk", "Focus    ⌃⌥F", "More scenes",
+    "Room off  ·  Automations stay on", "Wake-up time  ·  8:00 am from the sleep schedule", "Open room page", "Portal",
+    "Copy link", "AirDrop", "Turn on for 10 minutes", "Wallpaper", "Hold one time of day" }, " | "), "rows")
+  local asked = false
+  for _, c in ipairs(W.commands) do asked = asked or logged(c.cmd) == "open -g 'noahsmac://menu'" end
+  assert(asked, "noahsmac://menu wasn't asked for")
+  local reads = #W.commands
+  W.fire("noah_menu")
+  assert(#W.commands > reads, "noah_menu while open reads the menu again")
+  click(W, "moon")
+  eq(popup(W), false, "a second click closes it")
+end)
+
+test("a scene keeps its dot when checked, and a two-color scene shows both", function()
+  local W = load()
+  local L = package.loaded.lilac
+  click(W, "moon")
+  click(W, row(W, "More scenes"))
+  local evening = W.items[row(W, "Evening")].props
+  eq(evening.icon.string, DOT, "checked scene's icon")
+  eq(evening.icon.color, L.hex("#f6c177"), "its color")
+  eq(evening.label.string, "Evening  " .. CHECK, "its check, after the name")
+  eq(evening.label.color, L.c("bright"), "checked label")
+  local lilac = W.items[row(W, "Lilac Moon")].props
+  eq(lilac.icon.color, L.hex("#c4a7e7"), "first color")
+  eq(lilac.icon.shadow.color, L.hex("#ea9a97"), "second color")
+  eq(lilac.icon.shadow.drawing, true, "second dot drawn")
+  eq(W.icon(row(W, "Room off")), "", "no dot for a row without one")
+end)
+
+test("one group opens at a time at each level, as submenus do", function()
+  local W = load()
+  click(W, "moon")
+  click(W, row(W, "More scenes"))
+  eq(W.icon(row(W, "More scenes")), OPEN, "More scenes open")
+  click(W, row(W, "Wake-up time"))
+  assert(not labels(W):find("Lilac Moon", 1, true), "More scenes closed when Wake-up time opened: " .. labels(W))
+  eq(W.icon(row(W, "More scenes")), CLOSED, "More scenes closed")
+  click(W, row(W, "Every morning"))
+  assert(labels(W):find("7:45 am", 1, true), "Every morning open: " .. labels(W))
+  click(W, row(W, "Tomorrow only"))
+  assert(labels(W):find("8:15 am", 1, true) and not labels(W):find("7:45 am", 1, true), "only Tomorrow only open: " .. labels(W))
+  eq(W.icon(row(W, "Wake-up time")), OPEN, "the parent stays open")
+  click(W, row(W, "Wake-up time"))
+  assert(not labels(W):find("Every morning", 1, true), "a second click closes it: " .. labels(W))
+end)
+
+test("with no menu.json the menu says Noah's Mac isn't running, and the next click closes it", function()
+  local W = load({ { "menu%.json", "", 2 } })
+  click(W, "moon")
+  eq(popup(W), true, "popup")
+  eq(labels(W), "Noah's Mac isn't running", "rows")
+  click(W, "moon")
+  eq(popup(W), false, "closed")
+end)
+
+test("with BAR_TEST=1 every row's click is logged and nothing runs for real", function()
+  local W = load()
+  click(W, "moon")
+  local done = {}
+  local function sweep()
+    for _, r in ipairs(rows(W)) do
+      if not done[r.name] and W.items[r.name] then
+        done[r.name] = true
+        click(W, r.name)
+        if r.icon == CLOSED then sweep() end
+      end
+    end
+  end
+  sweep()
+  local opened = {}
+  for _, c in ipairs(W.commands) do
+    local inner = logged(c.cmd)
+    if inner then
+      local link = inner:match("^open %-g '(noahsmac://[^']*)'$")
+      if link then opened[link] = true end
+    else
+      for part in c.cmd:gmatch("[^;|&]+") do
+        local word = part:match("^%s*(%S+)") or ""
+        assert(word ~= "open" and not word:match("/hs$") and not word:match("^sketchybar"),
+          "ran for real (" .. c.via .. "): " .. c.cmd)
+      end
+    end
+  end
+  for _, link in ipairs(LINKS) do assert(opened[link], "not opened: " .. link) end
+  assert(not opened["noahsmac://room?do=open-page"], "a disabled row opened its link")
+end)
+
+S.done()

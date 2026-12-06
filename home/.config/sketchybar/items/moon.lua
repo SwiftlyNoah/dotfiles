@@ -1,9 +1,11 @@
 -- The moon: Noah's Mac computes it (the light bars' color, amber in wind down, radio waves while
 -- AirDrop is on) and sends `noah_moon`. A click opens its menu, drawn here in Lilac Moon from the
 -- rows Noah's Mac writes (apps/noahs-mac, MenuExport.swift) and sends `noah_menu` about: the room
--- and its scenes, the portal, AirDrop and the wallpaper. Every row that does something carries
--- the noahsmac:// link that does it; groups (More scenes, Keyboard, Wake-up time, the wallpaper's
--- times) open in place.
+-- and its scenes, the portal, AirDrop and the wallpaper. Opening it also asks Noah's Mac to check
+-- the room, the portal and the scene colors again (noahsmac://menu); what changes arrives as
+-- `noah_menu` while it's open. Every row that does something carries the noahsmac:// link that
+-- does it; groups (More scenes, Keyboard, Wake-up time, the wallpaper's times) open in place, one
+-- at a time at each level, as submenus do, so the popup stays shorter than the screen.
 local L = require("lilac")
 local U = require("util")
 
@@ -97,12 +99,17 @@ local function add(i, row)
     opts.background = { drawing = true, height = 1, color = L.c("overlay"), y_offset = 0 }
   elseif row.kind == "group" then
     opts.icon.string, opts.icon.color = opened[row.id] and G.open or G.closed, L.c("subtle")
-    opts.click_script = nil
   else
-    if row.checked then
-      opts.icon.string, opts.icon.color = G.check, L.c("foam")
-    elseif row.dots and row.dots[1] then
+    if row.dots then
+      -- A scene keeps its dot when checked (the check goes after its name); a second color peeks
+      -- out from behind the first as the dot's shadow.
       opts.icon.string, opts.icon.color = G.dot, L.hex(row.dots[1])
+      if row.dots[2] then
+        opts.icon.shadow = { drawing = true, color = L.hex(row.dots[2]), angle = 180, distance = 7 }
+      end
+      if row.checked then opts.label.string = opts.label.string .. "  " .. G.check end
+    elseif row.checked then
+      opts.icon.string, opts.icon.color = G.check, L.c("foam")
     end
     if row.enabled == false then opts.label.color = L.c("muted") end
     if row.checked then opts.label.color = L.c("bright") end
@@ -111,7 +118,11 @@ local function add(i, row)
   shown[#shown + 1] = name
   if row.kind == "group" then
     item:subscribe("mouse.clicked", function()
-      opened[row.id] = not opened[row.id]
+      local was = opened[row.id]
+      for _, other in ipairs(rows) do
+        if other.kind == "group" and other.group == row.group then opened[other.id] = nil end
+      end
+      opened[row.id] = not was or nil
       render()
     end)
   elseif row.kind == "item" and row.enabled ~= false and row.link then
@@ -133,7 +144,8 @@ render = function()
 end
 
 local FIELDS = [[.rows[] | [.kind, .text, (.subtitle // ""), (.checked | tostring), (.enabled | tostring),
-  (.link // ""), ((.dots // [])[0] // ""), (.hotkey // ""), (.id // ""), (.group // "")] | @tsv]]
+  (.link // ""), ((.dots // [])[0] // ""), ((.dots // [])[1] // ""), (.hotkey // ""), (.id // ""),
+  (.group // "")] | @tsv]]
 
 local function blank(s) return s ~= "" and s or nil end
 
@@ -141,13 +153,15 @@ local function load(then_)
   sbar.exec("jq -r " .. U.quote(FIELDS) .. " " .. U.quote(MENU) .. " 2>/dev/null", function(out)
     local list = {}
     for _, f in ipairs(U.rows(out)) do
+      local first, second = blank(f[7] or ""), blank(f[8] or "")
       list[#list + 1] = {
         kind = f[1], text = f[2] or "", subtitle = blank(f[3] or ""), checked = f[4] == "true",
-        enabled = f[5] ~= "false", link = blank(f[6] or ""), dots = blank(f[7] or "") and { f[7] } or nil,
-        hotkey = blank(f[8] or ""), id = blank(f[9] or ""), group = blank(f[10] or ""),
+        enabled = f[5] ~= "false", link = blank(f[6] or ""), dots = first and { first, second } or nil,
+        hotkey = blank(f[9] or ""), id = blank(f[10] or ""), group = blank(f[11] or ""),
       }
     end
-    if #list == 0 then return end
+    -- No menu.json (or one that doesn't read): say so, rather than open nothing.
+    if #list == 0 then list = { { kind = "info", text = "Noah's Mac isn't running" } } end
     rows, parents = list, {}
     for _, row in ipairs(rows) do
       if row.kind == "group" and row.id then parents[row.id] = row.group end
@@ -159,6 +173,7 @@ end
 moon:subscribe("mouse.clicked", function()
   open = not open
   if open then
+    sbar.exec(U.open("noahsmac://menu"))
     load(function()
       local ok, err = pcall(render)
       if not ok then io.stderr:write("moon: " .. tostring(err) .. "\n") end
