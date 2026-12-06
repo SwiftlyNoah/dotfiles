@@ -459,6 +459,12 @@ in
             args = [ ];
             at.Minute = 15;
           };
+          # Hourly: removes one-shot jobs (home/bin/once) a day past their window, and reports
+          # in job health any that failed or never ran. Its log is the one once's jobs write.
+          once = {
+            args = [ "reap" ];
+            at.Minute = 50;
+          };
           # Daily: every package manager to its latest version, and a notification saying
           # what changed and whether a rebuild is waiting.
           mac-update = {
