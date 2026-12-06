@@ -58,7 +58,7 @@ local function render()
     add("Can't read freshness.json", L.c("gold"))
   elseif stopped then
     label, color = "scheduler stopped", L.c("gold")
-    add("noah-os last ran " .. U.ago(state.tick) .. " ago, so these may be old", L.c("gold"))
+    add("noah-os last ran " .. U.ago(state.tick) .. " ago" .. (#list > 0 and ", so these may be old" or ""), L.c("gold"))
   end
   alerts:set({ drawing = state.broken or stopped or #list > 0,
                icon = { color = color }, label = { string = label, color = color } })

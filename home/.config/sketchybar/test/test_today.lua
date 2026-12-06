@@ -31,7 +31,7 @@ local function fill(text, vars, now)
   end))
 end
 
--- Every title, course, place and fix in the fixtures: what private mode must never show.
+-- Every title, place, fix and data class in the fixtures: what private mode must never show.
 local secrets = {}
 for _, name in ipairs({ "today.json", "done.json", "freshness.json" }) do
   local text = read(name)
@@ -92,9 +92,22 @@ local exams = {
 for name, over in pairs(exams) do
   cases[name] = { now = S.now, today = { "today.json", with(over) } }
 end
-cases.long_course = { now = S.now, today = '{"generated_at": "' .. iso(S.now - 5 * MIN) .. '", "tasks": {"open": ['
-  .. '{"kind": "exam", "title": "Tidepool final", "due": ' .. day_exam(0).EXAM .. ', "due_kind": "day",'
-  .. ' "classes": ["Comparative Tidepool Studies"]}]}}' }
+local GENERATED = '"generated_at": "' .. iso(S.now - 5 * MIN) .. '"'
+cases.long_title = { now = S.now, today = '{' .. GENERATED .. ', "tasks": {"open": ['
+  .. '{"kind": "exam", "title": "OCEAN 205 Comparative Tidepool Studies final", "due": ' .. day_exam(0).EXAM
+  .. ', "due_kind": "day", "classes": ["grades"]}]}}' }
+-- An exam on the calendar, an hour off.
+cases.calendar_exam = { now = S.now, today = '{' .. GENERATED .. ', "agenda": [{"all_day": false, "start": "'
+  .. iso(S.now + HOUR) .. '", "end": "' .. iso(S.now + 3 * HOUR) .. '", "kind": "exam", "area": "school",'
+  .. ' "title": "Wave Physics final"}]}' }
+-- More than the popup has rows for.
+local many = {}
+for i = 1, 12 do
+  many[i] = '{"severity": "low", "area": "life", "title": "Rinse wetsuit ' .. i .. '", "source": {"rule": "concern.x"}}'
+end
+cases.overflow = { now = S.now, today = '{' .. GENERATED .. ', "concerns": [' .. table.concat(many, ", ") .. ']}' }
+cases.stopped_clear = { now = S.now, freshness = '{"generated_at": "' .. iso(S.now - 3 * HOUR) .. '",'
+  .. ' "scheduler": {"tick_age_minutes": 0}, "alerts": {"open": []}}' }
 
 for name, c in pairs(cases) do
   c.home = S.home .. "/today/" .. name
@@ -137,14 +150,14 @@ test("fresh, mid-day: the next class, an exam in 2 days, and the concerns the po
   eq(W.icon("now"), L.glyph.class, "a class has the class glyph")
   eq(color(W, "now", "icon"), L.c("iris"), "next, not soon")
   eq(W.label("now.when"), "in 25m", "when")
-  eq(W.label("now.exam"), "Acoustics exam in 2d", "exam")
+  eq(W.label("now.exam"), "OCEAN 101 Midterm in 2d", "exam, by its title")
   eq(color(W, "now.exam"), L.c("gold"), "exam color")
   -- Not the source_health one, nor the system one: those are the alerts pill's.
   eq(W.label("now.concern"), "3", "concerns")
   eq(color(W, "now.concern"), L.c("love"), "a high one makes it love")
   local rows = table.concat(popup(W, "now"), "\n")
   for _, want in ipairs({ "2:55 PM | Ocean Acoustics", "6:30 PM | Sandcastle meetup", "today | Essay on sea glass",
-    "in 2d | Acoustics quiz two", "act now | Pay the kayak club dues", "soon | Return the tide tables",
+    "in 2d | OCEAN 101 Midterm", "act now | Pay the kayak club dues", "soon | Return the tide tables",
     "heads up | Swim twice this week" }) do
     assert(rows:find(want, 1, true), "popup lacks " .. want .. ":\n" .. rows)
   end
@@ -276,26 +289,58 @@ test("exams count down by the calendar within a week, until their day is over", 
   for name, want in pairs({ exam0 = "today", exam0_open = "today", exam_at = "today", exam1 = "tomorrow",
     exam6 = "in 6d" }) do
     local W = load(name, true)
-    eq(W.label("now.exam"), "Acoustics exam " .. want, name)
-    assert(table.concat(popup(W, "now"), "\n"):find(want .. " | Acoustics quiz two", 1, true), name .. " popup")
+    eq(W.label("now.exam"), "OCEAN 101 Midterm " .. want, name)
+    assert(table.concat(popup(W, "now"), "\n"):find(want .. " | OCEAN 101 Midterm", 1, true), name .. " popup")
   end
   for _, name in ipairs({ "exam8", "exam_yesterday", "exam_at_past" }) do
     local W = load(name, true)
     assert(not W.drawing("now.exam"), name .. " draws")
-    for _, row in ipairs(popup(W, "now")) do assert(not row:find("quiz"), name .. " in the popup") end
+    for _, row in ipairs(popup(W, "now")) do assert(not row:find("Midterm"), name .. " in the popup") end
   end
 end)
 
 test("an exam today counts until midnight", function()
   local W = load("exam0", true)
   W.advance(9 * HOUR + 29 * MIN) -- 11:59 PM
-  eq(W.label("now.exam"), "Acoustics exam today", "still today")
+  eq(W.label("now.exam"), "OCEAN 101 Midterm today", "still today")
   W.advance(2 * MIN) -- 12:01 AM
   assert(not W.drawing("now.exam"), "over at midnight")
 end)
 
-test("a long course name is cut on the pill, so it stays narrow beside a notch", function()
-  eq(load("long_course", true).label("now.exam"), "Comparative T… exam today", "cut")
+test("a long exam title is cut on the pill, so it stays narrow beside a notch", function()
+  eq(load("long_title", true).label("now.exam"), "OCEAN 205 Compara… today", "cut")
+end)
+
+test("an exam's data class never names it on the pill", function()
+  for _, name in ipairs({ "fresh", "long_title", "exam0", "exam6" }) do
+    for _, open in ipairs({ true, false }) do
+      local label = load(name, open).label("now.exam")
+      assert(label ~= "" and not label:find("grades"), name .. " reads " .. label)
+    end
+  end
+end)
+
+test("an exam on the calendar has the exam pencil, and says so while private", function()
+  local W = load("calendar_exam", true)
+  eq(W.label("now"), "Wave Physics final", "next")
+  eq(W.icon("now"), "\u{F03EB}", "the pencil")
+  W.fire("noah_privacy", { ON = "1", WHY = "" })
+  eq(W.label("now"), "Next exam", "private, next")
+  W.advance(HOUR + MIN)
+  eq(W.label("now"), "In an exam", "private, during")
+end)
+
+test("a popup with more lines than rows ends with how many more", function()
+  local rows = popup(load("overflow", true), "now")
+  eq(#rows, 10, "nothing past the last row")
+  eq(rows[9], "heads up | Rinse wetsuit 9", "the last that fits")
+  eq(rows[10], "+3 more", "the rest")
+end)
+
+test("a stopped scheduler with nothing open just says when it last ran", function()
+  local W = load("stopped_clear", true)
+  eq(W.label("alerts"), "scheduler stopped", "pill")
+  eq(table.concat(popup(W, "alerts"), "\n"), "noah-os last ran 3h ago", "popup")
 end)
 
 test("hover: the concern count opens the popup, and moving across the pill keeps it open", function()

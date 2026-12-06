@@ -33,21 +33,26 @@ local QUERY = [[
      | ["A", (.start // ""), (.end // ""), (.all_day == true), (.kind // ""), (.area // ""),
         (.title // ""), (.tomorrow == true)]),
   (.tasks.open[]? | objects | select(.kind == "exam")
-     | ["E", (.due // ""), (.due_kind // ""), (.expires // ""), ((.classes // [])[0]? // ""), (.title // "")])
+     | ["E", (.due // ""), (.due_kind // ""), (.expires // ""), (.title // "")])
   | @tsv
 ]]
 
 sbar.add("event", "noah_today")
 
+local EXAM = "\u{F03EB}" -- pencil
 local icon_for = {
   class = L.glyph.class,
   section = L.glyph.class,
+  exam = EXAM,
   deadline = L.glyph.deadline,
   event = L.glyph.event,
   block = "\u{F0150}", -- clock outline: time I set aside
 }
-local EXAM = "\u{F03EB}" -- pencil
-local CLASS = { class = true, section = true }
+-- What the pill says while private, for the kinds worth naming; anything else is just now or next.
+local PRIVATE_NOW = { class = "In class", section = "In class", exam = "In an exam" }
+local PRIVATE_NEXT = { class = "Next class", section = "Next class", exam = "Next exam" }
+-- How much of an exam's title fits beside its countdown: noah-os starts it with the course code.
+local EXAM_TITLE = 18
 -- What the portal calls each severity.
 local SEVERITY = { high = "act now", medium = "soon", low = "heads up" }
 
@@ -186,14 +191,14 @@ local function render()
   local title, sub, icon, color
   if current then
     icon, color = icon_for[current.kind] or L.glyph.event, L.c("foam")
-    title = private and (CLASS[current.kind] and "In class" or "Now") or U.cut(current.title, TITLE)
+    title = private and (PRIVATE_NOW[current.kind] or "Now") or U.cut(current.title, TITLE)
     sub = "until " .. U.clock(current.stop)
   elseif next_ then
     local soon = next_.start - t < 15 * 60
     local today = days(next_.start, t) == 0
     icon = today and (icon_for[next_.kind] or L.glyph.next) or L.glyph.moon
     color = soon and L.c("gold") or L.c("iris")
-    title = private and (CLASS[next_.kind] and "Next class" or "Next") or U.cut(next_.title, TITLE)
+    title = private and (PRIVATE_NEXT[next_.kind] or "Next") or U.cut(next_.title, TITLE)
     sub = next_.start - t < 3 * 3600 and U.until_(next_.start, t)
       or (today and "at " or "") .. on_day(next_.start, t)
     if next_.kind == "deadline" then sub = "due " .. on_day(next_.start, t) end
@@ -209,7 +214,8 @@ local function render()
             label = { string = title, color = stale_age and L.c("subtle") or L.c("bright") } })
   when:set({ drawing = sub ~= "", label = { string = sub, color = tone(L.c("subtle")) } })
 
-  -- The nearest exam within a week (state.exams is in due order); the course only while not private.
+  -- The nearest exam within a week (state.exams is in due order), named by its title only while
+  -- not private.
   local soonest, soonest_d
   for _, e in ipairs(state.exams) do
     soonest_d = exam_days(e, t)
@@ -218,8 +224,8 @@ local function render()
   exam:set(soonest and {
     drawing = true,
     icon = { color = tone(L.c("gold")) },
-    label = { string = ((not private and soonest.course ~= "") and (U.cut(soonest.course, 14) .. " exam ") or "exam ")
-      .. exam_when(soonest_d), color = tone(L.c("gold")) },
+    label = { string = ((not private and soonest.title ~= "") and U.cut(soonest.title, EXAM_TITLE) or "exam")
+      .. " " .. exam_when(soonest_d), color = tone(L.c("gold")) },
   } or { drawing = false })
 
   local top = "low"
@@ -294,7 +300,7 @@ local function refresh()
           end
         elseif f[1] == "E" and U.iso(f[2]) then
           local due = U.iso(f[2])
-          s.exams[#s.exams + 1] = { due = due, ends = exam_ends(due, f[3], U.iso(f[4])), course = f[5], title = f[6] }
+          s.exams[#s.exams + 1] = { due = due, ends = exam_ends(due, f[3], U.iso(f[4])), title = f[5] }
         end
       end
       -- The concerns stay in noah-os's order, the portal's.

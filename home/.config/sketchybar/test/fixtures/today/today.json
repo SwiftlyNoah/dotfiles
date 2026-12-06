@@ -34,8 +34,8 @@
   },
   "tasks": {
     "open": [
-      { "kind": "exam", "title": "Acoustics quiz two", "due": @EXAM@, "due_kind": @KIND@,
-        "expires": @EXPIRES@, "classes": ["Acoustics"] },
+      { "kind": "exam", "title": "OCEAN 101 Midterm", "due": @EXAM@, "due_kind": @KIND@,
+        "expires": @EXPIRES@, "classes": ["grades"] },
       { "kind": "todo", "title": "Oil the bike chain", "due": "@+3h@", "due_kind": "day", "classes": [] }
     ]
   }
