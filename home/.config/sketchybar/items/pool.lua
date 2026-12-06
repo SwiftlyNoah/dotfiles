@@ -96,7 +96,7 @@ local function pill(stale)
   local star = stale and "muted" or (full or ev.limited) and "rose" or ev.state == "switching" and "gold"
     or ev.pct and fill(ev.pct) or "muted"
   pool:set({
-    icon = { string = L.glyph.star .. (ev.limited and " •" or ""), color = L.c(star) },
+    icon = { string = L.glyph.star .. (ev.limited and "•" or ""), color = L.c(star) },
     label = { string = text, color = L.c(color) },
   })
 end
