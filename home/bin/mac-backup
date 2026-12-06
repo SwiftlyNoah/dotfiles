@@ -25,8 +25,9 @@
 # A source's `exclude` patterns match names at any depth inside it, whatever their case.
 # `bundles` are folders whose git repos with no remote go in as git bundles (every branch and
 # tag, not uncommitted work). Rebuildable folders (node_modules, .venv, caches, build output)
-# stay out everywhere, and ~/medical always. Snapshots kept: 7 daily, 5 weekly, 12 monthly.
-# One run at a time: a second one fails at once, saying so.
+# stay out everywhere, and ~/medical always. Snapshots kept: 7 daily, 5 weekly, 12 monthly;
+# a run that missed something keeps them all. One run at a time: a second one fails at once,
+# saying so. A config not shaped like this fails before anything is backed up or drilled.
 #
 # run and drill leave their result in job health (home/lib/job-health.zsh) as mac-backup and
 # mac-backup-drill. A target that is not mounted or not writable fails with one line saying
@@ -45,7 +46,7 @@ readonly SERVICE=mac-backup-restic
 readonly KEEP=(--keep-daily 7 --keep-weekly 5 --keep-monthly 12)
 readonly REBUILDABLE=(node_modules .venv __pycache__ .ruff_cache .pytest_cache .mypy_cache .next .turbo
   .gradle .build DerivedData .cache Caches)
-readonly DRILL_SAMPLE=100
+readonly DRILL_SAMPLE=100 DRILL_MAX_BYTES=$(( 256 << 20 )) # restores go to the boot disk
 readonly security=${MAC_BACKUP_SECURITY:-/usr/bin/security}
 readonly state=${MAC_BACKUP_STATE:-$HOME/.local/state/mac-backup}
 host=$(scutil --get LocalHostName 2>/dev/null) || host=${HOST%%.*}
@@ -79,22 +80,33 @@ iso_epoch() {
   REPLY=$t
 }
 
-# The config, into targets (name, repository, ...), paths and excludes.
+# What is wrong with the config's backup, if anything: one line, or nothing. Every value is
+# text with no control characters, so each goes through a line of jq's output whole.
+readonly SHAPE='
+  def text: type == "string" and length > 0 and (test("[[:cntrl:]]") | not);
+  def texts: type == "array" and all(.[]; text);
+  .backup | if . == null then "no backup in local/config.json"
+  elif type != "object" then "backup in local/config.json is not an object"
+  elif (.targets | type != "array" or length == 0 or any(.[]; type != "object" or
+      (.name | text and test("^[A-Za-z0-9][A-Za-z0-9._-]*$") | not) or (.repository | text | not)))
+    then "backup.targets: a list, each with a name (letters, digits, . _ -) and a repository"
+  elif (.sources // [] | type != "array" or any(.[]; type != "object" or (.path | text | not) or
+      (.exclude // [] | texts | not)))
+    then "backup.sources: a list, each with a path and, if any, a list of names to exclude"
+  elif (.bundles // [] | texts | not) then "backup.bundles: a list of folders"
+  else empty end'
+
+# The config, into targets (name, repository, ...), paths and excludes. Nothing runs on a
+# config that is not whole: a wrong shape or a jq error fails before any backup or drill.
 typeset -ga targets paths excludes bundle_roots
 load_config() {
-  local kind value src
-  if [[ -z $(local_config .backup) ]]; then
-    fail "no backup in local/config.json (mac-backup's header shows the format)"
-    return 1
-  fi
-  local_config '.backup.targets[]? | [.name, .repository] | @tsv' | while IFS=$'\t' read -r kind value; do
-    if [[ $kind =~ '^[A-Za-z0-9][A-Za-z0-9._-]*$' && -n $value ]]; then
-      targets+=($kind "$(local_path $value)")
-    else
-      fail "backup.targets: each needs a name (letters, digits, . _ -) and a repository"
-    fi
+  local kind value src problem
+  problem=$(local_config $SHAPE 2>&1) || problem="could not read local/config.json: ${${problem%%$'\n'*}:-jq failed}"
+  [[ -z $problem ]] || { fail "$problem (mac-backup's header shows the format)"; return 1; }
+  local_config '.backup.targets[] | .name, .repository' | while IFS= read -r kind && IFS= read -r value; do
+    targets+=($kind "$(local_path $value)")
   done
-  (( $#targets )) || { fail "backup.targets is empty"; return 1; }
+  (( ! pipestatus[1] )) || { fail "could not read backup.targets in local/config.json"; return 1; }
   # ~/medical never leaves this Mac, whatever the sources say. APFS ignores case, so restic
   # matches it and each source's excludes the same way (--iexclude).
   excludes=(--exclude-caches --iexclude $HOME/medical --iexclude ${HOME:A}/medical)
@@ -112,14 +124,17 @@ load_config() {
         excludes+=(--iexclude "$src/**/$value")
       fi
     done
-  for value in ${(f)"$(local_config '.backup.bundles[]?')"}; do
+  (( ! pipestatus[1] )) || { fail "could not read backup.sources in local/config.json"; return 1; }
+  # Each root resolved (.. and links), so the walk's paths match its ~/medical prune.
+  local_config '.backup.bundles[]?' | while IFS= read -r value; do
     src=$(local_path $value)
     if is_medical $src || [[ $src != /* ]]; then
       fail "backup.bundles: refusing $value"
     else
-      bundle_roots+=($src)
+      bundle_roots+=(${src:A})
     fi
   done
+  (( ! pipestatus[1] )) || { fail "could not read backup.bundles in local/config.json"; return 1; }
 }
 # Whether a path is ~/medical or inside it, in any case.
 is_medical() { [[ ${(L)1:A} == ${(L)HOME:A}/medical(|/*) ]]; }
@@ -237,7 +252,7 @@ cmd_init() {
 # Git bundles of every repo with no remote under `bundles`, in the same folder every night,
 # so each backup's parent snapshot covers them too. The folder is removed when mac-backup ends.
 # The search never goes into ~/medical.
-integer bundled=0
+integer bundled=0 partial=0
 make_bundles() {
   local stage=$state/bundles root git repo name
   local -a prune=(-ipath $HOME/medical -o -ipath ${HOME:A}/medical -o)
@@ -251,7 +266,7 @@ make_bundles() {
     find $root \( $prune -false \) -prune -o -name .git -type d -prune -print | while read -r git; do
       repo=${git:h}
       [[ -z $(git -C $repo remote) && -n $(git -C $repo for-each-ref --count=1) ]] || continue
-      name=$stage/${${repo#$HOME/}#/}.bundle
+      name=$stage/${${${repo#$HOME/}#${HOME:A}/}#/}.bundle
       if mkdir -p -- ${name:h} && git -C $repo bundle create -q $name --all; then
         bundled+=1
       else
@@ -277,9 +292,15 @@ backup_target() { # name, repository
   jq -r '[.snapshot_id[0:8], .data_added, .data_added_packed, .total_bytes_processed,
     .total_files_processed] | @tsv' <<<$summary | IFS=$'\t' read -r id added stored total files
   (( st == 3 )) && fail "$name: snapshot $id is missing files restic could not read (see the log)"
-  say "$name: snapshot $id, thinning old snapshots"
-  restic forget --quiet --group-by host --host $host $KEEP --prune --retry-lock 30m ||
-    fail "$name: snapshot $id made, but thinning old snapshots failed (see the log)"
+  # A snapshot that is missing something does not count toward the ones kept: thinning after
+  # it, night after night, would leave only partial ones.
+  if (( st == 3 || partial )); then
+    say "$name: snapshot $id is partial, so old snapshots are kept"
+  else
+    say "$name: snapshot $id, thinning old snapshots"
+    restic forget --quiet --group-by host --host $host $KEEP --prune --retry-lock 30m ||
+      fail "$name: snapshot $id made, but thinning old snapshots failed (see the log)"
+  fi
   human_size $total; total=$REPLY
   human_size $added; added=$REPLY
   human_size $stored; stored=$REPLY
@@ -298,6 +319,7 @@ cmd_run() {
   done
   paths=($ready)
   make_bundles
+  partial=failures
   for name repo in $targets; backup_target $name $repo
   (( bundled )) && notes+=("$bundled repo${${bundled:#1}:+s} with no remote bundled")
   job_health_note ${(j:; :)notes}
@@ -319,7 +341,8 @@ drill_target() { # name, repository
   tmp=$(mktemp -d "${MAC_BACKUP_TMP:-${TMPDIR:-/tmp}}/mac-backup-drill.XXXXXX") ||
     { fail "$name: no folder to restore into"; return; }
   scratch+=($tmp)
-  restic ls latest --json | jq -r 'select(.type == "file") | [.path, .size, .mtime] | @tsv' |
+  restic ls latest --json | jq -r --argjson max $DRILL_MAX_BYTES \
+    'select(.type == "file" and .size <= $max) | [.path, .size, .mtime] | @tsv' |
     awk -v k=$(( DRILL_SAMPLE * 10 )) 'BEGIN { srand() } NR <= k { r[NR] = $0; next }
       { j = int(rand() * NR) + 1; if (j <= k) r[j] = $0 } END { for (i in r) print r[i] }' |
     while IFS=$'\t' read -r file size mtime; do
@@ -364,10 +387,9 @@ case ${1:-} in
     exit 64
     ;;
 esac
-if (( ! $+commands[restic] )); then
-  fail "restic is not installed (home.nix installs it: run rebuild.sh)"
-  exit 1
-fi
+for tool in restic jq; do
+  (( $+commands[$tool] )) || { fail "$tool is not installed (home.nix installs it: run rebuild.sh)"; exit 1; }
+done
 load_config || exit 1
 case $1 in
   init) cmd_init ;;

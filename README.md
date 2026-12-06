@@ -340,10 +340,12 @@ in your own settings:
   folders (node_modules, .venv, caches, build output) stay out everywhere, and `~/medical`
   always.
 - **Every night** (with `backup` set, `./rebuild.sh` adds the jobs) `mac-backup run` backs up
-  to each target, then keeps 7 daily, 5 weekly and 12 monthly snapshots. **Every month**
+  to each target, then keeps 7 daily, 5 weekly and 12 monthly snapshots (a night that missed
+  a source or a file keeps them all, so partial snapshots never push out whole ones). A
+  `backup` that isn't shaped like the one above fails before anything runs. **Every month**
   `mac-backup drill` checks each repository, reading a different twelfth of its data each
-  month, restores a random sample of files that haven't changed since the last snapshot and
-  compares them byte for byte with the originals.
+  month, restores a random sample of files (up to 256 MB each) that haven't changed since the
+  last snapshot and compares them byte for byte with the originals.
 - A target that isn't mounted, isn't writable or that macOS keeps from the job (launchd jobs
   need the removable volume permission for an external disk) fails the night's job health
   with one line saying which. `mac-backup restic t9 snapshots` (or `restore`, `mount`) runs

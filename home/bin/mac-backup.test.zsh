@@ -1,8 +1,9 @@
 #!/bin/zsh
 # Checks mac-backup on a made-up home: init with a stand-in Keychain, run (what goes in, what
 # stays out, the git bundles, thinning, job health), drill (a sample restores identical, and a
-# file changed behind restic's back is caught), one run at a time, ~/medical kept out in any
-# case, and targets that are not mounted, not writable or denied by macOS.
+# file changed behind restic's back is caught), one run at a time, a config of the wrong shape
+# refused before anything runs, a partial run thinning nothing, ~/medical kept out in any case,
+# and targets that are not mounted, not writable or denied by macOS.
 # Run: zsh home/bin/mac-backup.test.zsh, with restic on PATH (home.nix installs it; before a
 # rebuild, nix shell nixpkgs#restic -c zsh home/bin/mac-backup.test.zsh).
 # restic and git are the real ones, on temp folders. The Keychain is a stub that mac-backup
@@ -210,11 +211,52 @@ rmdir $HOME/.local/state/mac-backup/bundles
 mb restic nowhere snapshots
 same "restic: an unknown target" "64 mac-backup: no target named nowhere (the targets: disk)" "$st $out"
 
+# A config of the wrong shape fails before anything runs, with no source half read: an exclude
+# that is not a list, or holds a number, would otherwise end the list of sources early.
+kept=$(snapshots)
+format="(mac-backup's header shows the format)"
+shape='backup.sources: a list, each with a path and, if any, a list of names to exclude'
+for what list in \
+  "an exclude that is not a list" '[{"path": "~/.config", "exclude": "claude-pool"}, {"path": "~/me"}]' \
+  "an exclude that is not text" '[{"path": "~/.config", "exclude": ["x", 5, "claude-pool"]}, {"path": "~/me"}]' \
+  "a source with no path" '[{"exclude": ["x"]}, {"path": "~/me"}]' \
+  "a path with a newline" '[{"path": "~/me\nx"}]' \
+  "sources that are not a list" '{"path": "~/me"}'; do
+  config $list
+  for command label in run mac-backup drill mac-backup-drill; do
+    mb $command
+    health $label
+    same "$command: $what fails" "1 failed $shape $format" "$st $ok $REPLY"
+  done
+done
+shape='backup.targets: a list, each with a name (letters, digits, . _ -) and a repository'
+for what json problem in \
+  "a bundle that is not text" '{"backup": {"targets": [{"name": "disk", "repository": "~/disk/restic"}], "bundles": [1]}}' \
+    'backup.bundles: a list of folders' \
+  "a target name with a space" '{"backup": {"targets": [{"name": "a b", "repository": "~/disk/restic"}]}}' $shape \
+  "no targets" '{"backup": {"targets": []}}' $shape \
+  "a backup that is not an object" '{"backup": []}' 'backup in local/config.json is not an object' \
+  "no backup" '{}' 'no backup in local/config.json'; do
+  print -r -- $json >$DOTFILES_LOCAL_CONFIG
+  mb run
+  health mac-backup
+  same "run: $what fails" "1 failed $problem $format" "$st $ok $REPLY"
+done
+print -r -- '{"backup": ' >$DOTFILES_LOCAL_CONFIG
+mb run
+health mac-backup
+like "run: a config that is not JSON fails with jq's reason" \
+  "1 failed could not read local/config.json: jq: *${(b)format}" "$st $ok $REPLY"
+config $sources
+same "and none of them made a snapshot" "$kept" "$(snapshots)"
+
+# A run that missed a source keeps every snapshot it would have thinned.
 config '[{"path": "~/me"}, {"path": "~/gone"}]'
 mb run
 health mac-backup
 same "a missing source fails the run" "1 failed ~/gone is missing" "$st $ok $REPLY"
 yes "and the other sources are still backed up" in_snapshot me/notes/plan.md
+like "and no snapshot is thinned" "$kept [0-9a-f](#c8)" "$(snapshots)"
 
 config '[{"path": "~/medical"}, {"path": "~/me/../medical"}, {"path": "~/MEDICAL/x"}, {"path": "~/me"}]'
 mb run
@@ -230,6 +272,13 @@ config '[{"path": "~/me"}]' '' '["~"]'
 mb run
 health mac-backup
 like "bundles of the whole home: passes" "0 ok disk: snapshot *; 1 repo with no remote bundled" "$st $ok $REPLY"
+yes "with ~/coding's repo" in_snapshot .local/state/mac-backup/bundles/coding/solo.bundle
+no "but not ~/medical's" in_snapshot .local/state/mac-backup/bundles/medical/repo.bundle
+# A root written the long way round is walked as the folder it names, so ~/medical stays out.
+config '[{"path": "~/me"}]' '' '["~/me/.."]'
+mb run
+health mac-backup
+like "bundles of ~/me/..: passes" "0 ok disk: snapshot *; 1 repo with no remote bundled" "$st $ok $REPLY"
 yes "with ~/coding's repo" in_snapshot .local/state/mac-backup/bundles/coding/solo.bundle
 no "but not ~/medical's" in_snapshot .local/state/mac-backup/bundles/medical/repo.bundle
 config '[{"path": "~/me"}]' '' '["~/Medical"]'
