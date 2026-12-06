@@ -151,6 +151,7 @@
           pkgs.runCommand "tests"
             {
               nativeBuildInputs = with pkgs; [
+                git # mac-slop.test.zsh builds its repos with it
                 jq
                 nodejs
                 zsh
