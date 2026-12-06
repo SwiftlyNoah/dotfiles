@@ -68,14 +68,13 @@ to the chimes.
   nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
   macOS's own menu bar and Dock never appear: the menu bar never hides and the bar is drawn
   over it, a solid band that covers it whole (the app menus are ⌘⇧/ and ⌃F2 away), Hammerspoon
-  keeps windows below the band, and ⌥⌘D brings the
-  Dock back. On a MacBook the middle sits beside the notch. Three things bring the bar back:
-  launchd starts SketchyBar again when it exits; Noah's Mac asks it for its band and clock
-  every 15 seconds and restarts it through launchd when it stops answering, loads only half
-  its config or its clock stops (with a notification, at most once a minute and five times an
-  hour), showing its own moon in the menu bar until the bar is back; and Hammerspoon reloads
-  it when it runs but its band window is gone. Neither looks while the screen sleeps or is
-  locked.
+  keeps windows below the band, and ⌥⌘D brings the Dock back. On a MacBook the middle sits
+  beside the notch. Three things bring the bar back: launchd starts SketchyBar again when it
+  exits; Noah's Mac asks it for its band and clock every 15 seconds and restarts it through
+  launchd when it stops answering, loads only half its config or its clock stops (with a
+  notification, at most once a minute and five times an hour), showing its own moon in the
+  menu bar until the bar is back; and Hammerspoon reloads it when it runs but its band window
+  is gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked.
 - **One sound for "something needs me":** "Lilac", two soft falling marimba notes, both
   when an agent has a question and as the Mac's alert.
 - **A quiet [herdr](https://herdr.dev) sidebar:** one line per agent (a gold dot while it

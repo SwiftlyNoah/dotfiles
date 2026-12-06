@@ -1,0 +1,315 @@
+{
+	"name": "edge.band",
+	"type": "bracket",
+	"geometry": {
+		"drawing": "on",
+		"position": "left",
+		"associated_space_mask": 0,
+		"associated_display_mask": 0,
+		"ignore_association": "off",
+		"y_offset": 0,
+		"padding_left": 0,
+		"padding_right": 0,
+		"scroll_texts": "off",
+		"width": -1,
+		"background": {
+			"drawing": "on",
+			"color": "0x1000000",
+			"border_color": "0x0",
+			"border_width": 0,
+			"height": 40,
+			"corner_radius": 0,
+			"padding_left": 0,
+			"padding_right": 0,
+			"x_offset": 0,
+			"y_offset": 0,
+			"clip": 0.000000,
+			"image": {
+				"value": "(null)",
+				"drawing": "off",
+				"scale": 1.000000
+			},
+			"shadow": {
+				"drawing": "off",
+				"color": "0xff000000",
+				"angle": 30,
+				"distance": 5
+			}
+		}
+	},
+	"icon": {
+		"value": "",
+		"drawing": "on",
+		"highlight": "off",
+		"color": "0xffcfcce0",
+		"highlight_color": "0xff000000",
+		"padding_left": 10,
+		"padding_right": 4,
+		"y_offset": 0,
+		"font": "Maple Mono NF:Regular:14.00",
+		"width": 0,
+		"scroll_duration": 100,
+		"align": "left",
+		"background": {
+			"drawing": "off",
+			"color": "0x0",
+			"border_color": "0x0",
+			"border_width": 0,
+			"height": 0,
+			"corner_radius": 0,
+			"padding_left": 0,
+			"padding_right": 0,
+			"x_offset": 0,
+			"y_offset": 0,
+			"clip": 0.000000,
+			"image": {
+				"value": "(null)",
+				"drawing": "off",
+				"scale": 1.000000
+			},
+			"shadow": {
+				"drawing": "off",
+				"color": "0xff000000",
+				"angle": 30,
+				"distance": 5
+			}
+		},
+		"shadow": {
+			"drawing": "off",
+			"color": "0xff000000",
+			"angle": 30,
+			"distance": 5
+		}
+	},
+	"label": {
+		"value": "",
+		"drawing": "on",
+		"highlight": "off",
+		"color": "0xffcfcce0",
+		"highlight_color": "0xff000000",
+		"padding_left": 4,
+		"padding_right": 10,
+		"y_offset": 0,
+		"font": "Maple Mono NF:Medium:13.00",
+		"width": 0,
+		"scroll_duration": 100,
+		"align": "left",
+		"background": {
+			"drawing": "off",
+			"color": "0x0",
+			"border_color": "0x0",
+			"border_width": 0,
+			"height": 0,
+			"corner_radius": 0,
+			"padding_left": 0,
+			"padding_right": 0,
+			"x_offset": 0,
+			"y_offset": 0,
+			"clip": 0.000000,
+			"image": {
+				"value": "(null)",
+				"drawing": "off",
+				"scale": 1.000000
+			},
+			"shadow": {
+				"drawing": "off",
+				"color": "0xff000000",
+				"angle": 30,
+				"distance": 5
+			}
+		},
+		"shadow": {
+			"drawing": "off",
+			"color": "0xff000000",
+			"angle": 30,
+			"distance": 5
+		}
+	},
+	"scripting": {
+		"script": "(null)",
+		"click_script": "(null)",
+		"update_freq": 0,
+		"update_mask": 0,
+		"updates": "when_shown"
+	},
+	"bounding_rects": {
+		"display-1": {
+			"origin": [ 0.000000, 0.000000 ],
+			"size": [ 3440.000000, 40.000000 ]
+		}
+	},
+	"bracket": [
+		"volume",
+		"tray.backup",
+		"tray.tailnet",
+		"tray.vpn",
+		"tray.headphones",
+		"alerts",
+		"pool",
+		"studio.cpu",
+		"studio.mem",
+		"controls",
+		"clock",
+		"clock.seconds",
+		"now.concern",
+		"now.when",
+		"now",
+		"front_app",
+		"spaces.end",
+		"space.10",
+		"space.9",
+		"space.8",
+		"space.7",
+		"space.6",
+		"space.5",
+		"space.4",
+		"space.3",
+		"space.2",
+		"space.1",
+		"focus",
+		"moon",
+		"edge.right",
+		"edge.left"
+	]
+}
+{
+	"name": "clock.seconds",
+	"type": "item",
+	"geometry": {
+		"drawing": "on",
+		"position": "right",
+		"associated_space_mask": 0,
+		"associated_display_mask": 0,
+		"ignore_association": "off",
+		"y_offset": 0,
+		"padding_left": 0,
+		"padding_right": 0,
+		"scroll_texts": "off",
+		"width": -1,
+		"background": {
+			"drawing": "off",
+			"color": "0x0",
+			"border_color": "0x0",
+			"border_width": 0,
+			"height": 26,
+			"corner_radius": 8,
+			"padding_left": 0,
+			"padding_right": 0,
+			"x_offset": 0,
+			"y_offset": 0,
+			"clip": 0.000000,
+			"image": {
+				"value": "(null)",
+				"drawing": "off",
+				"scale": 1.000000
+			},
+			"shadow": {
+				"drawing": "off",
+				"color": "0xff000000",
+				"angle": 30,
+				"distance": 5
+			}
+		}
+	},
+	"icon": {
+		"value": "",
+		"drawing": "off",
+		"highlight": "off",
+		"color": "0xffcfcce0",
+		"highlight_color": "0xff000000",
+		"padding_left": 10,
+		"padding_right": 4,
+		"y_offset": 0,
+		"font": "Maple Mono NF:Regular:14.00",
+		"width": 0,
+		"scroll_duration": 100,
+		"align": "left",
+		"background": {
+			"drawing": "off",
+			"color": "0x0",
+			"border_color": "0x0",
+			"border_width": 0,
+			"height": 0,
+			"corner_radius": 0,
+			"padding_left": 0,
+			"padding_right": 0,
+			"x_offset": 0,
+			"y_offset": 0,
+			"clip": 0.000000,
+			"image": {
+				"value": "(null)",
+				"drawing": "off",
+				"scale": 1.000000
+			},
+			"shadow": {
+				"drawing": "off",
+				"color": "0xff000000",
+				"angle": 30,
+				"distance": 5
+			}
+		},
+		"shadow": {
+			"drawing": "off",
+			"color": "0xff000000",
+			"angle": 30,
+			"distance": 5
+		}
+	},
+	"label": {
+		"value": ":42 AM",
+		"drawing": "on",
+		"highlight": "off",
+		"color": "0xff6e6a86",
+		"highlight_color": "0xff000000",
+		"padding_left": 0,
+		"padding_right": 12,
+		"y_offset": 0,
+		"font": "Maple Mono NF:Regular:13.00",
+		"width": 0,
+		"scroll_duration": 100,
+		"align": "left",
+		"background": {
+			"drawing": "off",
+			"color": "0x0",
+			"border_color": "0x0",
+			"border_width": 0,
+			"height": 0,
+			"corner_radius": 0,
+			"padding_left": 0,
+			"padding_right": 0,
+			"x_offset": 0,
+			"y_offset": 0,
+			"clip": 0.000000,
+			"image": {
+				"value": "(null)",
+				"drawing": "off",
+				"scale": 1.000000
+			},
+			"shadow": {
+				"drawing": "off",
+				"color": "0xff000000",
+				"angle": 30,
+				"distance": 5
+			}
+		},
+		"shadow": {
+			"drawing": "off",
+			"color": "0xff000000",
+			"angle": 30,
+			"distance": 5
+		}
+	},
+	"scripting": {
+		"script": "(null)",
+		"click_script": "open -g 'noahsmac://portal'",
+		"update_freq": 0,
+		"update_mask": 0,
+		"updates": "when_shown"
+	},
+	"bounding_rects": {
+		"display-1": {
+			"origin": [ 3368.000000, 0.000000 ],
+			"size": [ 56.000000, 40.000000 ]
+		}
+	}
+}

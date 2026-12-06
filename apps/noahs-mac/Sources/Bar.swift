@@ -1,12 +1,11 @@
 // The Lilac Moon bar (SketchyBar, home/.config/sketchybar) draws this app: its moon, and its menu
 // in the bar's own style (MenuExport.swift), so the app's own menu bar item stays hidden while
-// the bar runs (BarGuard.swift watches it and shows the item while it's down). The moon:
-// each time the moon changes, the bar gets a `noah_moon` event with its state and color, so the
-// color rules stay here, in RoomIcon, and nowhere else. The bar reaches back through
-// noahsmac:// links (Info.plist in build.sh): `moon` sends the moon and the menu again (the bar
-// asks when it starts, which also tells the guard it's back), `menu` opens the native menu at
-// the pointer, and every menu action has a
-// link of its own (App.swift).
+// the bar runs (BarGuard.swift watches it and shows the item while it's down). The moon: each
+// time the moon changes, the bar gets a `noah_moon` event with its state and color, so the color
+// rules stay here, in RoomIcon, and nowhere else. The bar reaches back through noahsmac:// links
+// (Info.plist in build.sh): `moon` sends the moon and the menu again (the bar asks when it
+// starts, which also tells the guard it's back), `menu` opens the native menu at the pointer,
+// and every menu action has a link of its own (App.swift).
 import AppKit
 
 enum Bar {

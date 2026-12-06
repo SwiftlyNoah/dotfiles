@@ -18,6 +18,11 @@ final class FakeBar {
   var notes: [String] = []
   var logs: [String] = []
   var shown: [Bool] = []
+  /// What launchctl exits with.
+  var launchctl: Int32 = 0
+  /// While set, the next query waits here until the test resumes it.
+  var hold = false
+  var held: CheckedContinuation<Void, Never>?
   let limits: URL
   private var tick = 0
 
@@ -25,7 +30,7 @@ final class FakeBar {
 
   var world: BarWorld {
     BarWorld(
-      run: { [unowned self] args, timeout in self.answer(args, timeout) },
+      run: { [unowned self] args, timeout in await self.answer(args, timeout) },
       now: { [unowned self] in self.now },
       away: { [unowned self] in self.away },
       notify: { [unowned self] title, _ in self.notes.append(title) },
@@ -48,44 +53,39 @@ final class FakeBar {
     }
   }
 
-  private func answer(_ args: [String], _ timeout: TimeInterval) -> Ran? {
+  private func answer(_ args: [String], _ timeout: TimeInterval) async -> Ran {
     timeouts.append(timeout)
     if args.first == "/bin/launchctl" {
-      if args == ["/bin/launchctl", "kickstart", "-k", "gui/501/test.sketchybar"] { kickstarts.append(now) }
-      return Ran(code: 0, output: "")
+      guard args == ["/bin/launchctl", "kickstart", "-k", "gui/501/test.sketchybar"] else { return .failed("not the test job") }
+      kickstarts.append(now)
+      return .exited(code: launchctl, output: "")
     }
-    guard args == ["/fake/sketchybar", "--query", "edge.band", "--query", "clock.seconds"] else { return nil }
+    guard args == ["/fake/sketchybar", "--query", "edge.band", "--query", "clock.seconds"] else { return .failed("not the fake bar") }
     queries += 1
+    if hold {
+      hold = false
+      await withCheckedContinuation { held = $0 }
+    }
     switch bar {
-    case .stopped: return Ran(code: 1, output: "")
-    case .hung: return nil
+    case .stopped: return .exited(code: 1, output: "")
+    case .hung: return .timedOut
     case .fine: tick += 1
     case .frozen, .hidden: break
     }
-    return Ran(code: 0, output: Self.output(seconds: String(format: ":%02d AM", tick % 60), shown: bar != .hidden))
+    return .exited(code: 0, output: Self.output(seconds: String(format: ":%02d AM", tick % 60), shown: bar != .hidden))
   }
 
-  /// What `sketchybar --query edge.band --query clock.seconds` prints, cut down.
-  static func output(seconds: String, shown: Bool) -> String {
-    let rects = shown ? "\n\t\t\"display-1\": {\n\t\t\t\"origin\": [ 3368.0, 0.0 ]\n\t\t}\n\t" : ""
-    return """
-    {
-    \t"name": "edge.band",
-    \t"type": "bracket",
-    \t"label": {
-    \t\t"value": ""
-    \t}
-    }
-    {
-    \t"name": "clock.seconds",
-    \t"type": "item",
-    \t"label": {
-    \t\t"value": "\(seconds)"
-    \t},
-    \t"bounding_rects": {\(rects)}
-    }
+  /// What the real `sketchybar --query edge.band --query clock.seconds` printed (Fixtures/bar),
+  /// with its clock at ":42 AM" and on screen.
+  static let query = try! String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().appending(path: "Fixtures/bar/query.txt"), encoding: .utf8)
+  static let seconds = "\"value\": \":42 AM\""
+  static let clockRect = "\t\t\"display-1\": {\n\t\t\t\"origin\": [ 3368.000000, 0.000000 ],\n\t\t\t\"size\": [ 56.000000, 40.000000 ]\n\t\t}\n"
 
-    """
+  /// The real query's output with the clock at `seconds`, and off screen unless `shown`.
+  static func output(seconds: String, shown: Bool) -> String {
+    let moved = query.replacingOccurrences(of: Self.seconds, with: "\"value\": \"\(seconds)\"")
+    return shown ? moved : moved.replacingOccurrences(of: clockRect, with: "")
   }
 }
 
@@ -93,10 +93,13 @@ extension Tester {
   func guardTests() async {
     func fake() -> FakeBar { FakeBar(limits: scratch.appending(path: "bar-guard-\(UUID().uuidString).json")) }
 
-    await test("the clock's seconds come from the last object of the query") {
-      let seen = BarGuard.clock(FakeBar.output(seconds: ":05 AM", shown: true))
-      equal(seen?.seconds, ":05 AM")
-      equal(seen?.shown, true)
+    await test("the clock's seconds come from the last object of the real query's output") {
+      let real = BarGuard.clock(FakeBar.query)
+      equal(real?.seconds, ":42 AM")
+      equal(real?.shown, true)
+      expect(FakeBar.query.components(separatedBy: FakeBar.seconds).count == 2, "the fixture's clock reads :42 AM once")
+      expect(FakeBar.query.components(separatedBy: FakeBar.clockRect).count == 2, "the fixture's clock is on screen once")
+      equal(BarGuard.clock(FakeBar.output(seconds: ":05 AM", shown: true))?.seconds, ":05 AM")
       equal(BarGuard.clock(FakeBar.output(seconds: ":05 AM", shown: false))?.shown, false)
       expect(BarGuard.clock("{\n\t\"name\": \"edge.band\"\n}\n") == nil, "a band without the clock isn't read as the clock")
       expect(BarGuard.clock("") == nil, "no output reads as nothing")
@@ -227,13 +230,95 @@ extension Tester {
       expect(!g.down, "the bar is up")
     }
 
-    await test("the real runner answers, and stops a command that runs past its timeout") {
-      equal(await BarWorld.run(["/bin/echo", "hello"], timeout: 2), Ran(code: 0, output: "hello\n"))
-      equal(await BarWorld.run(["/usr/bin/false"], timeout: 2), Ran(code: 1, output: ""))
+    await test("the restart limits hold when their file can't be written") {
+      let f = FakeBar(limits: URL(fileURLWithPath: "/dev/null/bar-guard.json"))
+      let g = f.makeGuard()
+      f.bar = .stopped
+      await f.check(g, 4 * 60 * 2) // two hours
+      equal(f.kickstarts.count, 10)
+      equal(f.notes.filter { $0 == "The bar restarted" }.count, 10)
+      expect(f.logs.contains { $0.contains("couldn't copy the restart count") }, "the failed copy is logged: \(f.logs)")
+    }
+
+    await test("a limits file that isn't a restart count starts the count over") {
+      let f = fake()
+      try Data("not json".utf8).write(to: f.limits)
+      let g = f.makeGuard()
+      expect(f.logs.contains { $0.contains("isn't a restart count") }, "the bad file is logged: \(f.logs)")
+      f.bar = .stopped
+      await f.check(g, 3)
+      equal(f.kickstarts.count, 1)
+      let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: f.limits)) as? [String: Any]
+      equal((saved?["restarts"] as? [Any])?.count, 1)
+    }
+
+    await test("a clock set back doesn't hold restarts off") {
+      let f = fake()
+      let g = f.makeGuard()
+      f.bar = .stopped
+      await f.check(g, 3)
+      equal(f.kickstarts.count, 1)
+      f.now -= 2 * 3600
+      await f.check(g, 3)
+      equal(f.kickstarts.count, 2)
+      await f.check(g, 4 * 30) // half an hour: it gives up after five restarts
+      equal(f.kickstarts.count, 6)
+      equal(f.notes.filter { $0 == "The bar is still down" }.count, 1)
+      f.now -= 2 * 3600 // the restarts and the give-up are now in the future
+      await f.check(g, 4 * 30)
+      equal(f.kickstarts.count, 11)
+      equal(f.notes.filter { $0 == "The bar is still down" }.count, 2)
+    }
+
+    await test("a restart launchctl refuses isn't reported as done, and still counts") {
+      let f = fake()
+      let g = f.makeGuard()
+      f.launchctl = 113
+      f.bar = .stopped
+      await f.check(g, 3)
+      equal(f.kickstarts.count, 1)
+      equal(f.notes, ["The bar didn't restart"])
+      expect(f.logs.contains { $0.contains("failed (exit 113)") }, "the failure is logged: \(f.logs)")
+      await f.check(g, 4 * 50) // the rest of the hour
+      equal(f.kickstarts.count, 5)
+      equal(f.notes.filter { $0 == "The bar restarted" }.count, 0)
+    }
+
+    await test("a look while another is still waiting on SketchyBar does nothing") {
+      let f = fake()
+      let g = f.makeGuard()
+      f.bar = .stopped
+      f.hold = true
+      let first = Task { await g.check() }
+      while f.held == nil { await Task.yield() }
+      for _ in 0..<5 { await g.check() }
+      equal(f.queries, 1)
+      f.held?.resume()
+      await first.value
+      await f.check(g, 2)
+      equal(f.queries, 3)
+      equal(f.kickstarts.count, 1)
+    }
+
+    await test("the real runner answers, stops a command that runs past its timeout, and says why one can't start") {
+      equal(await BarWorld.run(["/bin/echo", "hello"], timeout: 2), .exited(code: 0, output: "hello\n"))
+      equal(await BarWorld.run(["/usr/bin/false"], timeout: 2), .exited(code: 1, output: ""))
       let start = Date()
-      equal(await BarWorld.run(["/bin/sleep", "5"], timeout: 0.3), nil)
+      equal(await BarWorld.run(["/bin/sleep", "5"], timeout: 0.3), .timedOut)
       expect(Date().timeIntervalSince(start) < 2, "stopped at the timeout")
-      equal(await BarWorld.run(["/nonexistent/sketchybar"], timeout: 2), nil)
+      let missing = await BarWorld.run(["/nonexistent/sketchybar"], timeout: 2)
+      guard case .failed(let why) = missing else { return expect(false, "a missing command is .failed, got \(missing)") }
+      expect(!why.isEmpty, "the reason is given")
+    }
+
+    await test("a SketchyBar that can't start is logged as such, not as a timeout") {
+      let f = fake()
+      var world = f.world
+      world.run = { _, _ in .failed("The file doesn't exist.") }
+      let g = BarGuard(sketchybar: "/fake/sketchybar", job: "gui/501/test.sketchybar", world: world)
+      for _ in 0..<3 { await g.check() }
+      expect(f.logs.contains { $0.contains("couldn't be asked (The file doesn't exist.)") }, "the cause is logged: \(f.logs)")
+      expect(!f.logs.contains { $0.contains("didn't answer") }, "not logged as a timeout: \(f.logs)")
     }
   }
 }
