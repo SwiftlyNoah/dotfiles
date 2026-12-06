@@ -620,6 +620,19 @@ in
     # Take over a Homebrew installed the normal way instead of erroring out.
     # Harmless on a Mac that has never had Homebrew.
     autoMigrate = true;
+    # nix-homebrew's brew sets "nix" as Homebrew's own git revision before and after an update,
+    # and since 7.0.17 Homebrew takes only a real revision there: without these, every
+    # `brew update` fails ("update-report should not be called directly!") and stops the daily
+    # mac-update. One revision for both says Homebrew itself did not change, which is true: Nix
+    # updates it, not brew.
+    extraEnv =
+      let
+        unchanged = lib.strings.replicate 40 "0";
+      in
+      {
+        HOMEBREW_UPDATE_BEFORE = unchanged;
+        HOMEBREW_UPDATE_AFTER = unchanged;
+      };
   };
 
   homebrew = {
@@ -650,11 +663,6 @@ in
       "bundletool" # reads Android App Bundles (manifest checks before a Play upload)
       "cameroncooke/axe/axe" # iOS simulator accessibility automation, for app tests
       "ffmpeg" # ffprobe, for video tests
-      # gcloud-cli runs on these, but zap doesn't count a cask's formula dependencies and
-      # tries to remove them on every rebuild (Homebrew then refuses). Declaring them stops
-      # that. Drop either one once `brew uses --installed --cask <name>` no longer lists gcloud.
-      "python@3.14"
-      "openssl@3"
       "tectonic" # self-contained LaTeX engine
       "poppler" # pdftotext, pdfimages
       "tidy-html5" # HTML checks
