@@ -58,10 +58,10 @@ test("a broken item still leaves every other item, edge.band, and a pill that sa
   assert(W.stderr:match("items/pool%.lua failed: .*pool fixture is broken.*traceback"), W.stderr)
 end)
 
-test("a broken privacy fails closed: the now line goes with it", function()
+test("a broken privacy fails closed: the now line and alerts go with it", function()
   local W = S.load({ preload = { ["items.privacy"] = function() error("privacy fixture is broken") end } })
-  eq(W.label("bar.error"), "bar: privacy, now failed", "error pill")
-  assert(not W.items.now, "the now line drew without privacy")
+  eq(W.label("bar.error"), "bar: privacy, now, alerts failed", "error pill")
+  assert(not W.items.now and not W.items.alerts, "drew without privacy")
   eq(W.order[#W.order], "edge.band", "last item")
 end)
 
@@ -165,11 +165,11 @@ test("private mode keeps every fixture name off the bar, and the now line shows 
   end
   W.fire("mouse.entered", nil, "now")
   eq(leaks(), "", "names while private")
-  eq(W.label("now"), "Next", "now while private")
+  eq(W.label("now"), "Next class", "now while private")
   eq(W.label("now.when"), "in 25m", "when while private")
   W.fire("noah_privacy", { ON = "0" })
   eq(W.label("now"), "Signals of the Sea", "now once allowed")
-  eq(W.label("now.concern"), "1", "urgent concerns")
+  eq(W.label("now.concern"), "3", "concerns, as the portal counts them")
 end)
 
 test("the clock runs on the stub's clock", function()

@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "generated_at": "@GEN@",
+  "date": "2026-02-10",
+  "stale_since": @CAL@,
+  "concerns": [
+    { "severity": "medium", "area": "school", "title": "Return the tide tables", "why": "Due back soon",
+      "next_action": "Drop them at the desk", "due": null, "source": { "rule": "concern.late_window" } },
+    { "severity": "high", "area": "life", "title": "Pay the kayak club dues", "why": "Late after today",
+      "next_action": "Pay online", "due": null, "source": { "rule": "concern.conflict" } },
+    { "severity": "low", "area": "goals", "title": "Swim twice this week", "why": "Once so far",
+      "next_action": "", "due": null, "source": { "rule": "concern.goal_behind" } },
+    { "severity": "medium", "area": "academics", "title": "Gull calendar is old", "why": "Fetched yesterday",
+      "next_action": "", "due": null, "source": { "rule": "concern.source_health" } },
+    { "severity": "medium", "area": "system", "title": "Buoy sweep keeps failing", "why": "Three runs",
+      "next_action": "", "due": null, "source": { "rule": "concern.job_failing" } }
+  ],
+  "agenda": [
+    { "id": "a1", "all_day": false, "start": "@-90m@", "end": "@-30m@", "kind": "class", "area": "school",
+      "title": "Reef Ecology", "location": "Shell Hall" },
+    { "id": "a2", "all_day": false, "start": "@+25m@", "end": "@+100m@", "kind": "class", "area": "school",
+      "title": "Ocean Acoustics", "location": "Pier Room" },
+    { "id": "a3", "all_day": false, "start": "@+4h@", "end": "@+5h@", "kind": "event", "area": "life",
+      "title": "Sandcastle meetup", "location": "Dune Park" },
+    { "id": "a4", "all_day": true, "start": null, "end": null, "kind": "deadline", "area": "school",
+      "title": "Essay on sea glass" }
+  ],
+  "tomorrow": {
+    "date": "2026-02-11",
+    "agenda": [
+      { "id": "t1", "all_day": false, "start": "@+19h@", "end": "@+20h@", "kind": "class", "area": "school",
+        "title": "Current Math", "location": "Pier Room" }
+    ]
+  },
+  "tasks": {
+    "open": [
+      { "kind": "exam", "title": "Acoustics quiz two", "due": @EXAM@, "due_kind": "at", "classes": ["Acoustics"] },
+      { "kind": "todo", "title": "Oil the bike chain", "due": "@+3h@", "due_kind": "day", "classes": [] }
+    ]
+  }
+}
