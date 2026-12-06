@@ -332,7 +332,7 @@ test("Controls: outputs mark the one playing, by number while private", function
   eq(W.label("controls.output.2"), "Marlow's AirPods Pro", "playing output")
   eq(prop(W, "controls.output.2", "label", "color"), require("lilac").c("bright"), "playing color")
   eq(W.label("controls.output.3"), 'Studio "Loft" Display', "a name with a quote")
-  assert(not W.drawing("controls.output.4"), "a fourth output")
+  eq(W.label("controls.output.4"), 'Kestrel "Den", left', "a quote, then a comma")
   assert(prop(W, "controls.output.1", "click_script"):match("SwitchAudioSource %-t output %-s 'Kestrel Desk Speakers'"),
     "click")
 
