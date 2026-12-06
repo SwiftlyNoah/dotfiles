@@ -260,6 +260,28 @@ final class Child: @unchecked Sendable {
     lock.withLock { killed = true }
     if process.isRunning { process.terminate() }
   }
+
+  /// Runs `args` (the executable first) to its end, stopping it after `timeout`.
+  static func run(_ args: [String], timeout: TimeInterval) async -> Ran {
+    let child = Child(URL(fileURLWithPath: args[0]), Array(args.dropFirst()), onLine: nil)
+    do { try child.start() } catch { return .failed(error.localizedDescription) }
+    let timer = DispatchWorkItem { child.terminate() }
+    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
+    let end = await child.finished()
+    timer.cancel()
+    if end.killed { return .timedOut }
+    return .exited(code: end.code, output: String(decoding: end.stdout, as: UTF8.self),
+                   error: String(decoding: end.stderr, as: UTF8.self))
+  }
+}
+
+/// How a command run with `Child.run` went.
+enum Ran: Equatable, Sendable {
+  case exited(code: Int32, output: String, error: String = "")
+  /// Stopped after its timeout.
+  case timedOut
+  /// Couldn't start, and why.
+  case failed(String)
 }
 
 /// The live room: `noah room status` once, then one `noah room watch` child, started again when it

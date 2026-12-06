@@ -1,27 +1,13 @@
 // The Lilac Moon wallpaper (wallpaper/ in this repo). Each display has a dynamic HEIC built
 // for its size in ~/Pictures/Wallpapers, whose frames follow the sun. "Hold" pulls one frame
 // out of that file as a still and sets it; "Follow the Sun" sets the HEIC again. The frame
-// names and times come from wallpaper/frames.py through frames.json, which build.sh writes.
+// names and times (Frame, MenuExport.swift) come from wallpaper/frames.py through frames.json,
+// which build.sh writes.
 import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-struct Frame: Decodable, Sendable {
-  let name: String
-  let time: String // "17:45"
-
-  var clockTime: String {
-    let parts = time.split(separator: ":").compactMap { Int($0) }
-    guard parts.count == 2,
-          let date = Calendar.current.date(bySettingHour: parts[0], minute: parts[1], second: 0, of: .now)
-    else { return time }
-    return date.formatted(date: .omitted, time: .shortened)
-  }
-}
-
 enum Wallpaper {
-  enum Choice: Equatable { case sun, frame(Int), other }
-
   static let frames: [Frame] = {
     guard let url = Bundle.main.url(forResource: "frames", withExtension: "json"),
           let data = try? Data(contentsOf: url) else { return [] }
@@ -48,7 +34,7 @@ enum Wallpaper {
   }
 
   /// What the main display shows now.
-  @MainActor static func current() -> Choice {
+  @MainActor static func current() -> WallpaperChoice {
     guard let screen = NSScreen.main, let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return .other }
     let name = url.lastPathComponent
     if name.hasPrefix("lilac-moon-dynamic") && name.hasSuffix(".heic") { return .sun }
@@ -107,33 +93,6 @@ enum Wallpaper {
     guard CGImageDestinationFinalize(out) else { throw problem("Couldn't write \(png.path).") }
     _ = try? FileManager.default.removeItem(at: png)
     try FileManager.default.moveItem(at: temp, to: png)
-  }
-
-  /// A small picture of each frame for the menu, from the built-in display's wallpaper.
-  @MainActor static func thumbnails(height: CGFloat) -> [Int: NSImage] {
-    let heic = built.appending(path: "lilac-moon-dynamic.heic")
-    guard let source = CGImageSourceCreateWithURL(heic as CFURL, nil) else { return [:] }
-    let scale = NSScreen.main?.backingScaleFactor ?? 2
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceThumbnailMaxPixelSize: Int(height * 1.6 * scale),
-      kCGImageSourceCreateThumbnailWithTransform: true,
-    ]
-    var result: [Int: NSImage] = [:]
-    for i in 0..<min(CGImageSourceGetCount(source), frames.count) {
-      guard let cg = CGImageSourceCreateThumbnailAtIndex(source, i, options as CFDictionary) else { continue }
-      let width = height * CGFloat(cg.width) / CGFloat(cg.height)
-      result[i] = rounded(NSImage(cgImage: cg, size: NSSize(width: width, height: height)))
-    }
-    return result
-  }
-
-  private static func rounded(_ image: NSImage) -> NSImage {
-    NSImage(size: image.size, flipped: false) { rect in
-      NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).addClip()
-      image.draw(in: rect)
-      return true
-    }
   }
 
   private static func problem(_ text: String) -> NSError {

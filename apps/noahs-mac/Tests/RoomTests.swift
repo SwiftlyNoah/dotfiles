@@ -186,6 +186,7 @@ final class Tester {
     await cliTests()
     await remoteTests()
     await feedTests()
+    await menuExportTests()
     await guardTests()
   }
 
@@ -195,11 +196,15 @@ final class Tester {
       equal(m.header, "Room · Evening · 70.5°F")
       equal(topTitles(m), [
         "i:Automations on · at the desk", "Focus", "Watch", "More scenes >", "Room off", "Keyboard >", "-",
-        "Leaving", "Going to bed", "Pause automations for 1 h", "Wake-up lights", "Wake-up time >", "-",
-        "i:Next: Late at 10:00 pm", "Open Room page…",
+        "Leaving", "Going to bed", "Pause automations for an hour", "Wake-up lights", "Wake-up time >", "-",
+        "i:Next: Late at 10:00 pm", "Open room page",
       ])
       let leaving = items(m).first { $0.action == .leaving }
-      equal(leaving?.subtitle, "Away now")
+      equal(leaving?.subtitle, "Away until I'm back")
+      equal(leaving?.checked, false)
+      let off = items(m).first { $0.action == .roomOff }
+      equal(off?.subtitle, "Automations stay on")
+      equal(off?.checked, false)
       equal(items(m).first { $0.action == .bed }?.subtitle, "Lights out now")
       expect(items(m).allSatisfy { $0.enabled }, "every action is enabled while live")
     }
@@ -248,7 +253,7 @@ final class Tester {
       equal(item?.action, .wakeLights(false))
       equal(item?.checked, true)
       equal(item?.subtitle, nil)
-      equal(topTitles(menu(.live(on))).firstIndex(of: "Wake-up lights"), topTitles(menu(.live(on))).firstIndex(of: "Pause automations for 1 h").map { $0 + 1 })
+      equal(topTitles(menu(.live(on))).firstIndex(of: "Wake-up lights"), topTitles(menu(.live(on))).firstIndex(of: "Pause automations for an hour").map { $0 + 1 })
       let off = items(menu(.live(room("status-wake-lights-off.json")))).first { $0.title == "Wake-up lights" }
       equal(off?.action, .wakeLights(true))
       equal(off?.checked, false)
@@ -285,11 +290,10 @@ final class Tester {
         return expect(false, "no time submenus")
       }
       let titles = { (entries: [RoomEntry]) in entries.compactMap { if case .item(let i) = $0 { i.title } else { nil } } }
-      equal(titles(every.entries).count, 25)
-      equal(titles(every.entries).first, "6:00 am")
-      equal(titles(every.entries).last, "12:00 pm")
-      equal(items(m).first { $0.action == .wakeTime("12:00", tomorrow: false) }?.title, "12:00 pm")
-      equal(titles(every.entries)[6], "7:30 am")
+      // An hour either side of the next wake time, every 15 minutes: nine rows, not 25.
+      let aroundEight = ["7:00 am", "7:15 am", "7:30 am", "7:45 am", "8:00 am", "8:15 am", "8:30 am", "8:45 am", "9:00 am"]
+      equal(titles(every.entries), aroundEight)
+      equal(titles(once.entries), aroundEight)
       equal(once.subtitle, "Wed Jan 16")
       expect(items(m).filter { if case .wakeTime(_?, _) = $0.action { $0.checked } else { false } }.isEmpty, "no time checked by the sleep schedule")
       expect(items(m).filter { if case .wakeTime = $0.action { true } else { false } }.allSatisfy(\.enabled), "enabled while live")
@@ -302,8 +306,16 @@ final class Tester {
       let checked = items(set).filter { if case .wakeTime = $0.action { $0.checked } else { false } }.map(\.action)
       equal(checked, [.wakeTime("07:30", tomorrow: false), .wakeTime("09:00", tomorrow: true)])
       equal(infos(set).last, "Next: Wake ramp at 8:40 am")
+      // Each list centers on its own checked time.
+      equal(submenu("Every morning", in: set.entries).map { titles($0.entries) }?.first, "6:30 am")
+      equal(submenu("Tomorrow only", in: set.entries).map { titles($0.entries) }?.first, "8:00 am")
+      equal(submenu("Tomorrow only", in: set.entries).map { titles($0.entries) }?.last, "10:00 am")
+      equal(RoomMenu.wakeTimes(around: nil).first, "07:00")
+      equal(RoomMenu.wakeTimes(around: "00:10").first, "00:00")
+      equal(RoomMenu.wakeTimes(around: "12:00").last, "13:00")
+      equal(RoomMenu.wakeTimes(around: "23:50"), ["21:45", "22:00", "22:15", "22:30", "22:45", "23:00", "23:15", "23:30", "23:45"])
 
-      // A time set outside the list (noah room wake at 5:45) is in it, checked, in order.
+      // A time set elsewhere (noah room wake at 5:45) centers its list, checked.
       let early = room("status-wake-time.json") { o in
         var w = o["wake_time"] as! [String: Any]
         w["every_morning"] = "05:45"
@@ -315,9 +327,19 @@ final class Tester {
       let em = menu(.live(early))
       equal(submenu("Wake-up time", in: em.entries)?.subtitle, "5:45 am every morning")
       guard let list = submenu("Every morning", in: em.entries) else { return expect(false, "no Every morning") }
-      equal(titles(list.entries).first, "5:45 am")
-      equal(titles(list.entries).count, 26)
+      equal(titles(list.entries).first, "4:45 am")
+      equal(titles(list.entries)[4], "5:45 am")
+      equal(titles(list.entries).count, 9)
       equal(items(em).filter { $0.checked && $0.action == .wakeTime("05:45", tomorrow: false) }.count, 1)
+      // One the list can't reach is added, in order.
+      let late = room("status-wake-time.json") { o in
+        var w = o["wake_time"] as! [String: Any]
+        w["every_morning"] = "23:50"
+        o["wake_time"] = w
+      }
+      guard let lateList = submenu("Every morning", in: menu(.live(late)).entries) else { return expect(false, "no Every morning") }
+      equal(titles(lateList.entries).count, 10)
+      equal(titles(lateList.entries).last, "11:50 pm")
       // No wake time anywhere.
       let none = room("cli/status.json") { o in
         var w = o["wake_time"] as! [String: Any]
@@ -390,7 +412,7 @@ final class Tester {
       let m = menu(.live(room("status-paused-hands-off.json")))
       equal(infos(m).first, "Paused until 9:40 pm, because I set the bars to rose")
       expect(topTitles(m).contains("Resume automations"), "Resume is offered")
-      expect(!topTitles(m).contains("Pause automations for 1 h"), "Pause isn't")
+      expect(!topTitles(m).contains("Pause automations for an hour"), "Pause isn't")
     }
 
     await test("a pause by hand says so") {
@@ -437,7 +459,12 @@ final class Tester {
       let away = menu(.live(room("status-away.json")), now: "2030-01-18T12:00:00-05:00")
       equal(away.header, "Room · Away · 67.3°F")
       equal(infos(away), ["Automations on"])
-      equal(items(away).first { $0.action == .roomOff }?.checked, true)
+      // Leaving put the room in away mode: Leaving is checked, not Room off, though both ran the away scene.
+      equal(items(away).first { $0.action == .roomOff }?.checked, false)
+      equal(items(away).first { $0.action == .leaving }?.checked, true)
+      let off = room("status-away.json") { o in o["mode"] = ["current": "evening"] }
+      equal(items(menu(.live(off), now: "2030-01-18T12:00:00-05:00")).first { $0.action == .roomOff }?.checked, true)
+      equal(items(menu(.live(off), now: "2030-01-18T12:00:00-05:00")).first { $0.action == .leaving }?.checked, false)
       equal(RoomIcon.of(.live(room("status-away.json")), palette: [:]), .plain)
 
       let sleep = menu(.live(room("status-sleep.json")), now: "2030-01-16T01:00:00-05:00")
@@ -818,7 +845,7 @@ final class Tester {
       expect(await until { seen.filter { $0 == .failed(.watch) }.count >= 2 }, "watch failed twice: \(seen.map(Self.name))")
       f.stop()
       expect(!seen.contains { if case .unavailable = $0 { true } else { false } }, "never not installed: \(seen.map(Self.name))")
-      equal(infos(menu(.failed(.watch))), ["noah room watch failed, trying again"])
+      equal(infos(menu(.failed(.watch))), ["Lost the room's live updates, trying again"])
     }
 
     await test("status failing on stderr shows a fixed sentence, not the stderr") {
@@ -827,7 +854,7 @@ final class Tester {
       f.start()
       expect(await until { f.state == .failed(.status) }, "status failed: \(f.state)")
       let m = menu(f.state)
-      equal(infos(m), ["noah room status failed, trying again"])
+      equal(infos(m), ["Couldn't read the room, trying again"])
       expect(!words(m).contains { $0.contains("light service") }, "no stderr in the menu")
       expect(items(m).filter { $0.action != .openPage }.allSatisfy { !$0.enabled }, "actions are disabled")
       f.stop()
