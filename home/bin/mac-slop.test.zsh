@@ -352,7 +352,8 @@ html=$(<$page)
 check "the page is self-contained" '[[ $html != *"<script"* && $html != *"<link"* && $html != *"http"* ]]'
 check "the page has light and dark colors" '[[ $html == *"prefers-color-scheme: dark"* && $html == *"color-scheme\" content=\"light dark\""* ]]'
 check "the page has a section per class with findings" '[[ $html == *"<section class=\"card\" id=\"git\">"* && $html == *"<section class=\"card\" id=\"caches\">"* ]]'
-check "the page shows the home folder as ~" '[[ $html == *"~/dev/wt-done"* && $html != *"$H/"* ]]'
+check "the page shows the home folder as ~" '[[ $html == *"~/dev/wt-done"* ]]'
+check "only its commands keep whole paths, so they paste" '(( ${#${(M)${(f)html}:#*$H/*}} > 0 )) && [[ -z ${(M)${(f)html}:#*$H/*~<div class=\"rec\">*} ]]'
 check "the page says what --fix would free" '[[ $html == *"--fix would free"* && $html == *"need Noah"* ]]'
 check "the page escapes HTML" '[[ $html == *"A&amp;B.app: nothing declares it"* && $html != *"A&B.app"* ]]'
 health=$tmp/health/mac-slop.json

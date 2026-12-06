@@ -376,7 +376,7 @@ git_repo() { # the repo's top folder
 git_worktree() { # repo, worktree, branch, base, gone, locked
   local top=$1 wt=$2 br=$3 base=$4 why=
   if [[ -n $5 || ! -d $wt ]]; then
-    finding git noah 0 "A worktree whose folder is gone (${br:-detached})" $wt "git -C '$top' worktree prune clears its entry."
+    finding git noah 0 "A worktree whose folder is gone (${br:-detached})" $wt "git -C ${(q-)top} worktree prune clears its entry."
     return
   fi
   if [[ -z $br || -z $base ]] || ! git -C $top merge-base --is-ancestor refs/heads/$br $base 2>/dev/null; then
@@ -396,7 +396,7 @@ git_worktree() { # repo, worktree, branch, base, gone, locked
       "--fix removes it (git worktree remove) and deletes its branch." fix_worktree $top $wt $br $base
   else
     finding git noah $kb "Worktree of $br, merged into $base and idle $GIT_IDLE_DAYS days, but $why" $wt \
-      "Remove it once nothing in it is needed: git -C '$top' worktree remove '$wt'."
+      "Remove it once nothing in it is needed: git -C ${(q-)top} worktree remove ${(q-)wt}."
   fi
 }
 
@@ -830,7 +830,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
         else print -r -- '<div class="size zero">no space</div>'
         fi
         shown $F_path[i]; print -r -- "<div class=\"path\">$REPLY</div>"
-        shown $F_rec[i]; print -r -- "<div class=\"rec\">$REPLY</div>"
+        html $F_rec[i]; print -r -- "<div class=\"rec\">$REPLY</div>" # whole paths, so its commands paste
         [[ -n $F_done[i] ]] && { shown "--fix: $F_done[i]"; print -r -- "<div class=\"done\">$REPLY</div>"; }
         print -r -- '</div>'
       done
