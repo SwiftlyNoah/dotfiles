@@ -52,9 +52,9 @@ remove() { # path, reason
   print -r -- "remove $(du -sh "$1" 2>/dev/null | cut -f1)  $1  ($2)"
   (( dry_run )) || rm -rf "$1"
 }
-# Whether this job may write to an external disk, tried once per disk and run with a temp
-# file. macOS keeps a launchd job off external disks until it has the removable volume
-# permission; then every write there fails, so the disk is skipped with one line.
+# Whether this job may write to an external disk, tried with a temp file the first time a run
+# asks. macOS keeps a launchd job off external disks until it has the removable volume
+# permission, and every write there fails, so such a disk is skipped with one line.
 typeset -A writable
 volume_writable() { # volume
   if (( ! ${+writable[$1]} )); then
