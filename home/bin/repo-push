@@ -13,16 +13,19 @@
 # is part of it: a main that has diverged from GitHub's is a failure, left as it is.
 # Uncommitted work stays where it is, and no remote or GitHub repo is ever created.
 #
-# Nothing in ~/me reaches GitHub: its repos are never pushed, and one with a GitHub remote is
-# a failure. Git signs in to GitHub as it does in a terminal (osxkeychain, on this Mac) with
+# Nothing in ~/me reaches GitHub: its repos are never pushed, and one with a GitHub remote
+# (also through an SSH Host alias) is a failure. Git signs in to GitHub as it does in a terminal (osxkeychain, on this Mac) with
 # prompts off, each fetch or push limited to REPO_PUSH_TIMEOUT seconds (300): a run that
 # cannot reach or sign in to GitHub stops with one line saying what is missing. Every run
 # but a dry run leaves its result in job health (home/lib/job-health.zsh).
 emulate -L zsh
 setopt no_unset pipe_fail null_glob extended_glob
 export PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-# Git's messages in English, which the failures below are read from, and never a prompt.
+# Git's messages in English, which the failures below are read from, and never a prompt. Run
+# from a git hook or alias, git's own settings for that one repo are dropped.
 export LC_ALL=C GIT_TERMINAL_PROMPT=0
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+  GIT_COMMON_DIR GIT_NAMESPACE GIT_PREFIX GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
 source "${0:A:h:h}/lib/local-config.zsh"
 source "${0:A:h:h}/lib/job-health.zsh"
 
@@ -47,21 +50,36 @@ github_name() { # url
 }
 # A problem that would stop every repo the same way, in $REPLY.
 blocker() { # repo, git's exit status, git's output
-  local helper
+  local helper # its first word only: an inline helper can hold a password
   helper=$(git -C $1 config --get-urlmatch credential.helper https://github.com)
+  helper=${helper%% *}
   case $3 in
     *"terminal prompts disabled"* | *"could not read Username"*)
       REPLY="git has no GitHub sign-in here (credential helper: ${helper:-none}); run github-setup in a terminal" ;;
     *"Authentication failed"* | *"Invalid username or password"*)
       REPLY="GitHub refused git's saved sign-in (credential helper: ${helper:-none}); sign in again with github-setup" ;;
     *"Permission denied (publickey"* | *"Host key verification failed"*)
-      REPLY="no SSH key GitHub accepts here (SSH_AUTH_SOCK ${${SSH_AUTH_SOCK:+is set}:-is not set})" ;;
+      REPLY="no SSH key GitHub accepts here (is the agent ~/.ssh/config names unlocked? ssh -T git@github.com tells)" ;;
     *"Could not resolve host"* | *"Failed to connect to"* | *"Could not resolve hostname"*)
       REPLY="GitHub is unreachable (offline?)" ;;
     *)
       (( $2 == 124 )) || return 1
       REPLY="git took over $LIMIT s talking to GitHub (a keychain prompt waiting for an answer?)" ;;
   esac
+}
+# Whether any URL a repo fetches from or pushes to is on GitHub, also through a Host alias in
+# ~/.ssh/config (ssh -G resolves it, connecting nowhere).
+on_github() { # repo
+  local words=(${=${(L)"$(git -C $1 config --get-regexp '^remote\..*url$'; git -C $1 remote -v)"}}) word
+  local ssh_config=()
+  [[ -f $HOME/.ssh/config ]] && ssh_config=(-F $HOME/.ssh/config)
+  for word in $words; do
+    [[ $word == *github.com* ]] && return 0
+    [[ $word =~ '^ssh://([^@/]+@)?([^/:]+)' || ($word != *://* && $word =~ '^([^@/:]+@)?([^/:]+):') ]] &&
+      [[ ${(L)"$(ssh -G $ssh_config -- $match[2] 2>/dev/null | sed -n 's/^hostname //p')"} == *github.com ]] &&
+      return 0
+  done
+  return 1
 }
 # The line of git's output that says what went wrong.
 first_error() { # output
@@ -71,7 +89,7 @@ first_error() { # output
 
 owner=$(local_config '.repoPush.owner')
 if [[ -z $owner ]]; then
-  print -r -- "repoPush.owner is not set in local/config.json (local.example.json shows it), so nothing was pushed"
+  print -r -- "repoPush.owner is not set in local/config.json (README.md's Repos on GitHub), so nothing was pushed"
   job_health_fail "repoPush.owner is not set in local/config.json, so nothing was pushed"
   exit 1
 fi
@@ -96,7 +114,7 @@ private=(${private:h} ${(M)repos:#$me(/*|)})
 private=(${(ou)private})
 repos=(${repos:#$me(/*|)})
 for repo in $private; do
-  [[ ${(L)"$(git -C $repo config --get-regexp '^remote\..*url$'; git -C $repo remote -v)"} == *github.com* ]] &&
+  on_github $repo &&
     fail ${repo/#$home/\~} "has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it"
 done
 plural $#private repo

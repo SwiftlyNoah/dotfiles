@@ -220,10 +220,10 @@ fine way to start.
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), the repos `repo-push` keeps pushed (`repoPush`: the
   GitHub `owner` whose repos it pushes, the repo names to `skip` because their main takes pull
-  requests only, and `repos` outside `~/coding` and `~/github`), and the folders whose data
-  must never leave this Mac, where `claude-deepseek` refuses to start (`privateFolders`), and
-  the folders Finder's sidebar lists under Favorites, in order (`sidebarFolders`, a leading `~`
-  for home; empty leaves the sidebar alone),
+  requests only, and `repos` outside `~/coding` and `~/github`; `null` pushes nothing), and
+  the folders whose data must never leave this Mac, where `claude-deepseek` refuses to start
+  (`privateFolders`), and the folders Finder's sidebar lists under Favorites, in order
+  (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
   the theme (`theme`: Lilac Moon is mine, so another account names another palette in
   `palette.json`, such as `"arcus"`, and its WezTerm, herdr and status line are recolored into it
   and no Lilac Moon wallpaper is built), one picture for every display (`wallpaper`, a path,
@@ -298,14 +298,15 @@ deleting nothing on either side, and moves Claude Code transcripts idle for two 
 
 ## Repos on GitHub
 
-Every night `repo-push` keeps GitHub as up to date as this Mac: in each repo in `~/coding`
-and `~/github` (two levels down) whose origin is one of your GitHub repos (`repoPush.owner`)
-and nothing else, it fetches GitHub's main and, where the local main is ahead, pushes main and the annotated
-tags on it. It never forces, never pushes another branch or uncommitted work, and never
-creates a remote. A main that has diverged from GitHub's is a failure, left for you to sort
-out, and repos named in `repoPush.skip` (main by pull request only) are left alone. Nothing in
-`~/me` is pushed, and a repo there with a GitHub remote is a failure. `repo-push --dry-run`
-shows what it would push.
+On an account whose settings name a `repoPush.owner`, `repo-push` keeps GitHub as up to date
+as this Mac every night: in each repo in `~/coding` and `~/github` (two levels down) whose
+origin is one of that owner's GitHub repos and nothing else, it fetches GitHub's main and,
+where the local main is ahead, pushes main and the annotated tags on it. It never forces,
+never pushes another branch or uncommitted work, and never creates a remote. A main that has
+diverged from GitHub's is a failure, left for you to sort out, and repos named in
+`repoPush.skip` (main by pull request only, or a push to main that deploys) are left alone.
+Nothing in `~/me` is pushed, and a repo there with a GitHub remote is a failure.
+`repo-push --dry-run` shows what it would push.
 
 ## Security
 

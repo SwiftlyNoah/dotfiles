@@ -12,7 +12,7 @@
   "deployDays": [],
   "copies": [],
   "archive": null,
-  "repoPush": { "owner": "SwiftlyNoah", "skip": ["claude-pool", "dotfiles"], "repos": [] },
+  "repoPush": null,
   "privateFolders": [],
   "sidebarFolders": [],
   "roomHost": null,

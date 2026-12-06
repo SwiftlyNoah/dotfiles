@@ -468,8 +468,10 @@ in
               Minute = 0;
             };
           };
-          # Nightly: main, and the annotated tags on it, of every repo here whose main is
-          # ahead of its GitHub repo (`repoPush` in local/config.json).
+        }
+        # Nightly, for an account whose local/config.json names a `repoPush.owner`: main, and
+        # the annotated tags on it, of every repo here whose main is ahead of its GitHub repo.
+        // lib.optionalAttrs ((localConfig.repoPush.owner or null) != null) {
           repo-push = {
             args = [ ];
             at = {

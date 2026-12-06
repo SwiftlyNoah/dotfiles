@@ -27,7 +27,7 @@ print -r -- "[user]
 [tag]
   gpgsign = false
 [credential]
-  helper = test-helper
+  helper = \"!f() { echo password=synthetic; }; f\"
 [url \"file://$github/\"]
   insteadOf = https://github.com/SwiftlyNoah/
   insteadOf = git@github.com:SwiftlyNoah/
@@ -116,11 +116,15 @@ commits $HOME/coding/twourl 1
 repo coding/local-only
 git init -q -b trunk $HOME/coding/no-main; commits $HOME/coding/no-main 1
 git -C $HOME/coding/no-main remote add origin https://github.com/SwiftlyNoah/no-main.git
-# ~/me: a module that somehow has a GitHub remote, one that doesn't, and a link to the first
-# from ~/coding, which must count as ~/me too.
+# ~/me: a module that somehow has a GitHub remote, one whose remote is GitHub under an SSH
+# Host alias, one whose SSH remote is elsewhere, and a link to the first from ~/coding, which
+# must count as ~/me too.
 remote secret; repo me/secret https://github.com/SwiftlyNoah/secret.git; publish me/secret
 commits $HOME/me/secret 1
-repo me/notes
+mkdir -p $HOME/.ssh
+print -l 'Host gh-alias' '  HostName GitHub.com' >$HOME/.ssh/config
+repo me/aliased gh-alias:SwiftlyNoah/aliased.git
+repo me/notes git@example.com:notes.git
 ln -s $HOME/me/secret $HOME/coding/secret-link
 
 typeset -A before # each GitHub repo's main before any run
@@ -142,7 +146,7 @@ has "dry run: GitHub without a main" 'push    ~/coding/fresh  would push 2 commi
 has "dry run: a new tag on a main GitHub has" 'push    ~/coding/tagged  would push 1 tag'
 has "dry run: a repo from repoPush.repos" 'push    ~/projects/extra  would push 2 commits'
 has "dry run: summary" \
-  'would have pushed 5 repos, 3 failures (~/projects/later, ~/me/secret, ~/github/SwiftlyNoah/diverged)'
+  'would have pushed 5 repos, 4 failures (~/projects/later, ~/me/aliased, ~/me/secret, ~/github/SwiftlyNoah/diverged)'
 unchanged ahead declined extra fresh Tagged
 check "dry run: no new tags on GitHub" '[[ -z $(github_tags ahead)$(github_tags Tagged) ]]'
 check "dry run: no job health file" '[[ ! -e $health ]]'
@@ -179,19 +183,23 @@ has "a repo with no origin is skipped" 'skip    ~/coding/local-only  no origin'
 has "a repo with no main is skipped" 'skip    ~/coding/no-main  no main branch'
 has "~/me: a GitHub remote is a failure" \
   'FAIL    ~/me/secret  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
-has "~/me: counted, never pushed" 'never   ~/me  2 repos, checked for GitHub remotes only'
+has "~/me: GitHub under an SSH Host alias is a failure" \
+  'FAIL    ~/me/aliased  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
+check "~/me: an SSH remote elsewhere is not GitHub" '[[ $out != *"~/me/notes"* ]]'
+has "~/me: counted, never pushed" 'never   ~/me  3 repos, checked for GitHub remotes only'
 check "~/me: a link to it from ~/coding is ~/me too" '[[ $out != *secret-link* ]]'
 unchanged behind diverged guarded declined mirrored twourl secret
 check "the run exits 1" '(( run_status == 1 ))'
 check "job health: the failures by name" \
   'jq -e ".label == \"repo-push\" and .ok == false and .every_minutes == 1440
-    and .summary == \"pushed 4 repos, 4 failures (~/projects/later, ~/me/secret, ~/coding/declined, ~/github/SwiftlyNoah/diverged)\"
+    and .summary == \"pushed 4 repos, 5 failures (~/projects/later, ~/me/aliased, ~/me/secret, ~/coding/declined, ~/github/SwiftlyNoah/diverged)\"
     and (.log | endswith(\"/Library/Logs/repo-push.log\"))" $health >/dev/null'
 
 # Once the failures are gone, a second run finds everything up to date and passes.
-rm -rf $HOME/github/SwiftlyNoah/diverged $HOME/coding/declined $HOME/me/secret
+rm -rf $HOME/github/SwiftlyNoah/diverged $HOME/coding/declined $HOME/me/secret $HOME/me/aliased
 git init -q $HOME/projects/later
-run
+# Run as from a git hook or alias, with git's settings for one repo: they are dropped.
+GIT_DIR=$tmp/nowhere GIT_CONFIG_PARAMETERS="'remote.origin.pushurl'='https://github.com/someone-else/x.git'" run
 has "again: up to date" 'ok      ~/coding/ahead  up to date'
 check "again: job health ok" \
   'jq -e ".ok and .summary == \"pushed 0 repos, 0 failures\" and .failing_since == null" $health >/dev/null'
@@ -208,7 +216,8 @@ repo coding/locked https://github.com/SwiftlyNoah/locked.git
 repo coding/next https://github.com/SwiftlyNoah/next.git
 run
 has "no sign-in: one line saying what is missing" \
-  'git has no GitHub sign-in here (credential helper: test-helper); run github-setup in a terminal; stopped there, pushed 0 repos, 1 failure (~/coding/locked)'
+  'git has no GitHub sign-in here (credential helper: !f()); run github-setup in a terminal; stopped there, pushed 0 repos, 1 failure (~/coding/locked)'
+check "no sign-in: an inline credential helper's secret stays out" '[[ $out != *synthetic* && $(<$health) != *synthetic* ]]'
 check "no sign-in: the run stops at the first repo it hits" '[[ $out != *"~/coding/next"* ]]'
 check "no sign-in: job health" \
   'jq -e ".ok == false and (.summary | startswith(\"git has no GitHub sign-in here\"))" $health >/dev/null'
