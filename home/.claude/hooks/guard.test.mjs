@@ -18,6 +18,7 @@ function decision(command, { cwd = ME, tool = "Bash", input, env } = {}) {
     input: JSON.stringify(payload),
     encoding: "utf8",
     env: { ...process.env, TMPDIR, ...env },
+    timeout: 10_000,
   });
   assert.equal(run.status, 0, run.stderr);
   if (!run.stdout) return "pass";
@@ -146,8 +147,8 @@ test("mail sends and Drive shares still ask", () => {
   assert.equal(decision(null, { tool: "Read", input: { file_path: `${HOME}/notes.txt` } }), "pass");
 });
 
-// launchd has no year: a StartCalendarInterval with Month or Day fires every year, so such a
-// plist goes through home/bin/once. The Day key under EnvironmentVariables is not a schedule.
+// launchd has no year or month: a StartCalendarInterval with a Day fires every month and with a
+// Month every year, so such a plist goes through home/bin/once. The Day key under EnvironmentVariables is not a schedule.
 const plist = (interval, args = ["/usr/bin/true"]) => `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -263,6 +264,43 @@ cases("pass", [
   "plutil -extract StartCalendarInterval.Month raw ~/Library/LaunchAgents/com.example.job.plist",
   "once 2026-12-25T07:58 --label proof -- /usr/bin/true",
 ]);
+
+test("renaming a dated plist in LaunchAgents to anything but *.plist turns it off, and passes", () => {
+  const home = mkdtempSync(join(DIR, "home-"));
+  const agents = join(home, "Library/LaunchAgents");
+  mkdirSync(agents, { recursive: true });
+  writeFileSync(join(agents, "com.example.dated.plist"), plist(DATED));
+  writeFileSync(join(agents, "com.example.dated.plist.disabled"), plist(DATED));
+  const run = (command, cwd = ME) => decision(command, { cwd, env: { HOME: home } });
+  assert.equal(run("mv ~/Library/LaunchAgents/com.example.dated.plist ~/Library/LaunchAgents/com.example.dated.plist.disabled"), "pass");
+  assert.equal(run("mv com.example.dated.plist com.example.dated.plist.disabled", agents), "pass");
+  assert.equal(run(`mv ${dated} ~/Library/LaunchAgents/com.example.dated.off`), "pass");
+  // Turning it back on is judged as before.
+  assert.equal(run("mv ~/Library/LaunchAgents/com.example.dated.plist.disabled ~/Library/LaunchAgents/com.example.dated.plist"), "deny");
+  assert.equal(run("mv com.example.dated.plist.disabled com.example.dated.PLIST", agents), "deny");
+});
+
+test("a source that is a device, a FIFO or over 1 MB is not read, so the hook never hangs", () => {
+  const fifo = join(DIR, "com.example.fifo.plist");
+  spawnSync("mkfifo", [fifo]);
+  const big = file("com.example.big.plist", plist(DATED) + " ".repeat(1024 * 1024));
+  for (const command of [
+    "cp /dev/zero ~/Library/LaunchAgents/com.example.zero.plist",
+    `launchctl bootstrap gui/501 ${fifo}`,
+    `cp ${fifo} ~/Library/LaunchAgents/`,
+    `launchctl bootstrap gui/501 ${big}`,
+  ])
+    assert.equal(decision(command), "pass", command);
+});
+
+test("thousands of unclosed StartCalendarInterval openers are read in linear time", () => {
+  const content = "<key>StartCalendarInterval</key><dict>".repeat(20_000);
+  const start = performance.now();
+  assert.equal(write(join(AGENTS, "com.example.job.plist"), content), "pass");
+  assert.equal(write(join(AGENTS, "com.example.job.plist"), `${content}<key>Day</key>`), "deny");
+  const ms = performance.now() - start;
+  assert.ok(ms < 4000, `took ${Math.round(ms)} ms`);
+});
 
 test("a refusal of a dated plist says to use once", () => {
   assert.match(reason(`launchctl bootstrap gui/501 ${dated}`), /every year.*\bonce\b/);

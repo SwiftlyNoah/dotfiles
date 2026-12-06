@@ -138,7 +138,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-check` | my Mac's security checklist (below) |
 | `mac-update` | update everything (below) |
 | `mac-tidy` | clear what builds, browsers and agents left behind (below); `--dry-run` lists it |
-| `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year, so a plist pinned to a date fires every year: once's job checks the year, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
+| `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
@@ -387,8 +387,8 @@ of that:
   whatever the permission mode: sending or forwarding mail, trashing mail, events or Drive
   files, sharing a Drive file, a force push to main, deleting a repo, `rm -r` on my home
   folder or a folder directly in it, erasing a disk. When I asked for it, that's one click.
-  It refuses a launchd plist pinned to a month or day, which would fire every year, and
-  points to `once`.
+  It refuses a launchd plist pinned to a day, which would fire again every month, or to a
+  month, every year: a recurring job belongs in `home.nix`, a one-shot job goes through `once`.
   `auto-accept.sh` approves tool calls while a session is in accept-edits mode.
   `herdr-cc-resume.sh` makes herdr bring Claude panes back through `cc`. herdr installs its
   own hook beside them (`herdr integration install claude`) and owns that entry in

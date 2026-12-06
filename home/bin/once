@@ -7,12 +7,14 @@
 #       <time> is local ISO 8601, like 2026-12-25T07:58. Writes com.noahbrauner.once.<label>.plist
 #       (Month, Day, Hour, Minute) into ~/Library/LaunchAgents and loads it, beside a sidecar
 #       with the full date, the window (s, m, h or d), the command, and the folder and PATH it
-#       was scheduled from. The label defaults to the time and the command's name.
+#       was scheduled from. The label defaults to the time and the command's name. The command
+#       line is written to ~/Library/Logs/once.log, so never put a secret in its arguments.
 #   once list            each job and its state, and failures from the last day
 #   once cancel <label>  removes a job and boots it out
 #   once reap            the hourly launchd job in home.nix: removes jobs a day past their
 #                        window, and reports in job health (label once) each job that failed,
-#                        missed its window or never ran, for a day
+#                        missed its window or never ran, for a day. Removing a job boots it
+#                        out, which stops a command still running a day past its window.
 #   once run <label>     what the plist runs
 #
 # once run does nothing before the time, which is how a date more than a year out waits, and
@@ -41,7 +43,8 @@ typeset -A job
 
 die() { print -u2 -- "once: $1"; exit ${2:-2}; }
 usage() { die "usage: once <time> [--window 30m] [--label <name>] -- <command...>
-       once list | once cancel <label> | once reap"; }
+       once list | once cancel <label> | once reap
+The command line is written to ~/Library/Logs/once.log: never put a secret in its arguments."; }
 say() { # a log line, stamped
   local stamp
   strftime -s stamp '%Y-%m-%dT%H:%M:%S%z' ${ONCE_NOW:-$EPOCHSECONDS}

@@ -13,8 +13,8 @@
 //   - erasing a disk (diskutil erase*, dd to a device)
 //
 // Reading the claude-pool key is refused outright (see ~/.claude/CLAUDE.md), and so is a
-// launchd plist whose StartCalendarInterval names a Month or Day, which fires every year:
-// one-shot jobs go through home/bin/once.
+// launchd plist whose StartCalendarInterval names a Day (which fires again every month) or a
+// Month (every year): recurring jobs belong in home.nix, one-shot jobs go through home/bin/once.
 //
 // rm -r is judged on the path it would really remove. Variables assigned earlier in the
 // same command line (D=..., export D=..., D=$(mktemp -d), for D in ...) are filled in, and
@@ -28,7 +28,7 @@
 // repo (no rebuild needed). Emitting nothing leaves the decision alone. A session with
 // no one to ask (claude -p) is refused instead. Tests: node --test (guard.test.mjs).
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -428,17 +428,20 @@ function checkGitPush(words, cwd) {
   if (protectedBranch) decide("ask", `force push to ${protectedBranch}`);
 }
 
-// launchd has no year, so a plist whose StartCalendarInterval names a Month or Day fires again
-// every year. Such a plist is refused in ~/Library/LaunchAgents and in launchctl bootstrap or
-// load, unless it is a job home/bin/once wrote: com.noahbrauner.once.<label>.plist, running
-// `once run <label>`, which checks the year and removes the job after it runs.
+// launchd has no year or month, so a plist whose StartCalendarInterval names a Day fires again
+// every month, and one that names a Month fires again every year. Such a plist is refused in
+// ~/Library/LaunchAgents and in launchctl bootstrap or load, unless it is a job home/bin/once
+// wrote: com.noahbrauner.once.<label>.plist, running `once run <label>`, which checks the full
+// date and removes the job after it runs.
 const AGENTS = join(HOME, "Library/LaunchAgents").toLowerCase();
 const ONCE_FIX =
-  "launchd has no year, so a StartCalendarInterval with Month or Day fires again every year. Use once instead (once 2026-12-25T07:58 -- <command>, in ~/.dotfiles/home/bin): it runs the command once, then removes its job.";
+  "launchd has no year or month: a StartCalendarInterval with a Day fires again every month, and with a Month every year. A recurring job belongs in ~/.dotfiles/home.nix (launchd.agents). For a one-shot job use once (once 2026-12-25T07:58 -- <command>, in ~/.dotfiles/home/bin): it runs the command once, then removes its job.";
 // XML (the dict or array after the key), PlistBuddy Add or Set, plutil -insert or -replace, and JSON or Python.
+// The XML search stops 4000 characters past the key, so text with thousands of unclosed
+// <dict> openers is read in linear time, not quadratic.
 const PINNED = new RegExp(
   [
-    String.raw`<key>\s*StartCalendarInterval\s*</key>\s*(?:<dict>(?:(?!</dict>)[\s\S])*|<array>(?:(?!</array>)[\s\S])*)<key>\s*(?:Month|Day)\s*</key>`,
+    String.raw`<key>\s*StartCalendarInterval\s*</key>\s*(?:<dict>(?:(?!</dict>)[\s\S]){0,4000}|<array>(?:(?!</array>)[\s\S]){0,4000})<key>\s*(?:Month|Day)\s*</key>`,
     String.raw`(?:\b(?:Add|Set)\s+:|-(?:insert|replace)\s+)StartCalendarInterval(?:[:.]\d+)?[:.](?:Month|Day)\b`,
     String.raw`["']StartCalendarInterval["']\s*:\s*[[{][^\]}]*["'](?:Month|Day)["']`,
   ].join("|"),
@@ -447,11 +450,23 @@ const ONCE_PLIST = /^com\.noahbrauner\.once\.([A-Za-z0-9][A-Za-z0-9._-]*)\.plist
 
 const inAgents = (path) => resolve(path).toLowerCase().startsWith(`${AGENTS}/`);
 
+// A plist file's bytes, or null when it is missing, not a regular file or over 1 MB: reading
+// /dev/zero or a FIFO would hang the hook, so such a file is let through unread.
+function readPlist(path) {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() && stat.size <= 1024 * 1024 ? readFileSync(path) : null;
+  } catch {
+    return null;
+  }
+}
+
 // A plist file pinned to a date, unless once wrote it (judged under the name it will have).
 function pinnedFile(path, name = basename(path)) {
   let text;
   try {
-    const bytes = readFileSync(path);
+    const bytes = readPlist(path);
+    if (!bytes) return false;
     text = bytes.subarray(0, 6).toString() === "bplist" ? execFileSync("/usr/bin/plutil", ["-convert", "xml1", "-o", "-", path], { encoding: "utf8" }) : bytes.toString();
   } catch {
     return false; // missing, a folder, or not a plist
@@ -474,6 +489,8 @@ function checkLaunchd(name, strings, cwd) {
     const last = operands.at(-1) ?? "";
     into = operands.length > 1 && (cwd || isAbsolute(last)) ? resolve(cwd ?? "/", last) : null;
     if (!into || !(inAgents(into) || into.toLowerCase() === AGENTS)) return;
+    // launchd loads only *.plist there, so a rename like x.plist to x.plist.disabled turns a job off.
+    if (into.toLowerCase() !== AGENTS && !into.toLowerCase().endsWith(".plist")) return;
     paths = operands.slice(0, -1);
   }
   for (const path of paths) {
@@ -635,11 +652,8 @@ function checkBash(command, cwd) {
 // Write, or Edit judged on the file it leaves.
 function checkPlistWrite({ file_path: path, content, old_string: from, new_string: to = "" }) {
   let text = content ?? to;
-  if (content === undefined && from) {
-    try {
-      text = readFileSync(path, "utf8").split(from).join(to);
-    } catch {}
-  }
+  const bytes = content === undefined && from ? readPlist(path) : null;
+  if (bytes) text = bytes.toString().split(from).join(to);
   if (PINNED.test(text)) decide("deny", `${path} would have a dated StartCalendarInterval. ${ONCE_FIX}`);
 }
 

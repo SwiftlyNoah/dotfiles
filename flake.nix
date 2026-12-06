@@ -143,21 +143,25 @@
               touch $out
             '';
 
-        # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh).
-        # Each stubs the tools it calls and writes only to temp folders.
+        # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh),
+        # and the guard hook's (home/.claude/hooks/guard.test.mjs); node also lets once.test.zsh
+        # run its guard cross checks. Each stubs the tools it calls and writes only to temp folders.
+        # zsh -f, since nix-darwin's /etc/zshenv would otherwise reset PATH to the Mac's, without node.
         tests =
           pkgs.runCommand "tests"
             {
               nativeBuildInputs = with pkgs; [
                 jq
+                nodejs
                 zsh
               ];
             }
             ''
               cd ${./.}
               for t in home/bin/*.test.zsh home/lib/*.test.zsh; do
-                zsh "$t"
+                zsh -f "$t"
               done
+              node --test home/.claude/hooks/guard.test.mjs
               touch $out
             '';
 
