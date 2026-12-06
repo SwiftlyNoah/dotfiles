@@ -89,6 +89,14 @@ function M.age(s, now)
   return t and (now or os.time()) - t
 end
 
+-- "40m", "3h", "2d": how long ago, in one short word.
+function M.ago(seconds)
+  local m = math.max(0, seconds) // 60
+  if m < 60 then return m .. "m" end
+  if m < 48 * 60 then return m // 60 .. "h" end
+  return m // 1440 .. "d"
+end
+
 -- Everything the bar does outside itself goes through M.cmd: Hammerspoon, `open`, and the bar's
 -- own CLI. SketchyBar names the bar that runs this config (BAR_NAME), so a test bar
 -- (test/bar.sh) only ever talks to itself, and with BAR_TEST=1 a command is written to

@@ -58,10 +58,14 @@ test("a broken item still leaves every other item, edge.band, and a pill that sa
   assert(W.stderr:match("items/pool%.lua failed: .*pool fixture is broken.*traceback"), W.stderr)
 end)
 
-test("a broken privacy fails closed: the now line and alerts go with it", function()
+test("a broken privacy fails closed: the now line goes with it, alerts stay and count", function()
   local W = S.load({ preload = { ["items.privacy"] = function() error("privacy fixture is broken") end } })
-  eq(W.label("bar.error"), "bar: privacy, now, alerts failed", "error pill")
-  assert(not W.items.now and not W.items.alerts, "drew without privacy")
+  eq(W.label("bar.error"), "bar: privacy, now failed", "error pill")
+  assert(not W.items.now, "the now line drew without privacy")
+  eq(W.label("alerts"), "2", "alerts still count")
+  W.fire("mouse.entered", nil, "alerts")
+  eq(W.label("alerts.row.1"), "2 open alerts, hidden while private", "the popup stays private")
+  assert(not W.drawing("alerts.row.2"), "no alert titles")
   eq(W.order[#W.order], "edge.band", "last item")
 end)
 

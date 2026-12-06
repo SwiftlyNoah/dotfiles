@@ -5,7 +5,10 @@
 -- While private the popup says only how many.
 local L = require("lilac")
 local U = require("util")
-local P = require("items.privacy")
+-- A broken privacy module mustn't also hide a stopped scheduler, so without it the pill still
+-- draws and its popup stays private.
+local ok, P = pcall(require, "items.privacy")
+if not ok then P = { private = function() return true end, watch = function() end } end
 
 local FRESHNESS = U.home .. "/me/_system/freshness.json"
 -- Three missed 10 minute ticks.
@@ -44,14 +47,6 @@ end
 
 local state = { list = {} }
 
--- "40m", "3h", "2d": how long ago, in one short word.
-local function ago(seconds)
-  local m = math.max(0, seconds) // 60
-  if m < 60 then return m .. "m" end
-  if m < 48 * 60 then return m // 60 .. "h" end
-  return m // 1440 .. "d"
-end
-
 local function render()
   local list, lines = state.list, {}
   -- A line: text, its color, and whether it's a fix, set in under its alert.
@@ -63,7 +58,7 @@ local function render()
     add("Can't read freshness.json", L.c("gold"))
   elseif stopped then
     label, color = "scheduler stopped", L.c("gold")
-    add("noah-os last ran " .. ago(state.tick) .. " ago, so these may be old", L.c("gold"))
+    add("noah-os last ran " .. U.ago(state.tick) .. " ago, so these may be old", L.c("gold"))
   end
   alerts:set({ drawing = state.broken or stopped or #list > 0,
                icon = { color = color }, label = { string = label, color = color } })

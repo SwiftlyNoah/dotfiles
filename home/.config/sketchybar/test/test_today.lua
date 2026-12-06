@@ -44,8 +44,21 @@ for _, name in ipairs({ "today.json", "done.json", "freshness.json" }) do
 end
 assert(#secrets > 30, "the fixtures' names weren't found")
 
+-- Local midnight at the start of the day d days from the stub's today.
+local function midnight(d)
+  local t = os.date("*t", S.now)
+  return os.time({ year = t.year, month = t.month, day = t.day + d, hour = 0 })
+end
+
+-- An exam d days off dated by the day, as noah-os dates most: due at the midnight its day starts,
+-- expiring a second before the next.
+local function day_exam(d)
+  return { KIND = '"day"', EXAM = '"' .. iso(midnight(d)) .. '"', EXPIRES = '"' .. iso(midnight(d + 1) - 1) .. '"' }
+end
+
 -- Homes are written now, before any S.load takes over os.execute.
-local FRESH = { GEN = "@-5m@", CAL = "null", EXAM = '"@+2d@"', TICK = "2" }
+local FRESH = day_exam(2)
+for k, x in pairs({ GEN = "@-5m@", CAL = "null", TICK = "2" }) do FRESH[k] = x end
 local function with(over)
   local v = {}
   for k, x in pairs(FRESH) do v[k] = x end
@@ -66,11 +79,22 @@ local cases = {
   done = { now = EVENING, today = { "done.json", { TOMORROW = TOMORROW } } },
   done_empty = { now = EVENING, today = { "done.json", { TOMORROW = "[]" } } },
 }
-for _, d in ipairs({ 0, 1, 6, 8 }) do
-  -- 0 days is 4:30 PM today; 1 is 10:30 AM tomorrow, under 24 hours away but still tomorrow.
-  local exam = ({ [0] = '"@+2h@"', [1] = '"@+20h@"' })[d] or ('"@+' .. d .. 'd@"')
-  cases["exam" .. d] = { now = S.now, today = { "today.json", with({ EXAM = exam }) } }
+local exams = {
+  -- Due at this morning's midnight, and today until tonight's.
+  exam0 = day_exam(0), exam1 = day_exam(1), exam6 = day_exam(6), exam8 = day_exam(8),
+  exam_yesterday = day_exam(-1),
+  -- With no expires, a day exam still lasts its whole day.
+  exam0_open = { EXAM = day_exam(0).EXAM, EXPIRES = "null" },
+  -- An exam at a time lasts until that time.
+  exam_at = { KIND = '"at"', EXAM = '"@+2h@"', EXPIRES = "null" },
+  exam_at_past = { KIND = '"at"', EXAM = '"@-1h@"', EXPIRES = "null" },
+}
+for name, over in pairs(exams) do
+  cases[name] = { now = S.now, today = { "today.json", with(over) } }
 end
+cases.long_course = { now = S.now, today = '{"generated_at": "' .. iso(S.now - 5 * MIN) .. '", "tasks": {"open": ['
+  .. '{"kind": "exam", "title": "Tidepool final", "due": ' .. day_exam(0).EXAM .. ', "due_kind": "day",'
+  .. ' "classes": ["Comparative Tidepool Studies"]}]}}' }
 
 for name, c in pairs(cases) do
   c.home = S.home .. "/today/" .. name
@@ -248,14 +272,30 @@ test("the day done with nothing tomorrow", function()
   assert(not W.drawing("now.when"), "no when")
 end)
 
-test("exams count down by the calendar within a week", function()
-  for d, want in pairs({ [0] = "Acoustics exam today", [1] = "Acoustics exam tomorrow", [6] = "Acoustics exam in 6d" }) do
-    local W = load("exam" .. d, true)
-    eq(W.label("now.exam"), want, d .. " days")
+test("exams count down by the calendar within a week, until their day is over", function()
+  for name, want in pairs({ exam0 = "today", exam0_open = "today", exam_at = "today", exam1 = "tomorrow",
+    exam6 = "in 6d" }) do
+    local W = load(name, true)
+    eq(W.label("now.exam"), "Acoustics exam " .. want, name)
+    assert(table.concat(popup(W, "now"), "\n"):find(want .. " | Acoustics quiz two", 1, true), name .. " popup")
   end
-  local W = load("exam8", true)
-  assert(not W.drawing("now.exam"), "8 days is past the week")
-  for _, row in ipairs(popup(W, "now")) do assert(not row:find("quiz"), "an exam 8 days off in the popup") end
+  for _, name in ipairs({ "exam8", "exam_yesterday", "exam_at_past" }) do
+    local W = load(name, true)
+    assert(not W.drawing("now.exam"), name .. " draws")
+    for _, row in ipairs(popup(W, "now")) do assert(not row:find("quiz"), name .. " in the popup") end
+  end
+end)
+
+test("an exam today counts until midnight", function()
+  local W = load("exam0", true)
+  W.advance(9 * HOUR + 29 * MIN) -- 11:59 PM
+  eq(W.label("now.exam"), "Acoustics exam today", "still today")
+  W.advance(2 * MIN) -- 12:01 AM
+  assert(not W.drawing("now.exam"), "over at midnight")
+end)
+
+test("a long course name is cut on the pill, so it stays narrow beside a notch", function()
+  eq(load("long_course", true).label("now.exam"), "Comparative T… exam today", "cut")
 end)
 
 test("hover: the concern count opens the popup, and moving across the pill keeps it open", function()

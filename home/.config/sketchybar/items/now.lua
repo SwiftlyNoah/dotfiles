@@ -33,7 +33,7 @@ local QUERY = [[
      | ["A", (.start // ""), (.end // ""), (.all_day == true), (.kind // ""), (.area // ""),
         (.title // ""), (.tomorrow == true)]),
   (.tasks.open[]? | objects | select(.kind == "exam")
-     | ["E", (.due // ""), ((.classes // [])[0]? // ""), (.title // "")])
+     | ["E", (.due // ""), (.due_kind // ""), (.expires // ""), ((.classes // [])[0]? // ""), (.title // "")])
   | @tsv
 ]]
 
@@ -95,14 +95,6 @@ end
 
 local state = { items = {}, deadlines = {}, concerns = {}, exams = {} }
 
--- "40m", "3h", "2d": how long ago, in one short word.
-local function ago(seconds)
-  local m = math.max(0, seconds) // 60
-  if m < 60 then return m .. "m" end
-  if m < 48 * 60 then return m // 60 .. "h" end
-  return m // 1440 .. "d"
-end
-
 -- Calendar days from now's date to t's, so 9 AM tomorrow is 1 even at 11 PM (noon to noon, so a
 -- clock change in between can't round it off).
 local function days(t, now_)
@@ -127,24 +119,49 @@ local function exam_when(d)
   return d == 0 and "today" or d == 1 and "tomorrow" or ("in " .. d .. "d")
 end
 
+-- Days until an exam within the week, 0 on its day; nil once it's over or further off. noah-os
+-- dates most exams by the day, due at the midnight it starts, so it isn't over until that day is.
+local function exam_days(e, t)
+  local d = math.max(0, days(e.due, t))
+  if t < e.ends and d <= EXAM_DAYS then return d end
+end
+
+-- When an exam stops counting: its expires, else the end of its day for a day exam, else its due.
+local function exam_ends(due, kind, expires)
+  if expires then return expires end
+  if kind ~= "day" then return due end
+  local d = os.date("*t", due)
+  return os.time({ year = d.year, month = d.month, day = d.day + 1, hour = 0 })
+end
+
 -- Why the day shown may be wrong, and how old it is: today.json stopped changing (noah-os isn't
 -- running its tick), or the calendar behind the agenda is old.
 local function staleness(t)
   local file = state.generated and t - state.generated
   if file and file > STALE then
-    return "Last updated " .. on_day(state.generated, t) .. ", " .. ago(file) .. " ago", file
+    return "Last updated " .. on_day(state.generated, t) .. ", " .. U.ago(file) .. " ago", file
   end
   if state.calendar then
     return "Calendar last fetched " .. on_day(state.calendar, t), t - state.calendar
   end
 end
 
+-- The popup's lines, each { time column, text, color }: one set per row, so an open popup
+-- doesn't flicker as it refreshes.
+local function show_rows(lines)
+  for i = 1, ROWS do
+    local l = lines[i]
+    rows[i]:set(l and { drawing = true, icon = { string = l[1] }, label = { string = l[2], color = l[3] } }
+      or { drawing = false })
+  end
+end
+
 local function hide_all()
   for _, item in ipairs({ now, when, exam, concern }) do item:set({ drawing = false }) end
+  show_rows({})
 end
 
 local function render()
-  for i = 1, ROWS do rows[i]:set({ drawing = false }) end
   if state.broken then
     hide_all()
     now:set({ drawing = true, icon = { string = L.glyph.alert, color = L.c("muted") },
@@ -183,7 +200,7 @@ local function render()
   else
     icon, color, title, sub = L.glyph.moon, L.c("muted"), "Done for today", ""
   end
-  if stale_age then sub = (sub == "" and "" or sub .. " · ") .. "stale " .. ago(stale_age) end
+  if stale_age then sub = (sub == "" and "" or sub .. " · ") .. "stale " .. U.ago(stale_age) end
   -- Private mode shows on the pill itself: its icon becomes a closed eye.
   if private then icon, color = L.glyph.hidden, L.c("muted") end
   -- Stale, the whole pill goes muted.
@@ -192,19 +209,17 @@ local function render()
             label = { string = title, color = stale_age and L.c("subtle") or L.c("bright") } })
   when:set({ drawing = sub ~= "", label = { string = sub, color = tone(L.c("subtle")) } })
 
-  -- The nearest exam within a week; the course only while not private.
-  local soonest
+  -- The nearest exam within a week (state.exams is in due order); the course only while not private.
+  local soonest, soonest_d
   for _, e in ipairs(state.exams) do
-    local d = days(e.due, t)
-    if e.due > t and d <= EXAM_DAYS and (not soonest or e.due < soonest.due) then
-      soonest = { due = e.due, d = d, course = e.course }
-    end
+    soonest_d = exam_days(e, t)
+    if soonest_d then soonest = e break end
   end
   exam:set(soonest and {
     drawing = true,
     icon = { color = tone(L.c("gold")) },
-    label = { string = ((not private and soonest.course ~= "") and (soonest.course .. " exam ") or "exam ")
-      .. exam_when(soonest.d), color = tone(L.c("gold")) },
+    label = { string = ((not private and soonest.course ~= "") and (U.cut(soonest.course, 14) .. " exam ") or "exam ")
+      .. exam_when(soonest_d), color = tone(L.c("gold")) },
   } or { drawing = false })
 
   local top = "low"
@@ -219,7 +234,7 @@ local function render()
   -- start), deadlines, exams, then the concerns.
   local lines = {}
   local function add(key, text, c) lines[#lines + 1] = { key, text, c } end
-  if private then add("private", P.why ~= "" and P.why or "on", L.c("iris")) end
+  if private and P.why ~= "" then add("private", P.why, L.c("iris")) end
   if stale_why then add("stale", stale_why, L.c("gold")) end
   local today_left = false
   for _, it in ipairs(state.items) do
@@ -237,8 +252,8 @@ local function render()
     add("today", private and (d.area .. " deadline") or d.title, L.c("gold"))
   end
   for _, e in ipairs(state.exams) do
-    local d = days(e.due, t)
-    if e.due > t and d <= EXAM_DAYS then add(exam_when(d), P.text(e.title, "an exam"), L.c("gold")) end
+    local d = exam_days(e, t)
+    if d then add(exam_when(d), P.text(e.title, "an exam"), L.c("gold")) end
   end
   if private and #state.concerns > 0 then
     add(SEVERITY[top], #state.concerns .. (#state.concerns == 1 and " concern" or " concerns"), L.c(L.severity[top]))
@@ -252,12 +267,8 @@ local function render()
     for i = #lines, ROWS, -1 do lines[i] = nil end
     add("", "+" .. more .. " more", L.c("subtle"))
   end
-  for i, l in ipairs(lines) do
-    rows[i]:set({ drawing = true, icon = { string = l[1] }, label = { string = l[2], color = l[3] } })
-  end
+  show_rows(lines)
 end
-
-local RANK = { high = 1, medium = 2, low = 3 }
 
 local function refresh()
   local file = U.quote(TODAY)
@@ -282,12 +293,14 @@ local function refresh()
             s.items[#s.items + 1] = it
           end
         elseif f[1] == "E" and U.iso(f[2]) then
-          s.exams[#s.exams + 1] = { due = U.iso(f[2]), course = f[3], title = f[4] }
+          local due = U.iso(f[2])
+          s.exams[#s.exams + 1] = { due = due, ends = exam_ends(due, f[3], U.iso(f[4])), course = f[5], title = f[6] }
         end
       end
+      -- The concerns stay in noah-os's order, the portal's.
       if s.items then
         table.sort(s.items, function(a, b) return a.start < b.start end)
-        table.sort(s.concerns, function(a, b) return (RANK[a.severity] or 4) < (RANK[b.severity] or 4) end)
+        table.sort(s.exams, function(a, b) return a.due < b.due end)
       end
       state = s
       render()
