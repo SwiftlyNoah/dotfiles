@@ -274,7 +274,7 @@ cmd_run() {
   paths=($ready)
   make_bundles
   for name repo in $targets; backup_target $name $repo
-  (( bundled )) && notes+=("$bundled repos bundled")
+  (( bundled )) && notes+=("$bundled repo${${bundled:#1}:+s} with no remote bundled")
   job_health_note ${(j:; :)notes}
 }
 
@@ -302,6 +302,8 @@ drill_target() { # name, repository
       [[ -f $file && ! -L $file ]] && zstat -H st -- $file 2>/dev/null && iso_epoch $mtime &&
         (( st[size] == size && st[mtime] == REPLY )) && picked+=($file)
     done
+  rc=$pipestatus[1]
+  (( rc == 0 )) || { restic_trouble $rc $repo; fail "$name: listing the latest snapshot: $REPLY"; return; }
   (( $#picked )) || { fail "$name: no file in the latest snapshot is unchanged on disk to compare"; return; }
   # Restore patterns are globs: escape their special characters.
   print -rl -- ${picked//(#m)[][*?\\]/\\$MATCH} >$tmp/include

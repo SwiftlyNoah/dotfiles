@@ -144,7 +144,7 @@ config $sources
 mb run
 health mac-backup
 like "run: passes with a summary" \
-  "0 ok disk: snapshot [0-9a-f](#c8), * in <-> files, * new \(* stored\), <->s; 1 repos bundled" "$st $ok $REPLY"
+  "0 ok disk: snapshot [0-9a-f](#c8), * in <-> files, * new \(* stored\), <->s; 1 repo with no remote bundled" "$st $ok $REPLY"
 for file in me/bulk/file-1.txt me/notes/plan.md me/notes/keynote.md me/notes/.git/HEAD \
   "me/notes/odd [name]*.txt" Documents/Claude/report.html .config/tool/settings.toml \
   .local/state/mac-backup/bundles/coding/solo.bundle; do
