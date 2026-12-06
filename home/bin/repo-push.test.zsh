@@ -86,7 +86,6 @@ git -C $HOME/coding/ahead tag -a v1-feature -m feature # annotated, not on main:
 git -C $HOME/coding/ahead switch -q main
 print -r -- "work in progress" >$HOME/coding/ahead/draft.txt # uncommitted: stays
 git -C $HOME/coding/ahead worktree add -q $HOME/coding/ahead-wt feature # a linked worktree: not a repo of its own
-
 remote equal; repo coding/equal https://github.com/SwiftlyNoah/equal.git; publish coding/equal
 # The URL without .git and in other capitals, as GitHub takes it.
 remote Tagged; repo coding/tagged https://github.com/SwiftlyNoah/Tagged; publish coding/tagged
@@ -111,6 +110,9 @@ chmod +x $github/declined.git/hooks/pre-receive
 repo coding/elsewhere https://github.com/someone-else/elsewhere.git
 remote mirrored; repo coding/mirrored https://github.com/SwiftlyNoah/mirrored.git # pushes go elsewhere
 git -C $HOME/coding/mirrored remote set-url --push origin https://github.com/someone-else/mirrored.git
+remote twourl; repo coding/twourl https://elsewhere.example/twourl.git # fetched from there, pushed to both
+git -C $HOME/coding/twourl remote set-url --add origin https://github.com/SwiftlyNoah/twourl.git
+commits $HOME/coding/twourl 1
 repo coding/local-only
 git init -q -b trunk $HOME/coding/no-main; commits $HOME/coding/no-main 1
 git -C $HOME/coding/no-main remote add origin https://github.com/SwiftlyNoah/no-main.git
@@ -172,13 +174,14 @@ has "a protected main is skipped" 'skip    ~/github/SwiftlyNoah/guarded  guarded
 has "a rejected push" 'FAIL    ~/coding/declined  GitHub rejected the push (pre-receive hook declined)'
 has "another owner's repo is skipped" 'skip    ~/coding/elsewhere  origin is not github.com/SwiftlyNoah'
 has "a push URL elsewhere is skipped" 'skip    ~/coding/mirrored  origin pushes somewhere other than its URL'
+has "an origin with two URLs is skipped" 'skip    ~/coding/twourl  origin has more than one URL'
 has "a repo with no origin is skipped" 'skip    ~/coding/local-only  no origin'
 has "a repo with no main is skipped" 'skip    ~/coding/no-main  no main branch'
 has "~/me: a GitHub remote is a failure" \
   'FAIL    ~/me/secret  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
 has "~/me: counted, never pushed" 'never   ~/me  2 repos, checked for GitHub remotes only'
 check "~/me: a link to it from ~/coding is ~/me too" '[[ $out != *secret-link* ]]'
-unchanged behind diverged guarded declined mirrored secret
+unchanged behind diverged guarded declined mirrored twourl secret
 check "the run exits 1" '(( run_status == 1 ))'
 check "job health: the failures by name" \
   'jq -e ".label == \"repo-push\" and .ok == false and .every_minutes == 1440

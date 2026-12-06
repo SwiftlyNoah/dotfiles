@@ -7,8 +7,8 @@
 #   repo-push --dry-run   fetch, then print what a push would send, sending nothing
 #
 # Repos: every git repo (not a linked worktree) in ~/coding and ~/github, two levels deep,
-# and the `repos` in local/config.json's `repoPush`. Pushed: a repo whose origin is
-# github.com/<owner>/<name>, over HTTPS or SSH, unless `skip` names it (a repo whose main
+# and the `repos` in local/config.json's `repoPush`. Pushed: a repo whose origin has one URL,
+# github.com/<owner>/<name> over HTTPS or SSH, unless `skip` names it (a repo whose main
 # takes pull requests only). Only main is pushed, never forced, and only once GitHub's main
 # is part of it: a main that has diverged from GitHub's is a failure, left as it is.
 # Uncommitted work stays where it is, and no remote or GitHub repo is ever created.
@@ -41,9 +41,9 @@ fail() { row FAIL $1 $2; failed+=($1); }       # repo, why
 plural() { REPLY="$1 $2"; (( $1 == 1 )) || REPLY+=s; } # count, noun
 # The GitHub repo name an origin URL points to, lowercased, in $REPLY.
 github_name() { # url
-  [[ ${(L)1} =~ "^(https://([^/@]+@)?github\\.com/|(ssh://)?git@github\\.com[:/])${(L)owner}/([a-z0-9._-]+)/?\$" ]] ||
-    return 1
-  REPLY=${match[4]%.git}
+  [[ ${(L)1} =~ '^(https://([^/@]+@)?github\.com/|(ssh://)?git@github\.com[:/])([^/]+)/([a-z0-9._-]+)/?$' &&
+    $match[4] == "${(L)owner}" ]] || return 1
+  REPLY=${match[5]%.git}
 }
 # A problem that would stop every repo the same way, in $REPLY.
 blocker() { # repo, git's exit status, git's output
@@ -104,8 +104,11 @@ plural $#private repo
 
 for repo in $repos; do
   name=${repo/#$home/\~}
-  url=$(git -C $repo config --get remote.origin.url) || { row skip $name "no origin"; continue; }
-  github_name $url || { row skip $name "origin is not github.com/$owner"; continue; }
+  # Git fetches from origin's first URL and pushes to all of them: exactly one, on GitHub.
+  urls=(${(f)"$(git -C $repo config --get-all remote.origin.url)"})
+  (( $#urls )) || { row skip $name "no origin"; continue; }
+  (( $#urls == 1 )) || { row skip $name "origin has more than one URL"; continue; }
+  github_name $urls[1] || { row skip $name "origin is not github.com/$owner"; continue; }
   github=$REPLY
   for push_url in ${(f)"$(git -C $repo config --get-all remote.origin.pushurl)"}; do
     github_name $push_url && [[ $REPLY == $github ]] || { github=; break; }
@@ -142,7 +145,8 @@ for repo in $repos; do
 
   # Main exactly as checked, and the annotated tags on it that GitHub lacks (also when main
   # is up to date there).
-  out=$(timeout $LIMIT git -C $repo push --porcelain --follow-tags $push_flags origin ${main}:refs/heads/main 2>&1)
+  out=$(timeout $LIMIT git -C $repo push --porcelain --follow-tags --no-recurse-submodules $push_flags \
+    origin ${main}:refs/heads/main 2>&1)
   push_status=$?
   lines=(${(f)out})
   if (( push_status )); then
