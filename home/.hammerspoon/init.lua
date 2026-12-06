@@ -506,11 +506,21 @@ local function barTrigger(args)
   if hs.fs.attributes(barPath) == nil then return end
   hs.task.new(barPath, nil, args):start()
 end
+-- Each event goes to the bar only when what it says changed. The last of each is kept, and all
+-- of them are sent again every minute (barHeal below), so one the bar missed (it reloaded, or
+-- its `hs` call timed out) is put right within a minute.
+local barSent = {}
+local function barSend(event, force, ...)
+  local args = { "--trigger", event, ... }
+  local last = barSent[event]
+  barSent[event] = args
+  if force or not last or table.concat(last, "\n") ~= table.concat(args, "\n") then barTrigger(args) end
+end
 
 -- Time Machine's progress (BackupItem above, hidden with the menu bar) shows in the bar's tray;
 -- a click there opens the same menu at the pointer.
 function BarBackup(title)
-  barTrigger({ "--trigger", "noah_backup", "TITLE=" .. (title or "") })
+  barSend("noah_backup", false, "TITLE=" .. (title or ""))
 end
 function BarBackupMenu()
   BackupItem:popupMenu(hs.mouse.absolutePosition())
@@ -520,14 +530,15 @@ end
 -- Disk Access for Hammerspoon). `noah_focus` carries ID, MODE (its name) and TINT (its system color name);
 -- empty when no Focus is on.
 local dndDir = os.getenv("HOME") .. "/Library/DoNotDisturb/DB"
+-- nil for a file that's missing or half written.
 local function readJSON(path)
   local f = io.open(path)
   if not f then return nil end
   local text = f:read("a")
   f:close()
-  return hs.json.decode(text)
+  local ok, data = pcall(hs.json.decode, text)
+  return ok and type(data) == "table" and data or nil
 end
-local lastFocus
 local function pushFocus(force)
   local id, name, tint = "", "", ""
   local assertions = readJSON(dndDir .. "/Assertions.json")
@@ -540,16 +551,95 @@ local function pushFocus(force)
       and modes.data[1].modeConfigurations[id] and modes.data[1].modeConfigurations[id].mode or {}
     name, tint = mode.name or "Focus", mode.tintColorName or ""
   end
-  if force or id ~= lastFocus then
-    lastFocus = id
-    barTrigger({ "--trigger", "noah_focus", "ID=" .. id, "MODE=" .. name, "TINT=" .. tint })
-  end
+  barSend("noah_focus", force, "ID=" .. id, "MODE=" .. name, "TINT=" .. tint)
 end
 function BarFocus() pushFocus(true) end
 if hs.fs.attributes(dndDir) then
   BarFocusWatcher = hs.pathwatcher.new(dndDir, function() pushFocus(false) end):start()
 end
 pushFocus(true)
+
+-- The bar's watchdog. SketchyBar has lost its windows while it kept running (2026-12-02, a click
+-- through to macOS's clock opening Notification Center), leaving no bar. Each look at the windows
+-- (BarPrivacy.push below) also finds the band, a full-width window at the top of the main screen,
+-- and once it has been missing for 9 seconds SketchyBar is reloaded. It holds back whenever the
+-- band can't be seen anyway (screen locked or asleep: on 2026-12-03 a night of those restarts
+-- left launchd refusing to start the bar at all), and to one reload a minute and five an hour,
+-- counted in a file so a Hammerspoon reload doesn't forget them. What it does goes to its log.
+-- Noah's Mac's guard (apps/noahs-mac/Sources/BarGuard.swift) owns the rest: a SketchyBar that
+-- isn't running, doesn't answer or is half loaded. So this leaves a stopped SketchyBar alone and
+-- holds off for a minute after the guard restarts it, so it never reloads a bar that the guard
+-- is still bringing up.
+local BAR_LOG = HOME .. "/Library/Logs/sketchybar/watchdog.log"
+local BAR_RELOADS = HOME .. "/.local/state/bar-watchdog.json"
+local GUARD_RESTARTS = HOME .. "/Library/Application Support/Noah's Mac/bar-guard.json"
+local SWIFT_EPOCH = 978307200 -- the guard writes Swift dates: seconds since 2001
+local function barLog(line)
+  local file = io.open(BAR_LOG, "a")
+  if not file then return print("bar: " .. line) end
+  file:write(os.date("%Y-%m-%d %H:%M:%S "), line, "\n")
+  file:close()
+end
+-- Times from the last hour, oldest first, as Unix times. A time from the future is dropped too,
+-- so a clock set back can't hold reloads off.
+local function lastHour(times, now, epoch)
+  local kept = {}
+  for _, t in ipairs(type(times) == "table" and times or {}) do
+    t = type(t) == "number" and t + epoch
+    if t and now - t >= 0 and now - t < 3600 then kept[#kept + 1] = t end
+  end
+  table.sort(kept)
+  return kept
+end
+local barMissingSince, barScreensAway, barReloading, barHolding = nil, false, false, false
+local barReloads = lastHour((readJSON(BAR_RELOADS) or {}).reloads, os.time(), 0)
+-- For a look from the hs tool: hs -c 'return BarWatch()'.
+function BarWatch()
+  return string.format("missing=%ds away=%s reloading=%s reloads=%d",
+    barMissingSince and os.time() - barMissingSince or 0, tostring(barScreensAway), tostring(barReloading), #barReloads)
+end
+local function barRunning()
+  local _, ok = hs.execute("/usr/bin/pgrep -qx -u " .. os.getenv("USER") .. " sketchybar")
+  return ok == true
+end
+local function watchBand(band)
+  -- A reload that never reported back holds off the next only for 30 seconds.
+  if barReloading and os.time() - barReloading > 30 then barReloading = false end
+  if band or barScreensAway or barReloading or hs.fs.attributes(barPath) == nil then
+    barMissingSince, barHolding = nil, false
+    return
+  end
+  local now = os.time()
+  barMissingSince = barMissingSince or now
+  if now - barMissingSince < 9 then return end
+  barMissingSince = nil
+  local session = hs.caffeinate.sessionProperties() or {}
+  if session.CGSSessionScreenIsLocked or not barRunning() then return end
+  barReloads = lastHour(barReloads, now, 0)
+  local guard = lastHour((readJSON(GUARD_RESTARTS) or {}).restarts, now, SWIFT_EPOCH)
+  if #barReloads >= 5 or now - math.max(barReloads[#barReloads] or 0, guard[#guard] or 0) < 60 then
+    if not barHolding then barLog("the band is missing, but SketchyBar was restarted recently; holding off") end
+    barHolding = true
+    return
+  end
+  barHolding = false
+  barReloads[#barReloads + 1] = now
+  if not hs.json.write({ reloads = barReloads }, BAR_RELOADS, false, true) then
+    barLog("couldn't save the reload count to " .. BAR_RELOADS)
+  end
+  barReloading = now
+  -- A reload rebuilds the bar's windows in the running SketchyBar and returns at once (a
+  -- launchctl restart can hang while launchd throttles the job).
+  barLog("the band was missing for 9 seconds; reloading SketchyBar")
+  local task = hs.task.new(barPath, function(code)
+    barReloading = false
+    if code ~= 0 then barLog("sketchybar --reload exited " .. code) end
+  end, { "--reload" })
+  if not (task and task:start()) then
+    barReloading = false
+    barLog("couldn't start sketchybar --reload")
+  end
+end
 
 BarPrivacy = { manual = false, why = "", on = nil }
 local function mirrored()
@@ -559,23 +649,61 @@ local function mirrored()
   return out and out:find("Mirror: On") ~= nil
 end
 local mirroring = mirrored()
-local function captured()
+-- One look at the windows on screen answers two things: whether macOS shows its StatusIndicator
+-- (it does while anything captures the screen, camera or microphone), and whether the band is up.
+local function look()
+  local screen = hs.screen.primaryScreen()
+  local width = screen and screen:fullFrame().w
+  local captured, band = false, width == nil
   for _, w in ipairs(hs.window.list(true) or {}) do
-    if w.kCGWindowOwnerName == "Window Server" and w.kCGWindowName == "StatusIndicator" then return true end
+    local owner, b = w.kCGWindowOwnerName or "", w.kCGWindowBounds
+    if owner == "Window Server" and w.kCGWindowName == "StatusIndicator" then captured = true end
+    if width and b and b.Y == 0 and b.Width >= width - 1 and owner:find("sketchybar", 1, true) then band = true end
   end
-  return false
+  return captured, band
 end
 function BarPrivacy.push(force)
+  local captured, band = look()
   local why
   if BarPrivacy.manual then why = "held on (ctrl alt H)"
   elseif mirroring then why = "a display is mirrored"
-  elseif captured() then why = "the screen, camera or microphone is in use"
+  elseif captured then why = "the screen, camera or microphone is in use"
   end
-  local on = why ~= nil
-  if force or on ~= BarPrivacy.on then
-    BarPrivacy.on = on
-    barTrigger({ "--trigger", "noah_privacy", "ON=" .. (on and "1" or "0"), "WHY=" .. (why or "") })
+  BarPrivacy.on, BarPrivacy.why = why ~= nil, why or ""
+  barSend("noah_privacy", force, "ON=" .. (BarPrivacy.on and "1" or "0"), "WHY=" .. BarPrivacy.why)
+  watchBand(band)
+end
+-- A fresh look, then everything the bar was last told again, in one call.
+local function barHeal()
+  BarPrivacy.push()
+  local args = {}
+  for _, sent in pairs(barSent) do table.move(sent, 1, #sent, #args + 1, args) end
+  if #args > 0 then barTrigger(args) end
+end
+-- Nothing tells Hammerspoon that a screen capture started, so the windows are looked at every
+-- 2 seconds while the screens are awake. The camera and microphone do say when they start or
+-- stop, and so does a new window (a share's toolbar, the screen picker): each of those gets a
+-- look at once, and another a second later, since macOS can draw its indicator a moment after.
+local barSoon = {
+  hs.timer.delayed.new(0.2, function() BarPrivacy.push() end),
+  hs.timer.delayed.new(1.2, function() BarPrivacy.push() end),
+}
+local function lookSoon() for _, t in ipairs(barSoon) do t:start() end end
+-- Each camera and microphone, watched; kept here, since a device object that's let go stops
+-- its watcher. Called again whenever one comes or goes.
+BarDevices = {}
+local function watchDevices()
+  local devices = {}
+  for _, camera in ipairs(hs.camera.allCameras()) do
+    local key = "camera " .. (camera:uid() or "")
+    devices[key] = BarDevices[key] or camera:setPropertyWatcherCallback(lookSoon):startPropertyWatcher()
   end
+  for _, mic in ipairs(hs.audiodevice.allInputDevices()) do
+    local key = "mic " .. (mic:uid() or "")
+    devices[key] = BarDevices[key]
+      or mic:watcherCallback(function(_, event) if event == "gone" then lookSoon() end end):watcherStart()
+  end
+  BarDevices = devices
 end
 -- Only where the bar is installed (a Lilac Moon account: home.nix's programs.sketchybar).
 if hs.fs.attributes(barPath) then
@@ -584,11 +712,32 @@ if hs.fs.attributes(barPath) then
     hs.alert.show(BarPrivacy.manual and "Bar: private" or "Bar: back to normal", 0.8)
     BarPrivacy.push()
   end)
-  BarPrivacyTimer = hs.timer.doEvery(2, function() BarPrivacy.push() end)
+  BarLook = hs.timer.doEvery(2, function() if not barScreensAway then BarPrivacy.push() end end)
+  BarHeal = hs.timer.doEvery(60, barHeal)
+  -- A failure here mustn't stop the rest of this file from loading.
+  local ok, err = pcall(function()
+    hs.camera.setWatcherCallback(watchDevices)
+    hs.camera.startWatcher()
+    hs.audiodevice.watcher.setCallback(function(event) if event == "dev#" then watchDevices() end end)
+    hs.audiodevice.watcher.start()
+    watchDevices()
+  end)
+  if not ok then barLog("couldn't watch the camera and microphone: " .. tostring(err)) end
 end
 BarScreenWatcher = hs.screen.watcher.new(function()
   mirroring = mirrored()
   BarPrivacy.push()
+end):start()
+BarScreenSleep = hs.caffeinate.watcher.new(function(event)
+  local w = hs.caffeinate.watcher
+  if event == w.screensDidSleep or event == w.screensDidLock or event == w.systemWillSleep
+    or event == w.sessionDidResignActive then
+    barScreensAway = true
+  elseif event == w.screensDidWake or event == w.screensDidUnlock or event == w.systemDidWake
+    or event == w.sessionDidBecomeActive then
+    barScreensAway, barMissingSince = false, nil
+    barHeal()
+  end
 end):start()
 BarPrivacy.push(true)
 
@@ -643,72 +792,6 @@ end
 drawFrames()
 BarFrameScreens = hs.screen.watcher.new(function() hs.timer.doAfter(1, drawFrames) end):start()
 
--- The bar's watchdog. SketchyBar has lost its windows while it kept running (2026-12-02, a click
--- through to macOS's clock opening Notification Center), leaving no bar. Every 3 seconds this
--- looks for the band itself, a full-width window at the top of the main screen, and reloads
--- SketchyBar when it has been missing three times in a row. It holds back whenever the band
--- can't be seen anyway (screen locked or asleep: on 2026-12-03 a night of those restarts left
--- launchd refusing to start the bar at all), whenever SketchyBar isn't running (launchd starts
--- it again by itself), and to one reload a minute and five an hour.
-local barMissing, barRestarts, barScreensAway, barRestarting = 0, {}, false, false
--- For a look from the hs tool: hs -c 'return BarWatch()'.
-function BarWatch()
-  return string.format("missing=%d away=%s restarting=%s restarts=%d", barMissing, tostring(barScreensAway),
-    tostring(barRestarting), #barRestarts)
-end
-BarScreenSleep = hs.caffeinate.watcher.new(function(event)
-  local w = hs.caffeinate.watcher
-  if event == w.screensDidSleep or event == w.screensDidLock or event == w.systemWillSleep
-    or event == w.sessionDidResignActive then
-    barScreensAway = true
-  elseif event == w.screensDidWake or event == w.screensDidUnlock or event == w.systemDidWake
-    or event == w.sessionDidBecomeActive then
-    barScreensAway = false
-    barMissing = 0
-  end
-end):start()
-local function bandShowing()
-  local screen = hs.screen.primaryScreen()
-  if not screen then return true end
-  local width = screen:fullFrame().w
-  for _, w in ipairs(hs.window.list(true) or {}) do
-    local b = w.kCGWindowBounds
-    if (w.kCGWindowOwnerName or ""):find("sketchybar", 1, true) and b and b.Y == 0 and b.Width >= width - 1 then
-      return true
-    end
-  end
-  return false
-end
-local function barRunning()
-  return #hs.application.applicationsForBundleID("com.felixkratz.sketchybar") > 0
-    or hs.execute("/usr/bin/pgrep -qf sketchybar && echo yes"):find("yes") ~= nil
-end
-BarWatchdog = hs.timer.doEvery(3, function()
-  -- A reload that never reported back holds off the next only for 30 seconds.
-  if barRestarting and os.time() - barRestarting > 30 then barRestarting = false end
-  if hs.fs.attributes(barPath) == nil or barScreensAway or barRestarting then return end
-  local session = hs.caffeinate.sessionProperties() or {}
-  if session.CGSSessionScreenIsLocked then barMissing = 0 return end
-  if bandShowing() then barMissing = 0 return end
-  if not barRunning() then barMissing = 0 return end
-  barMissing = barMissing + 1
-  if barMissing < 3 then return end
-  barMissing = 0
-  local now = os.time()
-  for i = #barRestarts, 1, -1 do if now - barRestarts[i] > 3600 then table.remove(barRestarts, i) end end
-  if #barRestarts >= 5 or (barRestarts[#barRestarts] and now - barRestarts[#barRestarts] < 60) then
-    print("bar: the band is missing, but SketchyBar was reloaded recently; holding off")
-    return
-  end
-  barRestarts[#barRestarts + 1] = now
-  barRestarting = now
-  -- A reload rebuilds the bar's windows in the running SketchyBar and returns at once (a
-  -- launchctl restart can hang while launchd throttles the job).
-  print("bar: the band was missing; reloading SketchyBar")
-  local task = hs.task.new(barPath, function() barRestarting = false end, { "--reload" })
-  if not (task and task:start()) then barRestarting = false end
-end)
-
 local function keepBelowBar(window)
   if not window or not window:isStandard() or window:isFullScreen() then return end
   local screen = window:screen()
@@ -730,6 +813,7 @@ BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
   BarWindows = hs.window.filter.new()
     :subscribe({ hs.window.filter.windowCreated, hs.window.filter.windowMoved, hs.window.filter.windowVisible },
       function(window) hs.timer.doAfter(0.05, function() keepBelowBar(window) end) end)
+    :subscribe(hs.window.filter.windowCreated, lookSoon)
   for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
 end, 1)
 
