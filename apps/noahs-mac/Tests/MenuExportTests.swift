@@ -1,7 +1,7 @@
 // The menu's tests: the rows the bar draws (MenuExport.swift) from the room fixtures and invented
-// portal, AirDrop and wallpaper states, how menu.json is written, the moon's event and the portal
-// line. Nothing here reads this Mac's real AirDrop, wallpaper or portal.
-import Foundation
+// portal, AirDrop and wallpaper states, how menu.json is written, the native menu's shortcuts, the
+// moon's event and the portal line. Nothing here reads this Mac's real AirDrop, wallpaper or portal.
+import AppKit
 
 extension Tester {
   func menuExportTests() async {
@@ -147,6 +147,19 @@ extension Tester {
       let nowhere = MenuFile(url: URL(fileURLWithPath: "/dev/null/menu.json")) { told += 1 }
       nowhere.publish(first)
       equal(told, 3)
+    }
+
+    await test("the native menu opens the portal with ⌘O and copies its link with ⌘C, and no other row has a key") {
+      let items = RoomMenuItems.items(others(), target: NSObject(), selector: Selector(("openLink:")))
+      let open = items.first { $0.title == "Open portal" }, copy = items.first { $0.title == "Copy link" }
+      equal(open?.keyEquivalent, "o")
+      equal(copy?.keyEquivalent, "c")
+      equal(open?.keyEquivalentModifierMask, .command)
+      equal(copy?.keyEquivalentModifierMask, .command)
+      equal(open?.representedObject as? String, "noahsmac://portal")
+      equal(copy?.representedObject as? String, "noahsmac://copy-link")
+      let all = items + items.compactMap(\.submenu).flatMap(\.items)
+      equal(all.filter { !$0.keyEquivalent.isEmpty }.map(\.title), ["Open portal", "Copy link"])
     }
 
     await test("the moon's event and the portal line") {

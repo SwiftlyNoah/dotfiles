@@ -314,6 +314,29 @@ final class Tester {
       equal(RoomMenu.wakeTimes(around: "00:10").first, "00:00")
       equal(RoomMenu.wakeTimes(around: "12:00").last, "13:00")
       equal(RoomMenu.wakeTimes(around: "23:50"), ["21:45", "22:00", "22:15", "22:30", "22:45", "23:00", "23:15", "23:30", "23:45"])
+      // A time off the quarter hours centers on the nearest one, so the list stays on them.
+      equal(RoomMenu.wakeTimes(around: "07:10"), ["06:15", "06:30", "06:45", "07:00", "07:15", "07:30", "07:45", "08:00", "08:15"])
+      equal(RoomMenu.wakeTimes(around: "07:07")[4], "07:00")
+      let offGrid = room("cli/status.json") { o in
+        var w = o["wake_time"] as! [String: Any]
+        w["at"] = "07:10"
+        w["sleep_schedule"] = "07:10"
+        o["wake_time"] = w
+      }
+      guard let offList = submenu("Every morning", in: menu(.live(offGrid)).entries) else { return expect(false, "no Every morning") }
+      equal(titles(offList.entries).first, "6:15 am")
+      equal(titles(offList.entries).last, "8:15 am")
+      // Set for every morning, 7:10 is in its list too, checked.
+      let offSet = room("cli/status.json") { o in
+        var w = o["wake_time"] as! [String: Any]
+        w["every_morning"] = "07:10"
+        w["source"] = "every_morning"
+        w["at"] = "07:10"
+        o["wake_time"] = w
+      }
+      guard let setList = submenu("Every morning", in: menu(.live(offSet)).entries) else { return expect(false, "no Every morning") }
+      equal(titles(setList.entries), ["6:15 am", "6:30 am", "6:45 am", "7:00 am", "7:10 am", "7:15 am", "7:30 am", "7:45 am", "8:00 am", "8:15 am"])
+      equal(items(menu(.live(offSet))).filter { $0.checked && $0.action == .wakeTime("07:10", tomorrow: false) }.count, 1)
 
       // A time set elsewhere (noah room wake at 5:45) centers its list, checked.
       let early = room("status-wake-time.json") { o in

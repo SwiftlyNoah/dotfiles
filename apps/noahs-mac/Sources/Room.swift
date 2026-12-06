@@ -491,11 +491,11 @@ struct RoomMenu: Equatable, Sendable {
     return "Off until \(day)"
   }
 
-  /// The times a wake-up time list offers: every 15 minutes for an hour either side of `center`
-  /// ("HH:MM", 8:00 when there is none), kept inside the day. Nine rows fit the bar's popup on
-  /// the screen; a time further off is two picks away.
+  /// The times a wake-up time list offers: every quarter hour for an hour either side of
+  /// `center` ("HH:MM", 8:00 when there is none) rounded to the nearest quarter hour, kept inside
+  /// the day. Nine rows fit the bar's popup on the screen; a time further off is two picks away.
   static func wakeTimes(around center: String?) -> [String] {
-    let middle = center.flatMap(Room.minutes) ?? 8 * 60
+    let middle = ((center.flatMap(Room.minutes) ?? 8 * 60) + 7) / 15 * 15
     let start = min(max(middle - 60, 0), 24 * 60 - 15 - 120)
     return stride(from: start, through: start + 120, by: 15).map { String(format: "%02d:%02d", $0 / 60, $0 % 60) }
   }
