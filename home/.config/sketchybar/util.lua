@@ -76,8 +76,11 @@ do
   M.notch = model:match("^MacBook") ~= nil
 end
 
+-- s as one shell word. A quote inside closes, adds a double-quoted one and reopens, without a
+-- backslash: SketchyBar's --query prints click scripts without escaping them, so one would break
+-- its JSON.
 function M.quote(s)
-  return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+  return "'" .. tostring(s):gsub("'", [['"'"']]) .. "'"
 end
 
 -- Seconds since an ISO time; nil if it isn't one.

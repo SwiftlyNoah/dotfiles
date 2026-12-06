@@ -79,7 +79,7 @@ test("with BAR_TEST=1 nothing reaches outside the bar: every side effect is logg
   for _, c in ipairs(W.commands) do
     local inner = c.cmd:match(written)
     if inner then
-      logged[#logged + 1] = { cmd = inner:gsub("'\\''", "'") }
+      logged[#logged + 1] = { cmd = inner:gsub([['"'"']], "'") }
     else
       assert(not reaches_out(c.cmd), "ran for real (" .. c.via .. "): " .. c.cmd)
     end

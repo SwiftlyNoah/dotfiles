@@ -219,10 +219,12 @@ function S.load(opts)
   package.preload["sketchybar"] = function() return sbar end
   for name, fn in pairs(opts.preload or {}) do package.preload[name] = fn end
 
-  dofile(S.config .. "sketchybarrc")
-  W.settle()
-
+  local ok, err = pcall(function()
+    dofile(S.config .. "sketchybarrc")
+    W.settle()
+  end)
   for name in pairs(opts.preload or {}) do package.preload[name] = nil end
+  if not ok then error(err, 0) end
   return W
 end
 
