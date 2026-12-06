@@ -1,0 +1,359 @@
+#!/bin/zsh
+# Encrypted backups, with restic, of the folders that live only on this Mac, to each target in
+# local/config.json's `backup`. A nightly launchd job in home.nix runs `mac-backup run` and a
+# monthly one `mac-backup drill`.
+#
+#   mac-backup init                   each target's repository, and its password in the Keychain
+#   mac-backup run                    back up every source to every target, then thin old snapshots
+#   mac-backup drill                  prove each target restores: check it, restore a sample, compare
+#   mac-backup restic <target> ...    any restic command on a target: snapshots, restore, mount
+#
+# `backup` in local/config.json, for example:
+#
+#   "backup": {
+#     "targets": [{ "name": "t9", "repository": "/Volumes/T9/mac-backup/restic" }],
+#     "sources": [{ "path": "~/me" }, { "path": "~/.config", "exclude": ["claude-pool", "*token*"] }],
+#     "bundles": ["~/coding"]
+#   }
+#
+# A target's repository is a folder (on an external disk, say) or anything else restic takes
+# (sftp:, rest:). `init` makes a random password for it and keeps it in the login Keychain
+# (service mac-backup-restic, account the target's name), where restic reads it; it never
+# appears in a command line, a file or a log. Keep a copy in 1Password: without one, a lost
+# Mac means a useless backup. A source's `exclude` patterns match names at any depth inside it.
+# `bundles` are folders whose git repos with no remote go in as git bundles (every branch and
+# tag, not uncommitted work). Rebuildable folders (node_modules, .venv, caches, build output)
+# stay out everywhere, and ~/medical always. Snapshots kept: 7 daily, 5 weekly, 12 monthly.
+#
+# run and drill leave their result in job health (home/lib/job-health.zsh) as mac-backup and
+# mac-backup-drill. A target that is not mounted or not writable fails with one line saying
+# so. MAC_BACKUP_SECURITY, MAC_BACKUP_STATE and MAC_BACKUP_TMP move the Keychain tool, the
+# bundles' folder and the drill's restore folder elsewhere (the tests use them).
+emulate -L zsh
+setopt no_unset pipe_fail extended_glob
+zmodload zsh/datetime
+zmodload -F zsh/stat b:zstat
+path+=(/etc/profiles/per-user/${USER:-}/bin $HOME/.nix-profile/bin /opt/homebrew/bin /usr/bin /bin /usr/sbin /sbin)
+source "${0:A:h:h}/lib/local-config.zsh"
+source "${0:A:h:h}/lib/job-health.zsh"
+
+readonly SERVICE=mac-backup-restic
+readonly KEEP=(--keep-daily 7 --keep-weekly 5 --keep-monthly 12)
+readonly REBUILDABLE=(node_modules .venv __pycache__ .ruff_cache .pytest_cache .mypy_cache .next .turbo
+  .gradle .build DerivedData .cache Caches)
+readonly DRILL_SAMPLE=100
+readonly security=${MAC_BACKUP_SECURITY:-/usr/bin/security}
+readonly state=${MAC_BACKUP_STATE:-$HOME/.local/state/mac-backup}
+host=$(scutil --get LocalHostName 2>/dev/null) || host=${HOST%%.*}
+typeset -ga scratch
+zshexit() { (( ! $#scratch )) || rm -rf -- $scratch; }
+
+say() { print -r -- "$(strftime %H:%M:%S $EPOCHSECONDS) $*"; }
+integer failures=0
+fail() { say "$1"; job_health_fail "$1"; failures+=1; }
+tilde() { REPLY=${1/#$HOME/\~}; }
+human_size() { # bytes
+  local -F n=$1; local units=(B KB MB GB TB); integer i=1
+  while (( n >= 1024 && i < $#units )); do (( n /= 1024, i++ )); done
+  REPLY=$(printf '%.*f %s' $(( i > 1 )) $n $units[i])
+}
+human_time() { # seconds
+  integer s=$1
+  if (( s >= 3600 )); then REPLY=$(printf '%dh %02dm' $(( s / 3600 )) $(( s % 3600 / 60 )))
+  elif (( s >= 60 )); then REPLY=$(printf '%dm %02ds' $(( s / 60 )) $(( s % 60 )))
+  else REPLY="${s}s"; fi
+}
+# Seconds since 1970 of a time as restic writes it, 2026-12-06T03:00:01.123456789-05:00.
+iso_epoch() {
+  [[ $1 =~ '^([0-9-]+T[0-9:]+)(\.[0-9]+)?(Z|([+-])([0-9][0-9]):([0-9][0-9]))$' ]] || return 1
+  local m=("${match[@]}")
+  integer t
+  TZ=UTC strftime -r -s t '%Y-%m-%dT%H:%M:%S' $m[1] || return 1
+  [[ $m[3] == Z ]] || (( t -= ${m[4]}1 * (10#$m[5] * 3600 + 10#$m[6] * 60) ))
+  REPLY=$t
+}
+
+# The config, into targets (name, repository, ...), paths and excludes.
+typeset -ga targets paths excludes bundle_roots
+load_config() {
+  local kind value src
+  if [[ -z $(local_config .backup) ]]; then
+    fail "no backup in local/config.json (mac-backup's header shows the format)"
+    return 1
+  fi
+  local_config '.backup.targets[]? | [.name, .repository] | @tsv' | while IFS=$'\t' read -r kind value; do
+    if [[ $kind =~ '^[A-Za-z0-9][A-Za-z0-9._-]*$' && -n $value ]]; then
+      targets+=($kind "$(local_path $value)")
+    else
+      fail "backup.targets: each needs a name (letters, digits, . _ -) and a repository"
+    fi
+  done
+  (( $#targets )) || { fail "backup.targets is empty"; return 1; }
+  # ~/medical never leaves this Mac, whatever the sources say.
+  excludes=(--exclude-caches --exclude $HOME/medical --exclude ${HOME:A}/medical)
+  for value in $REBUILDABLE; excludes+=(--exclude $value)
+  local_config '.backup.sources[]? | "S\t\(.path)", ("E\t" + (.exclude // [])[])' |
+    while IFS=$'\t' read -r kind value; do
+      if [[ $kind == S ]]; then
+        src=$(local_path $value)
+        if [[ ${src:A} == ${HOME:A}/medical(|/*) || $src != /* ]]; then
+          fail "backup.sources: refusing $value"; src=
+        else
+          paths+=($src)
+        fi
+      elif [[ -n $src ]]; then
+        excludes+=(--exclude "$src/**/$value")
+      fi
+    done
+  bundle_roots=(${(f)"$(local_config '.backup.bundles[]?')"})
+  bundle_roots=(${bundle_roots/#\~/$HOME})
+}
+
+# Whether restic can write to a repository now; REPLY says why not.
+target_ready() { # repository
+  local repo=$1 volume out
+  local -a here root
+  [[ $repo == /* ]] || return 0 # sftp:, rest: and the like: restic reports their errors
+  volume=${(M)repo##/Volumes/[^/]##}
+  if [[ -n $volume ]] && { [[ ! -e $volume ]] ||
+    { zstat -A here +device -- $volume && zstat -A root +device -- /Volumes && (( here == root )); } 2>/dev/null; }; then
+    REPLY="$volume is not mounted"
+    return 1
+  fi
+  if out=$(mkdir -p -- ${repo:h} 2>&1 && mktemp "${repo:h}/.mac-backup-probe.XXXXXX" 2>&1); then
+    rm -f -- $out
+    return 0
+  fi
+  tilde ${volume:-${repo:h}}
+  if [[ $out == *"Operation not permitted"* ]]; then
+    REPLY="macOS denies this job access to $REPLY (Operation not permitted): it needs the"
+    [[ -n $volume ]] && REPLY+=" removable volume permission" || REPLY+=" Files and Folders permission"
+  else
+    REPLY="$REPLY is not writable"
+  fi
+  return 1
+}
+
+# Whether a source can be read now; REPLY says why not.
+source_ready() { # path
+  local out
+  tilde $1
+  [[ -e $1 ]] || { REPLY="$REPLY is missing"; return 1; }
+  out=$(ls -A -- $1 2>&1 >/dev/null) && return 0
+  if [[ $out == *"Operation not permitted"* ]]; then
+    REPLY="macOS denies this job access to $REPLY (Operation not permitted): it needs the Files and Folders permission"
+  else
+    REPLY="$REPLY is not readable"
+  fi
+  return 1
+}
+
+use_target() { # name, repository
+  unset RESTIC_PASSWORD RESTIC_PASSWORD_FILE
+  export RESTIC_REPOSITORY=$2 RESTIC_HOST=$host
+  export RESTIC_PASSWORD_COMMAND="\"$security\" find-generic-password -a $1 -s $SERVICE -w"
+}
+has_password() { $security find-generic-password -a $1 -s $SERVICE >/dev/null 2>&1; }
+
+# Points restic at a target that is ready for it; REPLY says why one is not. Locks a restic
+# that is gone left behind (a run cut short) are removed; anything else wrong with the
+# repository, the next restic command reports.
+open_target() { # name, repository
+  target_ready $2 || return 1
+  has_password $1 || { REPLY="no password in the login Keychain ($SERVICE, account $1): run mac-backup init"; return 1; }
+  use_target $1 $2
+  restic unlock --quiet 2>/dev/null
+  return 0
+}
+
+# What a restic exit status means, in REPLY.
+restic_trouble() { # status, repository
+  case $1 in
+    10) REPLY="no repository at $2 (run mac-backup init)" ;;
+    11) REPLY="the repository is locked by another run" ;;
+    12) REPLY="the Keychain password ($SERVICE) does not open the repository" ;;
+    *) REPLY="restic failed with status $1 (see the log)" ;;
+  esac
+}
+
+# A new random password for a target, straight into the Keychain: `security -i` reads its
+# command from a pipe, so the password is never in a command line.
+new_password() { # target name
+  local pw
+  pw=$(head -c 512 /dev/urandom | LC_ALL=C tr -dc A-Za-z0-9) || return 1
+  pw=${pw[1,48]}
+  (( $#pw == 48 )) || return 1
+  print -r -- "add-generic-password -a $1 -s $SERVICE -w $pw" | $security -i >/dev/null
+}
+
+cmd_init() {
+  local name repo
+  integer st
+  for name repo in $targets; do
+    target_ready $repo || { fail "$name: $REPLY"; continue; }
+    if has_password $name; then
+      say "$name: password already in the login Keychain ($SERVICE, account $name)"
+    elif new_password $name; then
+      say "$name: new password in the login Keychain ($SERVICE, account $name)"
+    else
+      fail "$name: could not store a password in the login Keychain"; continue
+    fi
+    use_target $name $repo
+    restic cat config >/dev/null 2>&1
+    st=$?
+    if (( st == 0 )); then
+      say "$name: repository at $repo already set up"
+    elif (( st == 10 )) && restic init >/dev/null; then
+      say "$name: new repository at $repo"
+    else
+      restic_trouble $st $repo; fail "$name: $REPLY"
+    fi
+  done
+  print -r -- "Keep a copy of each password in 1Password: security find-generic-password -a <target> -s $SERVICE -w | pbcopy"
+}
+
+# Git bundles of every repo with no remote under `bundles`, in the same folder every night,
+# so each backup's parent snapshot covers them too. The folder is removed when mac-backup ends.
+integer bundled=0
+make_bundles() {
+  local stage=$state/bundles root git repo name
+  local -a prune
+  rm -rf -- $stage
+  mkdir -p -m 700 -- $stage || { fail "could not make $stage"; return 1; }
+  scratch+=($stage)
+  paths+=($stage)
+  for name in $REBUILDABLE .worktrees; prune+=(-name $name -o)
+  for root in $bundle_roots; do
+    [[ -d $root ]] || { tilde $root; fail "backup.bundles: $REPLY is missing"; continue; }
+    find $root \( $prune -false \) -prune -o -name .git -type d -prune -print | while read -r git; do
+      repo=${git:h}
+      [[ -z $(git -C $repo remote) && -n $(git -C $repo for-each-ref --count=1) ]] || continue
+      name=$stage/${${repo#$HOME/}#/}.bundle
+      if mkdir -p -- ${name:h} && git -C $repo bundle create -q $name --all; then
+        bundled+=1
+      else
+        tilde $repo; fail "could not bundle $REPLY"
+      fi
+    done
+  done
+}
+
+typeset -ga notes
+backup_target() { # name, repository
+  local name=$1 repo=$2 summary id added stored total files
+  integer st start=$EPOCHSECONDS
+  open_target $name $repo || { fail "$name: $REPLY"; return; }
+  say "$name: backing up to $repo"
+  restic backup --json --group-by host --retry-lock 30m $excludes -- $paths |
+    jq -c --unbuffered 'select(.message_type == "summary")' | read -r summary
+  st=$pipestatus[1]
+  if [[ -z $summary ]] || (( st != 0 && st != 3 )); then
+    restic_trouble $st $repo; fail "$name: $REPLY"
+    return
+  fi
+  jq -r '[.snapshot_id[0:8], .data_added, .data_added_packed, .total_bytes_processed,
+    .total_files_processed] | @tsv' <<<$summary | IFS=$'\t' read -r id added stored total files
+  (( st == 3 )) && fail "$name: snapshot $id is missing files restic could not read (see the log)"
+  say "$name: snapshot $id, thinning old snapshots"
+  restic forget --quiet --group-by host --host $host $KEEP --prune --retry-lock 30m ||
+    fail "$name: snapshot $id made, but thinning old snapshots failed (see the log)"
+  human_size $total; total=$REPLY
+  human_size $added; added=$REPLY
+  human_size $stored; stored=$REPLY
+  human_time $(( EPOCHSECONDS - start ))
+  notes+=("$name: snapshot $id, $total in $files files, $added new ($stored stored), $REPLY")
+  say $notes[-1]
+}
+
+cmd_run() {
+  local name repo src
+  local -a ready
+  for src in $paths; do
+    source_ready $src && ready+=($src) || fail $REPLY
+  done
+  paths=($ready)
+  make_bundles
+  for name repo in $targets; backup_target $name $repo
+  (( bundled )) && notes+=("$bundled repos bundled")
+  job_health_note ${(j:; :)notes}
+}
+
+# Prove a target restores: restic checks the repository and reads a twelfth of its data (a
+# different twelfth each month, so a year reads all of it), then restores a random sample of
+# files from the latest snapshot that are unchanged on disk since, and compares each byte.
+drill_target() { # name, repository
+  local name=$1 repo=$2 part=$(( 10#$(strftime %m $EPOCHSECONDS) ))/12 tmp file size mtime
+  local -a picked
+  local -A st
+  integer same=0 differ=0 missing=0 rc
+  open_target $name $repo || { fail "$name: $REPLY"; return; }
+  say "$name: checking the repository, reading data part $part"
+  restic check --read-data-subset $part --retry-lock 30m
+  rc=$?
+  (( rc == 0 )) || { restic_trouble $rc $repo; fail "$name: check: $REPLY"; return; }
+  tmp=$(mktemp -d "${MAC_BACKUP_TMP:-${TMPDIR:-/tmp}}/mac-backup-drill.XXXXXX") ||
+    { fail "$name: no folder to restore into"; return; }
+  scratch+=($tmp)
+  restic ls latest --json | jq -r 'select(.type == "file") | [.path, .size, .mtime] | @tsv' |
+    awk -v k=$(( DRILL_SAMPLE * 10 )) 'BEGIN { srand() } NR <= k { r[NR] = $0; next }
+      { j = int(rand() * NR) + 1; if (j <= k) r[j] = $0 } END { for (i in r) print r[i] }' |
+    while IFS=$'\t' read -r file size mtime; do
+      (( $#picked < DRILL_SAMPLE )) || continue
+      [[ -f $file && ! -L $file ]] && zstat -H st -- $file 2>/dev/null && iso_epoch $mtime &&
+        (( st[size] == size && st[mtime] == REPLY )) && picked+=($file)
+    done
+  (( $#picked )) || { fail "$name: no file in the latest snapshot is unchanged on disk to compare"; return; }
+  # Restore patterns are globs: escape their special characters.
+  print -rl -- ${picked//(#m)[][*?\\]/\\$MATCH} >$tmp/include
+  restic restore latest --quiet --target $tmp/restore --include-file $tmp/include --retry-lock 30m
+  rc=$?
+  (( rc == 0 )) || { restic_trouble $rc $repo; fail "$name: restore: $REPLY"; return; }
+  for file in $picked; do
+    if [[ ! -f $tmp/restore$file ]]; then missing+=1
+    elif cmp -s -- $tmp/restore$file $file; then same+=1
+    else differ+=1; fi
+  done
+  rm -rf -- $tmp
+  if (( differ || missing )); then
+    fail "$name: of $#picked sampled files, $differ restored different from the source and $missing did not restore"
+  else
+    notes+=("$name: check ok (data part $part), $same/$#picked sampled files restore identical")
+    say $notes[-1]
+  fi
+}
+
+cmd_drill() {
+  local name repo
+  for name repo in $targets; drill_target $name $repo
+  job_health_note ${(j:; :)notes}
+}
+
+case ${1:-} in
+  run) job_health_start mac-backup 1440 "$HOME/Library/Logs/mac-backup.log" ;; # nightly (home.nix)
+  drill) job_health_start mac-backup-drill 44640 "$HOME/Library/Logs/mac-backup-drill.log" ;; # monthly
+  init | restic) ;;
+  *)
+    print -u2 "usage: mac-backup init | run | drill | restic <target> <restic arguments>"
+    exit 64
+    ;;
+esac
+if (( ! $+commands[restic] )); then
+  fail "restic is not installed (home.nix installs it: run rebuild.sh)"
+  exit 1
+fi
+load_config || exit 1
+case $1 in
+  init) cmd_init ;;
+  run) cmd_run ;;
+  drill) cmd_drill ;;
+  restic)
+    names=()
+    for name repo in $targets; do
+      [[ $name == ${2:-} ]] && { use_target $name $repo; exec restic "${@[3,-1]}"; }
+      names+=($name)
+    done
+    print -u2 "mac-backup: no target named ${2:-} (the targets: ${(j:, :)names})"
+    exit 64
+    ;;
+esac
+(( ! failures ))
