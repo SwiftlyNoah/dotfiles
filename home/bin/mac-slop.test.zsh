@@ -8,7 +8,10 @@
 # swift, brew, once), so no folder holding a real one is on its PATH and a broken stub fails
 # instead of reaching it. HOME, job health, the reports and the state folder are all in a temp
 # folder. MAC_SLOP_NOW puts its clock 100 days ahead, so whatever this test makes now is 100
-# days old to it, and "recent" files are dated a day before that clock.
+# days old to it, and "recent" files are dated a day before that clock. Some planted names and
+# values are code to zsh's arithmetic: a folder's name prints a pwned mark on stderr, and each
+# value (pwn) makes its own $tmp/pwned-<mark> file, if mac-slop ever runs it. Copies of the bin
+# folder without lsof or plutil check that --fix then touches no file or folder.
 emulate -L zsh
 setopt extended_glob
 zmodload zsh/datetime
@@ -59,9 +62,12 @@ commit() { # repo, file, [epoch]: commits a change to file, dated then (now, so 
 new_repo() { # folder
   git init -q -b main $1 && commit $1 README
 }
+# A value that, evaluated in zsh's arithmetic, runs a command making $tmp/pwned-<mark>: an
+# element of an array every zsh has, with no space, so splitting a list of them keeps it whole.
+pwn() { print -rn -- 'path[$(:>'$tmp/pwned-$1')]'; } # mark
 
-slop() { # runs mac-slop with arguments; sets $st
-  env -i HOME=$H MAC_SLOP_PATH=$tmp/bin MAC_SLOP_NOW=$T MAC_SLOP_CAP_MB=1 \
+slop() { # runs mac-slop with arguments (on PATH $SLOP_BIN, $tmp/bin by default); sets $st
+  env -i HOME=$H MAC_SLOP_PATH=${SLOP_BIN:-$tmp/bin} MAC_SLOP_NOW=$T MAC_SLOP_CAP_MB=1 \
     MAC_SLOP_CODE_ROOTS=$H/coding:$H/dev MAC_SLOP_DOTFILES=$H/.dotfiles MAC_SLOP_STATE=$tmp/state \
     MAC_SLOP_HM_AGENTS=$tmp/hm MAC_SLOP_POOL_PRUNE=$tmp/stubs/prune-check-cache JOB_HEALTH_DIR=$tmp/health \
     ${MAC_SLOP_REPORTS:+MAC_SLOP_REPORTS=$MAC_SLOP_REPORTS} ${TZ:+TZ=$TZ} \
@@ -71,22 +77,38 @@ slop() { # runs mac-slop with arguments; sets $st
 }
 
 # The bin folder: real tools mac-slop only reads with, and stubs. Each stub records its
-# arguments; launchctl, lsof and ps answer from files in $tmp/stubs.
+# arguments; launchctl, lsof and ps answer from files in $tmp/stubs. lsof answers from open, or
+# from open.later once it has run (lsof.ran) when that file exists, so a test can open a file
+# between the checks and --fix. The claude-pool-check prune runs fix.hook when there is one,
+# so a test can change a path in the middle of --fix.
 mkdir -p $tmp/bin $tmp/stubs $H
 for tool in git du find jq awk sed sort grep ls mkdir mv rm touch mktemp chmod; do
   ln -s ${commands[$tool]:?$tool is not on PATH} $tmp/bin/$tool
 done
-[[ -n $plutil ]] && ln -s $plutil $tmp/bin/plutil
-stub() { # name, zsh body run after recording "name args"
-  print -rl -- "#!$zsh_bin -f" 'print -r -- "${0:t} $*" >>$STUB_CALLS' $2 >$tmp/bin/$1
-  chmod +x $tmp/bin/$1
+stub() { # name (in $tmp/bin) or path, zsh body run after recording "name args"
+  local file=$1
+  [[ $file == */* ]] || file=$tmp/bin/$1
+  print -rl -- "#!$zsh_bin -f" 'print -r -- "${0:t} $*" >>$STUB_CALLS' $2 >$file
+  chmod +x $file
 }
+bin_without() { # folder, tools...: a copy of $tmp/bin without those tools
+  local dir=$1 f
+  shift
+  mkdir -p $dir
+  for f in $tmp/bin/*; (( ${@[(Ie)${f:t}]} )) || cp -P $f $dir/
+}
+# Without plutil, a stand-in that reads no plist (the test then plants none), so mac-slop still
+# knows what launch agents name: none.
+if [[ -n $plutil ]]; then ln -s $plutil $tmp/bin/plutil; else stub plutil 'exit 1'; fi
 stub launchctl 'case $1 in
   list) print "PID\tStatus\tLabel"; while read -r l; do print -- "-\t0\t$l"; done <$STUB_DIR/loaded ;;
   print) [[ -r $STUB_DIR/print.${2:t} ]] && { print -r -- "$(<$STUB_DIR/print.${2:t})"; exit 0; }; exit 113 ;;
   *) exit 1 ;;
 esac'
-stub lsof 'while read -r l; do print -r -- "n$l"; done <$STUB_DIR/open'
+stub lsof 'f=$STUB_DIR/open
+[[ -e $STUB_DIR/lsof.ran && -e $STUB_DIR/open.later ]] && f=$STUB_DIR/open.later
+: >>$STUB_DIR/lsof.ran
+while read -r l; do print -r -- "n$l"; done <$f'
 stub ps 'while read -r l; do print -r -- $l; done <$STUB_DIR/ps'
 stub xcrun '[[ $* == "simctl list devices unavailable -j" ]] &&
   print "{\"devices\": {\"com.apple.CoreSimulator.SimRuntime.iOS-17-0\": [{\"udid\": \"0A0A0A0A-0000-4000-8000-000000000001\", \"name\": \"Old\"}]}}"
@@ -94,7 +116,7 @@ exit 0'
 stub uv 'exit 0'
 stub npm '[[ $1 == ls ]] && print "{\"dependencies\": {\"eas-cli\": {}, \"left-pad\": {}}}"
 exit 0'
-stub pod 'exit 1' # its clean fails, which --fix reports
+stub pod '[[ -e $STUB_DIR/pod.fails ]] && exit 1; exit 0' # its clean fails while pod.fails is there
 stub swift 'exit 0'
 stub brew 'case $1 in
   leaves) print -l gh cameroncooke/axe/axe stray-formula ;;
@@ -102,9 +124,10 @@ stub brew 'case $1 in
 esac
 exit 0'
 stub once 'exit 0'
-print -rl -- "#!$zsh_bin -f" 'print -r -- "prune-check-cache $*" >>$STUB_CALLS' >$tmp/stubs/prune-check-cache
+print -rl -- "#!$zsh_bin -f" 'print -r -- "prune-check-cache $*" >>$STUB_CALLS' \
+  '[[ -x $STUB_DIR/fix.hook ]] && $STUB_DIR/fix.hook' 'exit 0' >$tmp/stubs/prune-check-cache
 chmod +x $tmp/stubs/prune-check-cache
-: >$tmp/stubs/open >$tmp/stubs/ps >$tmp/stubs/loaded
+: >$tmp/stubs/open >$tmp/stubs/ps >$tmp/stubs/loaded >$tmp/stubs/pod.fails
 
 # The dotfiles: what is declared.
 D=$H/.dotfiles
@@ -142,10 +165,17 @@ if [[ -n $plutil ]]; then
   mkdir -p $H/.local/state/once
   print -l "epoch=$(( T - 2 * day ))" window=1800 >$H/.local/state/once/expired.job
   print -l "epoch=$(( T + 300 * day ))" window=1800 >$H/.local/state/once/ahead.job
+  # Values that are code to zsh's arithmetic, each making its own mark if it ever runs (pwn): a
+  # Month in a plist, a window in once's record, and (below) runs in launchctl's answer.
+  agent com.noahbrauner.oddmonth '"ProgramArguments": ["/bin/sh"], "StartCalendarInterval": {"Month": "'"$(pwn month)"'", "Day": 1}'
+  agent com.noahbrauner.once.oddwindow '"ProgramArguments": ["/bin/sh"], "StartCalendarInterval": {"Month": 1, "Day": 1}'
+  print -l "epoch=$(( T + 300 * day ))" window="$(pwn window)" >$H/.local/state/once/oddwindow.job
   agent com.noahbrauner.crashy '"ProgramArguments": ["/bin/sh"], "KeepAlive": true'
   print -r -- '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>' >$A/com.google.placeholder.plist
 fi
-print -l com.apple.something local.tmpjob com.noahbrauner.crashy com.vendor.helper >$tmp/stubs/loaded
+print -l com.apple.something local.tmpjob com.noahbrauner.crashy com.vendor.helper com.noahbrauner.oddruns >$tmp/stubs/loaded
+print -l "gui/501/com.noahbrauner.oddruns = {" $'\t'"path = $tmp/elsewhere/odd.plist" $'\t'"runs = $(pwn runs)" \
+  $'\t''last exit code = 1' $'\t''properties = keepalive' "}" >$tmp/stubs/print.com.noahbrauner.oddruns
 print -l "gui/501/local.tmpjob = {" "	path = $tmp/elsewhere/job.plist" "	program = /bin/sh" "	runs = 1" "}" >$tmp/stubs/print.local.tmpjob
 print -l "gui/501/com.noahbrauner.crashy = {" "	path = $A/com.noahbrauner.crashy.plist" "	program = /bin/sh" "	runs = 57" \
   "	last exit code = 1" "	properties = keepalive | runatload | inferred program" "}" >$tmp/stubs/print.com.noahbrauner.crashy
@@ -157,7 +187,10 @@ mkdir -p $L/old $H/.local/state/studio-migrate $tmp/state
 dd if=/dev/zero of=$L/big.log bs=1048576 count=0 seek=60 2>/dev/null
 dd if=/dev/zero of=$L/growing.log bs=1048576 count=0 seek=20 2>/dev/null
 dd if=/dev/zero of=$L/job.log bs=1048576 count=0 seek=60 2>/dev/null
-print -r -- "$L/growing.log"$'\t'1024$'\t'$(( T - day )) >$tmp/state/log-sizes.tsv
+# The last run's sizes, with two lines a log path holding a newline could have written there.
+print -rl -- "$L/growing.log"$'\t'1024$'\t'$(( T - day )) \
+  "$L/fresh.log"$'\t'"$(pwn kb)"$'\t'1 \
+  "$L/big.log"$'\t'1$'\t'"$(pwn at)" >$tmp/state/log-sizes.tsv
 # An earlier run's age marks, from long ago: each run dates them again from its own clock.
 mkdir -p $tmp/state/.refs && touch -t 200101010000 $tmp/state/.refs/{14,30,60}
 print old >$L/old/a.log; print old >$L/old/b.log
@@ -179,6 +212,8 @@ merged old-merged
 merged recent-merged $(( T - day ))
 for b in done dirtyb envb swarmb openb goneb; merged $b
 git -C $P switch -q -c unmerged-old main && commit $P unmerged.txt && git -C $P switch -q main
+# A branch made a day ago (to mac-slop) at an old commit: its reflog says it is fresh.
+GIT_COMMITTER_DATE="@$(( T - day )) +0000" git -C $P branch fresh-name old-merged
 git -C $P push -q origin main
 git -C $P worktree add -q $H/dev/wt-done done
 mkdir -p $H/dev/wt-done/node_modules/pkg && print x >$H/dev/wt-done/node_modules/pkg/index.js && print x >$H/dev/wt-done/.DS_Store
@@ -204,7 +239,11 @@ fill $H/dev/openjs/node_modules/pkg/index.js 1100
 fill $H/dev/tools/node_modules/pkg/index.js 1100
 fill $H/coding/appier/node_modules/pkg/index.js 1100
 fill $H/coding/.swarm/missions/m/node_modules/pkg/index.js 1100
+fill $H/coding/.swarm-appier/missions/m/node_modules/pkg/index.js 1100
 fill $H/medical/x/node_modules/pkg/index.js 1100
+# A tree whose name is a command to zsh, were it ever expanded twice.
+evil_tree=$H/dev/'x $(print -u2 pw${:-}ned-tree)'
+fill $evil_tree/node_modules/pkg/index.js 1100
 
 # Caches (every cap is 1 MB here).
 fill $H/.cache/uv/archive-v0/mod.so 2048 && : >$H/.cache/uv/.lock
@@ -226,6 +265,9 @@ job() { # id, state, age in days
 job aaaa1111 done 40
 job bbbb2222 blocked 40
 job cccc3333 done 5
+# A finished job whose temp is a link to a folder that isn't the job's.
+mkdir -p $J/gggg7777 && fill $H/precious2/keep.bin 20 && ln -s $H/precious2 $J/gggg7777/tmp
+print -r -- "{\"state\": \"done\", \"updatedAt\": \"$(iso $(( T - 40 * day )))\"}" >$J/gggg7777/state.json
 V=$H/.local/share/claude/versions
 mkdir -p $V $H/.local/bin
 for v in 2.1.8 2.1.9 2.1.10 2.1.100 2.1.101; fill $V/$v 50
@@ -258,6 +300,10 @@ check "the report run exits 0" '(( st == 0 ))'
 after=$(cd $H && find . -path ./Documents -prune -o -print | LC_ALL=C sort)
 check "the report changes nothing in the home folder" '[[ $before == $after ]]'
 check "the report runs no cleaning tool" '! called "cache" && ! called reap && ! called "simctl delete" && ! called cleanup && ! called prune-check-cache'
+check "a folder named like a command is never run as code" '[[ $(<$tmp/err) != *pwned-tree* ]]'
+for mark what in kb "a size in log-sizes.tsv" at "a time in log-sizes.tsv"; do
+  check "$what is never run as code" "[[ ! -e \$tmp/pwned-$mark ]]"
+done
 
 if [[ -n $plutil ]]; then
   [[ $today != 0101 ]] && said "a plist pinned to a past month and day" "com.noahbrauner.past is pinned to 1/1 (month/day), which has passed"
@@ -273,6 +319,12 @@ if [[ -n $plutil ]]; then
   said "a job loaded from outside LaunchAgents" "local.tmpjob is loaded from $tmp/elsewhere/job.plist, which no repo declares (that plist is gone)"
   not_said "an app's own helper" "com.vendor.helper"
   not_said "an empty placeholder plist" "placeholder"
+  for mark what in month "a plist's Month" window "a window in once's record" runs "runs in launchctl's answer"; do
+    check "$what is never run as code" "[[ ! -e \$tmp/pwned-$mark ]]"
+  done
+  not_said "a Month that isn't a number is no date that has passed" "oddmonth is pinned"
+  not_said "a once job with a window that isn't a number, still ahead, is not reported" "once.oddwindow"
+  not_said "runs that isn't a number is no crash loop" "oddruns is crash looping"
   said "a job log mac-tidy rotates, yet over 50 MB" "A job log over 50 MB, though mac-tidy rotates it  $L/job.log"
   not_said "a job log is not reported as any other log" "A log over 50 MB  $L/job.log"
 else
@@ -294,6 +346,7 @@ said "a worktree whose folder is gone" "A worktree whose folder is gone (goneb) 
 said_as "merged local branches idle 14 days go to --fix" fix "1 local branch merged into origin/main, idle 14 days: old-merged  $P"
 not_said "a recently merged branch stays out of the report" "recent-merged"
 not_said "an unmerged branch stays out of the report" "unmerged-old"
+not_said "a branch made recently at an old commit stays out of the report" "fresh-name"
 said "an old stash" "1 stash older than 30 days  $P"
 said "repos with no remote, by folder" "2 repos with no remote: one, two  $H/dev/old"
 said "uncommitted work untouched 14 days, by folder" "2 repos with uncommitted changes untouched for 14 days: one, two  $H/dev/old"
@@ -311,6 +364,8 @@ said "node_modules a process has open stays" "node_modules in a tree idle for 60
 said "node_modules in a tree a launch agent names stays" "but a launch agent names it  $H/dev/tools/node_modules"
 said "Appier's node_modules stays" "but it is in an excluded area  $H/coding/appier/node_modules"
 said "~/coding/.swarm's node_modules stays" "but it is in an excluded area  $H/coding/.swarm/missions/m/node_modules"
+said "~/coding/.swarm-appier's node_modules stays" "but it is in an excluded area  $H/coding/.swarm-appier/missions/m/node_modules"
+said_as "node_modules in a tree named like a command is still found" fix "node_modules in a tree idle for 60 days  $evil_tree/node_modules"
 not_said "~/medical is never looked at" "medical"
 
 said_as "uv's cache over its cap" fix "uv's cache is over its 1.0 MB cap  $H/.cache/uv"
@@ -325,6 +380,7 @@ said_as "claude-pool's check cache" fix "claude-pool's check cache is over its 1
 said_as "a finished Claude job's temp" fix "Temp of a Claude job done 40 days ago  $J/aaaa1111/tmp"
 said_as "an unfinished Claude job's temp is report only" noah "Temp of a Claude job still blocked, untouched for 40 days  $J/bbbb2222/tmp"
 not_said "a Claude job that finished recently" "cccc3333"
+not_said "a Claude job whose temp is a symlink" "gggg7777"
 said "a Claude Code version beyond the newest two" "Claude Code 2.1.9, older than the newest 2  $V/2.1.9"
 said "a Claude Code version a session runs stays" "Claude Code 2.1.10, older than the newest 2, but a process has it open"
 not_said "the version claude points at stays out" "Claude Code 2.1.8"
@@ -369,19 +425,21 @@ print -l $H/dev/wt-open/README $H/dev/openjs/node_modules/pkg $V/2.1.10 $H/.cach
 print -r -- "$UID /usr/local/bin/node /usr/local/lib/node_modules/npm/bin/npm-cli.js install" >$tmp/stubs/ps
 : >$tmp/calls
 slop --fix
-check "--fix exits 0" '(( st == 0 ))'
+check "a --fix that fails exits 1" '(( st == 1 ))'
+check "--fix runs no planted command" '[[ $(<$tmp/err) != *pwned* && -z $(print $tmp/pwned-*(N)) ]]'
 check "--fix removes a clean merged worktree and its branch" '[[ ! -e $H/dev/wt-done ]] && ! git -C $P show-ref -q --verify refs/heads/done'
 check "--fix deletes merged branches idle 14 days" '! git -C $P show-ref -q --verify refs/heads/old-merged'
 check "--fix keeps a recently merged branch" 'git -C $P show-ref -q --verify refs/heads/recent-merged'
+check "--fix keeps a branch made recently at an old commit" 'git -C $P show-ref -q --verify refs/heads/fresh-name'
 check "--fix keeps an unmerged branch" 'git -C $P show-ref -q --verify refs/heads/unmerged-old'
 check "--fix keeps dirty worktrees, an ignored .env and open ones" '[[ -f $H/dev/wt-dirty/notes.txt && -f $H/dev/wt-env/.env && -d $H/dev/wt-open ]]'
 check "--fix keeps ~/coding/.worktrees" '[[ -d $H/coding/.worktrees/proj-x ]] && git -C $P show-ref -q --verify refs/heads/swarmb'
 check "--fix keeps the stash" 'git -C $P show-ref -q --verify refs/stash'
 check "--fix keeps Appier's, a live checkout's and ~/me's branches" 'have_branch keep-me $H/coding/appier $H/coding/noah-os $H/me/mod'
-check "--fix deletes node_modules in an idle tree" '[[ ! -e $H/dev/oldjs/node_modules ]]'
+check "--fix deletes node_modules in an idle tree" '[[ ! -e $H/dev/oldjs/node_modules && ! -e $evil_tree/node_modules ]]'
 check "--fix keeps Pods and .venv" 'dirs_exist $H/dev/oldjs/ios/Pods $H/dev/oldpy/.venv'
 check "--fix keeps node_modules that is open, active, or excluded" \
-  'dirs_exist $H/{dev/openjs,dev/activejs,coding/appier,coding/.swarm/missions/m,medical/x}/node_modules'
+  'dirs_exist $H/{dev/openjs,dev/activejs,coding/appier,coding/.swarm/missions/m,coding/.swarm-appier/missions/m,medical/x}/node_modules'
 [[ -n $plutil ]] && check "--fix keeps node_modules in a tree a launch agent names" 'dirs_exist $H/dev/tools/node_modules'
 check "--fix skips uv while a process has a file in its cache open" '! called "uv cache prune" && [[ $(<$tmp/out) == *"(--fix: skipped, a process has $H/.cache/uv/archive-v0/mod.so open)"* ]]'
 check "--fix skips npm while npm runs" '! called "npm cache clean" && [[ $(<$tmp/out) == *"(--fix: skipped, npm is running)"* ]]'
@@ -390,6 +448,7 @@ check "--fix cleans the other caches with their own tools" \
 check "--fix leaves report-only caches alone" '[[ -f $H/.cache/puppeteer/chrome && -f $H/.cache/huggingface/model ]]'
 check "--fix empties a finished job's temp and keeps its state" '[[ -d $J/aaaa1111/tmp && -z $(ls -A $J/aaaa1111/tmp) && -f $J/aaaa1111/state.json ]]'
 check "--fix keeps an unfinished job's temp and a recent one's" '[[ -f $J/bbbb2222/tmp/out.png && -f $J/cccc3333/tmp/out.png ]]'
+check "--fix keeps what a job's symlinked temp points at" '[[ -f $H/precious2/keep.bin ]]'
 check "--fix removes Claude Code versions beyond two, except one in use and the current one" \
   '[[ ! -e $V/2.1.9 && -f $V/2.1.10 && -f $V/2.1.8 && -f $V/2.1.100 && -f $V/2.1.101 ]]'
 check "--fix removes old DerivedData only" '[[ ! -e $H/Library/Developer/Xcode/DerivedData/Old-abc && -d $H/Library/Developer/Xcode/DerivedData/New-def ]]'
@@ -402,19 +461,64 @@ check "a failed --fix fails the run in job health" \
   'jq -e ".ok == false and .summary == \"--fix failed: pod cache clean failed\"" $health >/dev/null'
 check "the page says what --fix did" '[[ $(<"$R/$(strftime "%Y-%m-%d %H%M" $T) Mac slop report/mac-slop.html") == *"--fix: done"* ]]'
 
-# --- --fix again, with nothing in uv's cache open but its lock, and npm idle ---
+# --- --fix again, with nothing in uv's cache open but its lock, npm idle and pod working ---
 print -l $H/.cache/uv/.lock >$tmp/stubs/open
 : >$tmp/stubs/ps >$tmp/calls
+rm -f $tmp/stubs/pod.fails
 slop --fix
 check "--fix prunes uv's cache with --force while only its lock is held" 'called "uv cache prune --force"'
 check "--fix cleans npm's cache once npm is idle" 'called "npm cache clean --force"'
+check "a --fix that all goes well exits 0 and passes in job health" '(( st == 0 )) && jq -e .ok $health >/dev/null'
+
+# --- --fix fails closed: without lsof's answer or plutil, it touches no file or folder ---
+# Fresh slop for each kind of path --fix removes: node_modules, a job's temp, a worktree, DerivedData.
+fill $H/dev/oldjs2/node_modules/pkg/index.js 1100
+job ffff6666 done 40
+merged done2 && git -C $P push -q origin main && git -C $P worktree add -q $H/dev/wt-done2 done2
+fill $H/Library/Developer/Xcode/DerivedData/Old2-ghi/Build/x 100
+kept_all() {
+  [[ -d $H/dev/oldjs2/node_modules && -f $J/ffff6666/tmp/out.png && -d $H/dev/wt-done2 &&
+    -d $H/Library/Developer/Xcode/DerivedData/Old2-ghi ]]
+}
+bin_without $tmp/bin-nolsof lsof
+bin_without $tmp/bin-quietlsof lsof && stub $tmp/bin-quietlsof/lsof 'exit 0'
+bin_without $tmp/bin-badlsof lsof && stub $tmp/bin-badlsof/lsof 'print -r -- n/; exit 1'
+bin_without $tmp/bin-noplutil plutil
+for variant lack in nolsof "lsof unavailable" quietlsof "lsof unavailable" badlsof "lsof unavailable" noplutil "plutil unavailable"; do
+  SLOP_BIN=$tmp/bin-$variant slop --fix
+  check "$variant: --fix exits 1" '(( st == 1 ))'
+  check "$variant: --fix touches no file or folder" kept_all
+  for p in $H/dev/oldjs2/node_modules $J/ffff6666/tmp $H/dev/wt-done2 $H/Library/Developer/Xcode/DerivedData/Old2-ghi; do
+    said "$variant: --fix skips ${p:t}" "$p  (--fix: skipped, $lack)"
+  done
+  [[ $lack == lsof* ]] && said "$variant: --fix skips uv's cache" "$H/.cache/uv  (--fix: skipped, lsof unavailable)"
+  check "$variant: the run fails in job health" \
+    "jq -e '.ok == false and (.summary | startswith(\"--fix touched no file or folder: $lack\"))' \$health >/dev/null"
+done
+
+# --- --fix reads what is open again just before it acts, and never empties through a symlink ---
+# lsof's second answer has node_modules open; mid --fix, the job's temp becomes a link.
+print -l $H/.cache/uv/.lock >$tmp/stubs/open
+print -l $H/.cache/uv/.lock $H/dev/oldjs2/node_modules/pkg >$tmp/stubs/open.later
+rm -f $tmp/stubs/lsof.ran
+fill $H/precious/keep.bin 20
+print -rl -- "#!$zsh_bin -f" "rm -rf $J/ffff6666/tmp && ${commands[ln]:?} -s $H/precious $J/ffff6666/tmp" >$tmp/stubs/fix.hook
+chmod +x $tmp/stubs/fix.hook
+slop --fix
+rm -f $tmp/stubs/fix.hook $tmp/stubs/open.later
+check "--fix skips a path a process opened after the checks" \
+  '[[ -d $H/dev/oldjs2/node_modules && $(<$tmp/out) == *"$H/dev/oldjs2/node_modules  (--fix: skipped, a process has it open)"* ]]'
+check "--fix never empties a job's temp that became a symlink" \
+  '[[ -f $H/precious/keep.bin && $(<$tmp/out) == *"$J/ffff6666/tmp  (--fix: skipped, it is a symlink)"* ]]'
+check "with lsof and plutil answering, --fix acts again" \
+  '(( st == 0 )) && [[ ! -e $H/dev/wt-done2 && ! -e $H/Library/Developer/Xcode/DerivedData/Old2-ghi ]]'
 
 # --- A report folder macOS keeps this job out of ---
 mkdir -p $tmp/locked && chmod 500 $tmp/locked
 MAC_SLOP_REPORTS=$tmp/locked slop
 check "a report it can't write where Noah reads goes to the state folder" '[[ -s $tmp/state/reports/"$(strftime "%Y-%m-%d %H%M" $T) Mac slop report"/mac-slop.html ]]'
-check "and the run fails in job health, saying where it went" \
-  'jq -e ".ok == false and (.summary | startswith(\"the report could not be written in\"))" $health >/dev/null'
+check "and the run fails in job health, saying where it went, and exits 1" \
+  '(( st == 1 )) && jq -e ".ok == false and (.summary | startswith(\"the report could not be written in\"))" $health >/dev/null'
 
 slop --bogus
 check "an unknown option is a usage error" '(( st == 2 )) && [[ $(<$tmp/err) == usage:* ]]'

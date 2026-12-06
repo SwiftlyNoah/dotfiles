@@ -15,11 +15,15 @@
 #                    and local branches merged into main and idle for 14 days, and node_modules in
 #                    trees idle for 60 days
 #
-# --fix never acts in ~/coding/.swarm, ~/coding/.worktrees, ~/me, ~/medical, Appier's repos or
-# the live checkouts scheduled jobs run from, nor on a branch not fully merged, a tree with
-# uncommitted changes, or a path a process has open or a launch agent names. Every run leaves
-# its result in job health (home/lib/job-health.zsh): how much it found and how many findings
-# need Noah. It fails only when --fix fails or the report can't be written where Noah reads it.
+# --fix never acts in ~/coding/.swarm (and every ~/coding/.swarm* beside it), ~/coding/.worktrees,
+# ~/me, ~/medical, Appier's repos or the live checkouts scheduled jobs run from, nor on a branch
+# not fully merged, a tree with uncommitted changes, or a path a process has open or a launch
+# agent names. What is open comes from lsof, read again just before --fix acts, and what launch
+# agents name from plutil: without either, --fix touches no file or folder. Every run leaves its
+# result in job health (home/lib/job-health.zsh): how much it found and how many findings need
+# Noah. A run fails, in job health and with exit status 1, only when --fix fails, when --fix
+# can't tell what is open or what launch agents name, or when the report can't be written where
+# Noah reads it.
 #
 # Roots: everything under HOME, plus MAC_SLOP_CODE_ROOTS (where repos are, colon separated:
 # ~/coding:~/dev:~/github), MAC_SLOP_DOTFILES (~/.dotfiles), MAC_SLOP_REPORTS
@@ -61,18 +65,24 @@ readonly pool_prune=${MAC_SLOP_POOL_PRUNE:-$HOME/coding/claude-pool/scripts/prun
 # Repos whose files say which launch agents and apps belong on this Mac.
 readonly -a declaring=($dotfiles $dotfiles/local $HOME/coding/{noah-os,claude-pool,life-index}
   $HOME/coding/appier{,/admin,/site})
-# --fix never acts in these: other missions' and agents' work, private data, Appier, and the
-# live checkouts that scheduled jobs run from.
-typeset -a no_fix=($HOME/coding/{.swarm,.worktrees,appier,claude-pool,noah-os,noahbrauner,noah-apps,life-index}
+# --fix never acts in these: other missions' and agents' work (every ~/coding/.swarm*, as
+# never_fix says, and ~/coding/.worktrees), private data, Appier, and the live checkouts that
+# scheduled jobs run from.
+readonly coding=${${:-$HOME/coding}:A}
+typeset -a no_fix=($coding/{.worktrees,appier,claude-pool,noah-os,noahbrauner,noah-apps,life-index}
   $HOME/{me,medical} $HOME/.appier*(N) $dotfiles)
 readonly -a no_fix=(${no_fix:A})
 
+# Arithmetic never sees a string read from a path, a file, a plist or a tool: zsh evaluates a
+# value like a[$(cmd)] in (( )), so each one is checked with <-> first. A size is a whole number.
 typeset -a F_class F_tier F_kb F_what F_path F_rec F_fix F_done notes
 finding() { # class, tier (fix or noah), size in KB, what, path, recommendation, [--fix action and its arguments]
-  F_class+=("$1") F_tier+=("$2") F_kb+=("$3") F_what+=("$4") F_path+=("$5") F_rec+=("$6")
+  F_class+=("$1") F_tier+=("$2") F_kb+=("${${(M)3:#<->}:-0}") F_what+=("$4") F_path+=("$5") F_rec+=("$6")
   F_fix+=("${(j: :)${(@q)@[7,-1]}}") F_done+=('')
 }
 note() { notes+=("$1"); }
+integer failed=0
+fail() { failed=1; job_health_fail $1; } # the run fails: in job health, and it exits 1
 
 human() { # KB, in $REPLY
   if (( $1 >= 1048576 )); then REPLY=$(printf '%.1f GB' $(( $1 / 1048576.0 )))
@@ -83,10 +93,10 @@ human() { # KB, in $REPLY
 }
 kb_of() { # path: its size on disk in KB, in $REPLY
   REPLY=$(du -sk -- $1 2>/dev/null | awk 'NR == 1 { print $1 }')
-  REPLY=${REPLY:-0}
+  [[ $REPLY == <-> ]] || REPLY=0
 }
 count() { if (( $1 == 1 )); then REPLY="1 $2"; else REPLY="$1 $3"; fi; } # n, one, several
-older() { (( $1 < now - $2 * day )); } # epoch, days
+older() { [[ $1 == <-> ]] && (( $1 < now - $2 * day )); } # epoch (anything else isn't older), days
 days_since() { REPLY=$(( (now - $1) / day )); }
 # Nothing under path changed in that many days. With a third argument, git metadata and
 # dependency folders don't count. A tree find can't read all of counts as changed. find
@@ -108,14 +118,38 @@ untouched() { # path, days, [skip]
 }
 
 # Every file a process has open (working folders included), and every path a launch agent
-# names: --fix leaves both alone.
-open_paths=$'\n'$(lsof -w -Fn 2>/dev/null | sed -n 's/^n//p')$'\n'
-agent_paths=$'\n'
+# names: --fix leaves both alone. open_ok and agents_ok say whether lsof and plutil answered:
+# a list that is empty because its tool is missing or failed means nothing, so without them
+# --fix touches no file or folder (known says why).
+integer open_ok=0 agents_ok=0
+open_paths=$'\n' open_why= agent_paths=$'\n'
+snapshot_open() { # what is open now, in open_paths
+  local out
+  open_ok=0 open_paths=$'\n' open_why=
+  if (( ! $+commands[lsof] )); then open_why="lsof isn't on PATH"
+  elif ! out=$(lsof -w -Fn 2>/dev/null); then open_why="lsof failed"
+  else
+    local -a names=(${${(M)${(f)out}:#n?*}#n})
+    if (( $#names )); then open_ok=1 open_paths=$'\n'${(F)names}$'\n'
+    else open_why="lsof listed no open file"
+    fi
+  fi
+}
+snapshot_open
+(( open_ok )) || note "What processes have open was not read: $open_why. --fix touches no file or folder without it."
 procs=$(ps -axo uid=,command= 2>/dev/null | awk -v uid=$UID '$1 == uid { $1 = ""; print }')
 in_use() { [[ $open_paths == *$'\n'${1:A}(/*|)$'\n'* ]]; }
 named_by_agent() { [[ $agent_paths == *$'\n'${1:A}(/*|)$'\n'* ]]; }
+known() { # does --fix know what is open and what launch agents name? If not, $REPLY says which it lacks.
+  if (( ! open_ok )); then REPLY="lsof unavailable"
+  elif (( ! agents_ok )); then REPLY="plutil unavailable"
+  else return 0
+  fi
+  return 1
+}
 never_fix() {
   local p=${1:A} root
+  [[ $p == $coding/* && ${p#$coding/} == .swarm*(/*|) ]] && return 0
   for root in $no_fix; [[ $p == $root(/*|) ]] && return 0
   return 1
 }
@@ -138,9 +172,10 @@ check_launchd() {
   local -A ours
   local today=$(strftime '%m%d' $now)
   if (( ! $+commands[plutil] )); then
-    note "Launch agents were not checked: plutil isn't on PATH."
+    note "Launch agents were not checked: plutil isn't on PATH. --fix touches no file or folder without it."
     return
   fi
+  agents_ok=1
   for plist in $agents/*.plist(N); do
     if ! json=$(plutil -convert json -o - -- $plist 2>/dev/null); then
       finding launchd noah 0 "A plist launchd can't read" $plist "Fix it or delete it."
@@ -166,9 +201,10 @@ check_launchd() {
         local -a record=(${(f)"$(<$job)"})
         epoch=${${(M)record:#epoch=*}#epoch=} window=${${(M)record:#window=*}#window=}
       fi
+      [[ $window == <-> ]] || window=0 # no window, or not a number: expired a day past its time
       if [[ -e ${job:r}.running ]]; then
         :
-      elif [[ $epoch != <-> ]] || (( epoch + ${window:-0} + day < now )); then
+      elif [[ $epoch != <-> ]] || (( epoch + window + day < now )); then
         expired_once+=($label)
       fi
       continue
@@ -183,7 +219,8 @@ check_launchd() {
     if [[ -n $dates ]]; then
       local passed=1
       for md in ${=dates}; do
-        (( ${md%/*} * 100 + ${md#*/} >= 10#$today )) && passed=0
+        # A Month or Day that isn't a number is no date that has passed.
+        if [[ $md != <->/<-> ]] || (( ${md%/*} * 100 + ${md#*/} >= 10#$today )); then passed=0; fi
       done
       (( passed )) && finding launchd noah 0 "$label is pinned to ${dates// /, } (month/day), which has passed, and fires again every year" $plist \
         "If it was meant to run once, remove it: launchctl bootout gui/$UID/$label, then delete the plist. home/bin/once schedules one-time jobs that remove themselves."
@@ -218,7 +255,7 @@ check_launchd() {
     code=${${(M)${(f)info}:#$'\t'last exit code = *}#*= }
     signal=${${(M)${(f)info}:#$'\t'last terminating signal = *}#*= }
     props=${${(M)${(f)info}:#$'\t'properties = *}#*= }
-    if [[ $props == *keepalive* ]] && (( ${runs:-0} >= CRASH_LOOP_RUNS )) &&
+    if [[ $props == *keepalive* && $runs == <-> ]] && (( runs >= CRASH_LOOP_RUNS )) &&
       [[ -n $signal || ( -n $code && $code != 0 && $code != '(never exited)' ) ]]; then
       finding launchd noah 0 "$label is crash looping: $runs starts since it loaded, last exit ${signal:-$code}" ${where:-$label} \
         "Read its log and fix it, or stop it: launchctl bootout gui/$UID/$label."
@@ -260,11 +297,12 @@ check_logs() {
   for f in $HOME/Library/Logs/**/*.(log|out|err)(N.) $HOME/.local/state/**/*.(log|out|err)(N.) $HOME/.config/gcloud/logs/**/*.log(N.); do
     zstat -H stat_ -- $f 2>/dev/null || continue
     kb=$(( stat_[size] / 1024 ))
-    lines+=("$f"$'\t'"$kb"$'\t'"$now")
+    [[ $f == *[$'\t\n']* ]] || lines+=("$f"$'\t'"$kb"$'\t'"$now") # one line per log, three fields
     rate=0
     if [[ -n ${previous[$f]:-} ]]; then
       prev_kb=${previous[$f]% *} prev_at=${previous[$f]#* }
-      (( now - prev_at >= 3600 )) && rate=$(( (kb - prev_kb) * day / (now - prev_at) ))
+      [[ $prev_kb == <-> && $prev_at == <-> ]] && (( now - prev_at >= 3600 )) &&
+        rate=$(( (kb - prev_kb) * day / (now - prev_at) ))
     fi
     if (( kb > LOG_BIG_MB * 1024 && ${+rotated[$f]} )); then
       finding logs noah $kb "A job log over $LOG_BIG_MB MB, though mac-tidy rotates it" $f \
@@ -369,7 +407,12 @@ git_repo() { # the repo's top folder
   for line in ${(f)"$($g for-each-ref --merged=$base --format='%(refname:short)%09%(committerdate:unix)%09%(worktreepath)' refs/heads 2>/dev/null)"}; do
     IFS=$'\t' read -r b t wt <<<$line
     [[ $b == (${base#origin/}|main|master) || -n $wt ]] && continue
-    older $t $GIT_IDLE_DAYS && names+=($b)
+    # Idle by its tip's date and by when the branch last moved (the newest entry of its reflog,
+    # when it has one), so a branch just made at an old commit stays.
+    older $t $GIT_IDLE_DAYS || continue
+    t=$($g log -g -1 --date=unix --format=%gd refs/heads/$b -- 2>/dev/null)
+    t=${${t##*@\{}%\}}
+    [[ -z $t ]] || older $t $GIT_IDLE_DAYS && names+=($b)
   done
   (( $#names )) || return
   local list=${(j:, :)names[1,5]}
@@ -449,7 +492,7 @@ check_deps() {
   for d in ${(f)"$(find $code_roots -maxdepth 6 -name .git -prune -o \( -name node_modules -o -name Pods -o -name .venv \) -type d -print -prune 2>/dev/null)"}; do
     tree=$(git -C ${d:h} rev-parse --show-toplevel 2>/dev/null) || tree=${d:h}
     [[ -n ${idle[$tree]:-} ]] || { untouched $tree $DEPS_IDLE_DAYS skip && idle[$tree]=1 || idle[$tree]=0; }
-    (( idle[$tree] )) || continue
+    [[ ${idle[$tree]} == 1 ]] || continue # never (( idle[$tree] )): arithmetic expands the path again
     kb_of $d
     (( REPLY >= 1024 )) || continue
     local kb=$REPLY
@@ -506,6 +549,7 @@ check_caches() {
 check_claude() {
   local dir st at kb days v current link=$HOME/.local/bin/claude
   for dir in $HOME/.claude/jobs/*(N/); do
+    [[ -L $dir/tmp ]] && continue # what it points at isn't the job's
     [[ -d $dir/tmp && -r $dir/state.json ]] || continue
     kb_of $dir/tmp
     (( REPLY )) || continue
@@ -632,16 +676,19 @@ check_drift() {
   done
 }
 
-# --fix actions: 0 done, 2 skipped and 1 failed, with $REPLY saying why.
+# --fix actions: 0 done, 2 skipped and 1 failed, with $REPLY saying why. Each that removes a
+# path first checks it knows what is open and what launch agents name, then guards the path.
 fix_rm() {
-  guard $1 || return 2
+  known && guard $1 || return 2
   rm -rf -- $1 || { REPLY="rm failed"; return 1; }
 }
 fix_empty() {
-  guard $1 || return 2
+  [[ -L $1 ]] && { REPLY="it is a symlink"; return 2; } # never empty what a link points at
+  known && guard $1 || return 2
   rm -rf -- $1/*(DN) || { REPLY="rm failed"; return 1; }
 }
 fix_worktree() { # repo, worktree, branch, base
+  known || return 2
   never_fix $1 && { REPLY="it is in an excluded area"; return 2; }
   guard $2 || return 2
   git -C $1 merge-base --is-ancestor refs/heads/$3 $4 || { REPLY="$3 is not merged into $4"; return 2; }
@@ -677,6 +724,7 @@ fix_cache() { # name, folder
       if [[ ${UV_LINK_MODE:-} == symlink ]] || grep -Eqs '^[[:space:]]*link-mode[[:space:]]*=[[:space:]]*"symlink"' $HOME/.config/uv/uv.toml; then
         REPLY="uv is set to link environments into its cache"; return 2
       fi
+      (( open_ok )) || { REPLY="lsof unavailable"; return 2; }
       local -a held=(${${(M)${(f)open_paths}:#${2:A}/*}:#*.lock})
       (( $#held )) && { REPLY="a process has ${held[1]} open"; return 2; }
       uv cache prune --force >/dev/null 2>&1 || { REPLY="uv cache prune failed"; return 1; }
@@ -853,7 +901,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
       for note_ in $notes; { shown $note_; print -r -- "<li>$REPLY</li>"; }
       print -r -- '</ul></div></section>'
     fi
-    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names. Sizes are on disk; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
+    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm and every ~/coding/.swarm* beside it, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names, and it touches no file or folder when it cannot read what is open (lsof) or what launch agents name (plutil). Sizes are on disk; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
     print -r -- '</main>
 </body>
 </html>'
@@ -873,6 +921,12 @@ check_drift
 
 integer i st
 if (( fixing )); then
+  # What is open now, not when the checks began: a process may have opened a path since.
+  snapshot_open
+  if ! known; then
+    fail "--fix touched no file or folder: $REPLY${open_why:+ ($open_why)}" # open_why is empty when lsof answered
+    note "--fix touched no file or folder: $REPLY."
+  fi
   for (( i = 1; i <= $#F_tier; i++ )); do
     [[ $F_tier[i] == fix ]] || continue
     REPLY=
@@ -881,7 +935,7 @@ if (( fixing )); then
     case $st in
       0) F_done[i]=done ;;
       2) F_done[i]="skipped, $REPLY" ;;
-      *) F_done[i]="failed, $REPLY"; job_health_fail "--fix failed: $REPLY" ;;
+      *) F_done[i]="failed, $REPLY"; fail "--fix failed: $REPLY" ;;
     esac
   done
 fi
@@ -907,7 +961,7 @@ folder="$reports/$(strftime '%Y-%m-%d %H%M' $now) Mac slop report"
 if ! { mkdir -p $folder && write_report $folder/mac-slop.html; } 2>/dev/null; then
   folder="$state/reports/${folder:t}"
   mkdir -p $folder && write_report $folder/mac-slop.html
-  job_health_fail "the report could not be written in ${reports/#$HOME/\~}, so it is in ${folder/#$HOME/\~}"
+  fail "the report could not be written in ${reports/#$HOME/\~}, so it is in ${folder/#$HOME/\~}"
 fi
 typeset -a reports_kept=($reports/[0-9](#c4)-[0-9](#c2)-[0-9](#c2)\ [0-9](#c4)\ Mac\ slop\ report(N/))
 for old in ${reports_kept[1,-$(( KEEP_REPORTS + 1 ))]}; rm -rf -- $old
@@ -921,3 +975,4 @@ fi
 summary+=", $needs need Noah"
 print -r -- $summary
 job_health_note $summary
+exit $failed
