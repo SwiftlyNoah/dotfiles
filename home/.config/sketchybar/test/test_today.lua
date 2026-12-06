@@ -209,6 +209,8 @@ test("the alerts pill counts only those that ask me to act; notices follow in th
 
   W = load("notices", true)
   assert(not W.drawing("alerts"), "a pill for a notice alone")
+  W.fire("noah_privacy", { ON = "1", WHY = "" })
+  eq(table.concat(popup(W, "alerts"), "\n"), "1 notice, hidden while private", "no zero alerts")
 end)
 
 test("private: names never show, popups count, and the now popup says why first", function()
@@ -263,6 +265,7 @@ test("a today.json 3 hours old goes quiet and says how old in gold, a freshness.
   eq(color(W, "alerts"), L.c("gold"), "a warning, not an alert")
   eq(popup(W, "alerts")[1], "noah-os last ran 3h ago, so these may be old", "how old")
   eq(color(W, "alerts.row.2"), L.c("subtle"), "the old alerts, quieter")
+  eq(color(W, "alerts.row.3"), L.c("muted"), "and their fixes a step below them")
 end)
 
 test("freshness.json says the tick itself is old", function()

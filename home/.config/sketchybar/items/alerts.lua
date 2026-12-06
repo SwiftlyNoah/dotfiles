@@ -66,22 +66,25 @@ local function render()
                icon = { color = color }, label = { string = label, color = color } })
 
   if P.private() then
-    if #action + #notice > 0 then
-      add(count(#action, "open alert") .. (#notice > 0 and (" and " .. count(#notice, "notice")) or "")
-        .. ", hidden while private", L.c("subtle"))
-    end
+    local parts = {}
+    if #action > 0 then parts[#parts + 1] = count(#action, "open alert") end
+    if #notice > 0 then parts[#parts + 1] = count(#notice, "notice") end
+    if #parts > 0 then add(table.concat(parts, " and ") .. ", hidden while private", L.c("subtle")) end
   else
-    -- The alerts that need me, then the notices, quieter.
+    -- The alerts that need me, each a step above its fix and a step quieter while the scheduler is
+    -- stopped, then the notices, quietest.
     local list = {}
-    for _, a in ipairs(action) do list[#list + 1] = { a, stopped and L.c("subtle") or L.c("text") } end
-    for _, a in ipairs(notice) do list[#list + 1] = { a, L.c("muted") } end
+    for _, a in ipairs(action) do
+      list[#list + 1] = { a, stopped and "subtle" or "text", stopped and "muted" or "subtle" }
+    end
+    for _, a in ipairs(notice) do list[#list + 1] = { a, "muted", "muted" } end
     local shown = 0
     for i, item in ipairs(list) do
       local a = item[1]
       -- Room for this alert, its fix, and a last line for the rest if any are left.
       if #lines + (a.fix ~= "" and 2 or 1) + (i < #list and 1 or 0) > ROWS then break end
-      add(a.title, item[2])
-      if a.fix ~= "" then add(a.fix, L.c(a.notice and "muted" or "subtle"), true) end
+      add(a.title, L.c(item[2]))
+      if a.fix ~= "" then add(a.fix, L.c(item[3]), true) end
       shown = i
     end
     if shown < #list then add("+" .. (#list - shown) .. " more in the portal", L.c("subtle")) end
@@ -111,8 +114,7 @@ local function update()
           s.tick = age and age + (tonumber(f[3]) or 0) * 60
         elseif f[1] == "A" then
           -- Any severity but notice counts as one to act on, so a new one never hides an alert.
-          local notice = f[4] == "notice"
-          table.insert(notice and s.notice or s.action, { title = f[2], fix = f[3], notice = notice })
+          table.insert(f[4] == "notice" and s.notice or s.action, { title = f[2], fix = f[3] })
         end
       end
       state = s
