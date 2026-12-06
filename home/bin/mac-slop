@@ -75,7 +75,8 @@ note() { notes+=("$1"); }
 
 human() { # KB, in $REPLY
   if (( $1 >= 1048576 )); then REPLY=$(printf '%.1f GB' $(( $1 / 1048576.0 )))
-  elif (( $1 >= 1024 )); then REPLY=$(printf '%.0f MB' $(( $1 / 1024.0 )))
+  elif (( $1 >= 10240 )); then REPLY=$(printf '%.0f MB' $(( $1 / 1024.0 )))
+  elif (( $1 >= 1024 )); then REPLY=$(printf '%.1f MB' $(( $1 / 1024.0 )))
   else REPLY="$1 KB"
   fi
 }
@@ -446,7 +447,7 @@ check_caches() {
   local name dir kb cap
   typeset -A label=(uv "uv's cache" npm "npm's cache" puppeteer "Puppeteer's browsers"
     playwright "Playwright's browsers" huggingface "Hugging Face models" cocoapods "CocoaPods' cache"
-    swiftpm "SwiftPM's cache" homebrew "Homebrew's downloads" claude-pool-check "claude-pool's check builds")
+    swiftpm "SwiftPM's cache" homebrew "Homebrew's download cache" claude-pool-check "claude-pool's check cache")
   typeset -A tool=(uv "uv cache prune --force" npm "npm cache clean --force" cocoapods "pod cache clean --all"
     swiftpm "swift package purge-cache" homebrew "brew cleanup --prune=all"
     claude-pool-check "claude-pool's scripts/prune-check-cache")
@@ -474,7 +475,7 @@ check_caches() {
 
 # Claude Code: temp folders of jobs that finished over 30 days ago, and versions beyond the newest two.
 check_claude() {
-  local dir st at kb v current link=$HOME/.local/bin/claude
+  local dir st at kb days v current link=$HOME/.local/bin/claude
   for dir in $HOME/.claude/jobs/*(N/); do
     [[ -d $dir/tmp && -r $dir/state.json ]] || continue
     kb_of $dir/tmp
@@ -483,14 +484,15 @@ check_claude() {
     IFS=$'\x1f' read -r st at < <(jq -r '[.state // "", (.updatedAt // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch "" | tostring)] | join("\u001f")' $dir/state.json 2>/dev/null)
     [[ $at == <-> ]] && older $at $JOB_TEMP_DAYS || continue
     days_since $at
+    days=$REPLY
     if [[ $st != (done|stopped|failed|error|killed|canceled|cancelled|completed) ]]; then
-      finding agents noah $kb "Temp of a Claude job still $st, untouched for $REPLY days" $dir/tmp \
+      finding agents noah $kb "Temp of a Claude job still $st, untouched for $days days" $dir/tmp \
         "If the job is abandoned, stop it in Claude Code; --fix empties its temp once it has finished."
     elif guard $dir/tmp; then
-      finding agents fix $kb "Temp of a Claude job $st $REPLY days ago" $dir/tmp \
+      finding agents fix $kb "Temp of a Claude job $st $days days ago" $dir/tmp \
         "--fix empties it; the job's state and timeline stay." fix_empty $dir/tmp
     else
-      finding agents noah $kb "Temp of a Claude job $st $REPLY days ago, but $REPLY" $dir/tmp "Empty it once nothing uses it."
+      finding agents noah $kb "Temp of a Claude job $st $days days ago, but $REPLY" $dir/tmp "Empty it once nothing uses it."
     fi
   done
   [[ -L $link ]] && current=${link:A}
@@ -498,11 +500,12 @@ check_claude() {
   for v in ${versions[1,-$(( KEEP_CLAUDE_VERSIONS + 1 ))]}; do
     [[ ${v:A} == ${current:-} ]] && continue
     kb_of $v
+    kb=$REPLY
     if guard $v; then
-      finding agents fix $REPLY "Claude Code ${v:t}, older than the newest $KEEP_CLAUDE_VERSIONS" $v \
+      finding agents fix $kb "Claude Code ${v:t}, older than the newest $KEEP_CLAUDE_VERSIONS" $v \
         "--fix deletes it; Claude Code keeps the versions it runs." fix_rm $v
     else
-      finding agents noah $REPLY "Claude Code ${v:t}, older than the newest $KEEP_CLAUDE_VERSIONS, but $REPLY" $v \
+      finding agents noah $kb "Claude Code ${v:t}, older than the newest $KEEP_CLAUDE_VERSIONS, but $REPLY" $v \
         "Delete it once no session runs it."
     fi
   done
@@ -515,12 +518,14 @@ check_xcode() {
   for d in $HOME/Library/Developer/Xcode/DerivedData/*(N/); do
     untouched $d $DERIVED_DATA_DAYS || continue
     kb_of $d
+    kb=$REPLY
     if guard $d; then
-      finding xcode fix $REPLY "DerivedData not built in $DERIVED_DATA_DAYS days" $d "--fix deletes it; the next build makes it again." fix_rm $d
+      finding xcode fix $kb "DerivedData not built in $DERIVED_DATA_DAYS days" $d "--fix deletes it; the next build makes it again." fix_rm $d
     else
-      finding xcode noah $REPLY "DerivedData not built in $DERIVED_DATA_DAYS days, but $REPLY" $d "Delete it once nothing builds there."
+      finding xcode noah $kb "DerivedData not built in $DERIVED_DATA_DAYS days, but $REPLY" $d "Delete it once nothing builds there."
     fi
   done
+  kb=0
   (( $+commands[xcrun] )) || return
   local -a udids=(${(f)"$(xcrun simctl list devices unavailable -j 2>/dev/null | jq -r '.devices[][]?.udid')"})
   (( $#udids )) || return
@@ -673,6 +678,7 @@ fix_simulators() { xcrun simctl delete unavailable >/dev/null 2>&1 || { REPLY="s
 fix_once() { once reap >/dev/null 2>&1 || { REPLY="once reap failed"; return 1; }; }
 
 html() { REPLY=${${${${1//&/&amp;}//</&lt;}//>/&gt;}//\"/&quot;}; }
+shown() { html ${1//$HOME\//\~/}; } # as html, with the home folder as ~
 
 # The report: one self-contained page, light and dark.
 write_report() { # file; the totals are the run's
@@ -716,8 +722,9 @@ table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nu
 th, td { padding: 10px 18px; text-align: left; border-top: 1px solid var(--line); }
 thead th { border-top: 0; color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
 td.num, th.num { text-align: right; white-space: nowrap; }
-td.none { color: var(--muted); }
-tr.empty td { color: var(--muted); }
+tr.empty td, td.zero { color: var(--muted); }
+td a { color: inherit; font-weight: 600; text-decoration: none; }
+td a:hover { color: var(--bar); }
 h2 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0;
   padding: 14px 18px; font-size: 17px; border-bottom: 1px solid var(--line); }
 h2 small { color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -755,7 +762,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
     html "$when on ${HOST%%.*}. $mode_line."
     print -r -- "<p class=\"sub\">$REPLY</p>"
     print -r -- '<div class="stats">'
-    human $total; print -r -- "<div class=\"stat\"><b>$REPLY</b><span>found in all</span></div>"
+    human $total; print -r -- "<div class=\"stat\"><b>$REPLY</b><span>found</span></div>"
     if (( fixing )); then
       human $freed; print -r -- "<div class=\"stat\"><b>$REPLY</b><span>freed by --fix</span></div>"
     else
@@ -774,10 +781,12 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
         [[ $F_tier[i] == fix ]] && nfix+=1
       done
       human $kb
-      if (( n )); then
+      if (( n && kb )); then
         print -r -- "<tr><td><a href=\"#$c\">$title[$c]</a></td><td class=\"num\">$n</td><td class=\"num hide-narrow\">$nfix</td><td class=\"num\">$REPLY</td></tr>"
+      elif (( n )); then
+        print -r -- "<tr><td><a href=\"#$c\">$title[$c]</a></td><td class=\"num\">$n</td><td class=\"num hide-narrow\">$nfix</td><td class=\"num zero\">no space</td></tr>"
       else
-        print -r -- "<tr class=\"empty\"><td>$title[$c]</td><td class=\"num\">0</td><td class=\"num hide-narrow\">0</td><td class=\"num\">nothing found</td></tr>"
+        print -r -- "<tr class=\"empty\"><td>$title[$c]</td><td class=\"num\">0</td><td class=\"num hide-narrow\">0</td><td class=\"num\">none</td></tr>"
       fi
     done
     print -r -- '</tbody></table></div>'
@@ -786,12 +795,14 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
       n=0 kb=0
       for (( i = 1; i <= $#F_class; i++ )); do [[ $F_class[i] == $c ]] && n+=1 kb+=$F_kb[i]; done
       (( n )) || continue
-      human $kb
-      print -r -- "<section class=\"card\" id=\"$c\"><h2>$title[$c]<small>$n, $REPLY</small></h2>"
+      count $n finding findings
+      local head=$REPLY
+      (( kb )) && { human $kb; head+=", $REPLY"; }
+      print -r -- "<section class=\"card\" id=\"$c\"><h2>$title[$c]<small>$head</small></h2>"
       for i in $order; do
         [[ $F_class[i] == $c ]] || continue
         print -r -- '<div class="f">'
-        html $F_what[i]
+        shown $F_what[i]
         if [[ $F_tier[i] == fix ]]; then
           print -r -- "<div class=\"what\"><span class=\"tag fix\">--fix</span>$REPLY</div>"
         else
@@ -800,9 +811,9 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
         if (( F_kb[i] )); then human $F_kb[i]; print -r -- "<div class=\"size\">$REPLY</div>"
         else print -r -- '<div class="size zero">no space</div>'
         fi
-        html ${F_path[i]/#$HOME/\~}; print -r -- "<div class=\"path\">$REPLY</div>"
-        html $F_rec[i]; print -r -- "<div class=\"rec\">$REPLY</div>"
-        [[ -n $F_done[i] ]] && { html "--fix: $F_done[i]"; print -r -- "<div class=\"done\">$REPLY</div>"; }
+        shown $F_path[i]; print -r -- "<div class=\"path\">$REPLY</div>"
+        shown $F_rec[i]; print -r -- "<div class=\"rec\">$REPLY</div>"
+        [[ -n $F_done[i] ]] && { shown "--fix: $F_done[i]"; print -r -- "<div class=\"done\">$REPLY</div>"; }
         print -r -- '</div>'
       done
       print -r -- '</section>'
@@ -810,7 +821,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
 
     if (( $#notes )); then
       print -r -- '<section class="card"><h2>Not checked</h2><div class="notes"><ul>'
-      for note_ in $notes; { html $note_; print -r -- "<li>$REPLY</li>"; }
+      for note_ in $notes; { shown $note_; print -r -- "<li>$REPLY</li>"; }
       print -r -- '</ul></div></section>'
     fi
     print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names. Sizes are on disk; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
