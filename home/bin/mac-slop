@@ -1,0 +1,883 @@
+#!/bin/zsh
+# Looks for new kinds of slop on this Mac, beside mac-tidy, which removes a fixed list every
+# hour: launch agents that can't run or that nothing declares, logs that grow, finished git
+# worktrees and branches, dependencies in idle trees, caches over their cap, Claude Code and
+# Xcode leftovers, an old Trash and Downloads, and what drifts from the dotfiles. Each finding
+# has a size, a class and a one line recommendation. The weekly launchd job in home.nix runs
+# the report; --fix acts on the safe tier only.
+#
+#   mac-slop         report: one HTML page in ~/Documents/Claude/Mac/<YYYY-MM-DD HHMM> Mac slop
+#                    report/ (the newest 4 reports stay) and one line per finding on stdout
+#   mac-slop --fix   the report, after doing what it marks --fix: caches over their cap cleaned
+#                    by their own tools, Claude Code versions beyond the newest two, the temp
+#                    folders of Claude jobs finished over 30 days ago, DerivedData not built in 14
+#                    days, unavailable simulators, expired once jobs (once reap), clean worktrees
+#                    and local branches merged into main and idle for 14 days, and node_modules in
+#                    trees idle for 60 days
+#
+# --fix never acts in ~/coding/.swarm, ~/coding/.worktrees, ~/me, ~/medical, Appier's repos or
+# the live checkouts scheduled jobs run from, nor on a branch not fully merged, a tree with
+# uncommitted changes, or a path a process has open or a launch agent names. Every run leaves
+# its result in job health (home/lib/job-health.zsh): how much it found and how many findings
+# need Noah. It fails only when --fix fails or the report can't be written where Noah reads it.
+#
+# Roots: everything under HOME, plus MAC_SLOP_CODE_ROOTS (where repos are, colon separated:
+# ~/coding:~/dev:~/github), MAC_SLOP_DOTFILES (~/.dotfiles), MAC_SLOP_REPORTS
+# (~/Documents/Claude/Mac), MAC_SLOP_STATE (~/.local/state/mac-slop), MAC_SLOP_HM_AGENTS
+# (home-manager's current launch agents) and MAC_SLOP_POOL_PRUNE (claude-pool's
+# prune-check-cache). For tests: MAC_SLOP_PATH (the PATH it runs with), MAC_SLOP_NOW (its clock,
+# epoch seconds) and MAC_SLOP_CAP_MB (one cap for every cache).
+emulate -L zsh
+setopt no_unset pipe_fail extended_glob
+zmodload zsh/datetime
+zmodload -F zsh/stat b:zstat
+
+case ${1:-} in
+  '') fixing=0 ;;
+  --fix) fixing=1 ;;
+  *) print -u2 -- "usage: mac-slop [--fix]"; exit 2 ;;
+esac
+
+export PATH=${MAC_SLOP_PATH:-$HOME/.npm-global/bin:/etc/profiles/per-user/${USER:-}/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin}
+export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1
+source "${0:A:h:h}/lib/job-health.zsh"
+job_health_start mac-slop 10080 "$HOME/Library/Logs/mac-slop.log" # weekly, Sundays at 09:30 (home.nix)
+
+readonly LOG_BIG_MB=50 LOG_GROWTH_MB_PER_DAY=10 LOG_IDLE_DAYS=60 GIT_IDLE_DAYS=14 STASH_DAYS=30
+readonly DEPS_IDLE_DAYS=60 JOB_TEMP_DAYS=30 DERIVED_DATA_DAYS=14 TRASH_DAYS=30 DOWNLOADS_DAYS=60
+readonly KEEP_CLAUDE_VERSIONS=2 KEEP_REPORTS=4 CRASH_LOOP_RUNS=10
+# Each cache's cap in MB, and what cleans it.
+typeset -A cap_mb=(uv 3072 npm 2048 puppeteer 1024 playwright 1024 huggingface 5120 cocoapods 1024
+  swiftpm 1024 homebrew 2048 claude-pool-check 10240)
+
+readonly now=${MAC_SLOP_NOW:-$EPOCHSECONDS} day=86400
+readonly dotfiles=${MAC_SLOP_DOTFILES:-$HOME/.dotfiles}
+readonly -a code_roots=(${(s.:.)${MAC_SLOP_CODE_ROOTS:-$HOME/coding:$HOME/dev:$HOME/github}})
+readonly reports=${MAC_SLOP_REPORTS:-$HOME/Documents/Claude/Mac}
+readonly state=${MAC_SLOP_STATE:-$HOME/.local/state/mac-slop}
+readonly hm_agents=${MAC_SLOP_HM_AGENTS:-$HOME/.local/state/home-manager/gcroots/current-home/LaunchAgents}
+readonly pool_prune=${MAC_SLOP_POOL_PRUNE:-$HOME/coding/claude-pool/scripts/prune-check-cache}
+# Repos whose files say which launch agents and apps belong on this Mac.
+readonly -a declaring=($dotfiles $dotfiles/local $HOME/coding/{noah-os,claude-pool,life-index}
+  $HOME/coding/appier{,/admin,/site})
+# --fix never acts in these: other missions' and agents' work, private data, Appier, and the
+# live checkouts that scheduled jobs run from.
+typeset -a no_fix=($HOME/coding/{.swarm,.worktrees,appier,claude-pool,noah-os,noahbrauner,noah-apps,life-index}
+  $HOME/{me,medical} $HOME/.appier*(N) $dotfiles)
+readonly -a no_fix=(${no_fix:A})
+
+typeset -a F_class F_tier F_kb F_what F_path F_rec F_fix F_done notes
+finding() { # class, tier (fix or noah), size in KB, what, path, recommendation, [--fix action and its arguments]
+  F_class+=("$1") F_tier+=("$2") F_kb+=("$3") F_what+=("$4") F_path+=("$5") F_rec+=("$6")
+  F_fix+=("${(j: :)${(@q)@[7,-1]}}") F_done+=('')
+}
+note() { notes+=("$1"); }
+
+human() { # KB, in $REPLY
+  if (( $1 >= 1048576 )); then REPLY=$(printf '%.1f GB' $(( $1 / 1048576.0 )))
+  elif (( $1 >= 1024 )); then REPLY=$(printf '%.0f MB' $(( $1 / 1024.0 )))
+  else REPLY="$1 KB"
+  fi
+}
+kb_of() { # path: its size on disk in KB, in $REPLY
+  REPLY=$(du -sk -- $1 2>/dev/null | awk 'NR == 1 { print $1 }')
+  REPLY=${REPLY:-0}
+}
+count() { if (( $1 == 1 )); then REPLY="1 $2"; else REPLY="$1 $3"; fi; } # n, one, several
+older() { (( $1 < now - $2 * day )); } # epoch, days
+days_since() { REPLY=$(( (now - $1) / day )); }
+# Nothing under path changed in that many days. With a third argument, git metadata and
+# dependency folders don't count. A tree find can't read all of counts as changed.
+untouched() { # path, days, [skip]
+  local ref=$state/.refs/$2 found
+  if [[ ! -e $ref ]]; then
+    mkdir -p ${ref:h} && touch -t $(strftime '%Y%m%d%H%M.%S' $(( now - $2 * day ))) $ref || return 1
+  fi
+  if [[ -n ${3:-} ]]; then
+    found=$(find $1 \( -name .git -o -name node_modules -o -name Pods -o -name .venv -o -name venv \) -prune \
+      -o -newer $ref -print -quit 2>/dev/null) || return 1
+  else
+    found=$(find $1 -newer $ref -print -quit 2>/dev/null) || return 1
+  fi
+  [[ -z $found ]]
+}
+
+# Every file a process has open (working folders included), and every path a launch agent
+# names: --fix leaves both alone.
+open_paths=$'\n'$(lsof -w -Fn 2>/dev/null | sed -n 's/^n//p')$'\n'
+agent_paths=$'\n'
+procs=$(ps -axo uid=,command= 2>/dev/null | awk -v uid=$UID '$1 == uid { $1 = ""; print }')
+in_use() { [[ $open_paths == *$'\n'${1:A}(/*|)$'\n'* ]]; }
+named_by_agent() { [[ $agent_paths == *$'\n'${1:A}(/*|)$'\n'* ]]; }
+never_fix() {
+  local p=${1:A} root
+  for root in $no_fix; [[ $p == $root(/*|) ]] && return 0
+  return 1
+}
+running() { print -r -- $procs | grep -Eq "(^|[ /])($1)( |\$)"; } # one of these programs runs
+# May --fix act on this path? If not, $REPLY says why.
+guard() {
+  if never_fix $1; then REPLY="it is in an excluded area"
+  elif in_use $1; then REPLY="a process has it open"
+  elif named_by_agent $1; then REPLY="a launch agent names it"
+  else return 0
+  fi
+  return 1
+}
+
+# Launch agents: a program or folder that is gone, a Month and Day that has passed (launchd
+# fires it again every year), a label no repo declares, a job that keeps crashing.
+check_launchd() {
+  local agents=$HOME/Library/LaunchAgents plist json label exe script dir dates md p where info runs code signal props gone
+  local -a missing paths once_jobs
+  local -A ours
+  local today=$(strftime '%m%d' $now)
+  if (( ! $+commands[plutil] )); then
+    note "Launch agents were not checked: plutil isn't on PATH."
+    return
+  fi
+  for plist in $agents/*.plist(N); do
+    if ! json=$(plutil -convert json -o - -- $plist 2>/dev/null); then
+      finding launchd noah 0 "A plist launchd can't read" $plist "Fix it or delete it."
+      continue
+    fi
+    label=$(jq -r '.Label // empty' <<<$json)
+    [[ -n $label ]] || continue # an empty placeholder, as Google's updater leaves
+    ours[$label]=$plist
+    IFS=$'\x1f' read -r exe script dir dates < <(jq -r '(.Program // .ProgramArguments[0]? // "") as $exe
+      | [$exe,
+         (if ($exe | test("/(ba|z|da|k)?sh$|/node$|/python[0-9.]*$|/ruby$|/perl$|/osascript$"))
+          then (.ProgramArguments[1]? // "" | select(startswith("/")) // "") else "" end),
+         (.WorkingDirectory // ""),
+         ([.StartCalendarInterval | if type == "array" then .[] elif type == "object" then . else empty end
+           | select(.Month != null) | "\(.Month)/\(.Day // 1)"] | join(" "))] | join("\u001f")' <<<$json)
+    paths=(${(f)"$(jq -r '[.Program, .WorkingDirectory, (.ProgramArguments // [])[]] | .[] | strings | select(startswith("/"))' <<<$json)"})
+    for p in $paths; agent_paths+=${p:A}$'\n'
+    if [[ $label == com.noahbrauner.once.* ]]; then once_jobs+=($label); continue; fi
+
+    missing=()
+    for p in $exe $script; [[ $p == /* && ! -e $p ]] && missing+=($p)
+    [[ -n $dir && ! -d $dir ]] && missing+=($dir)
+    (( $#missing )) && finding launchd noah 0 "$label can't run: ${(j:, :)missing} is gone" $plist \
+      "Reinstall it from the repo that made it, or remove it: launchctl bootout gui/$UID/$label, then delete the plist."
+
+    if [[ -n $dates ]]; then
+      local passed=1
+      for md in ${=dates}; do
+        (( ${md%/*} * 100 + ${md#*/} >= 10#$today )) && passed=0
+      done
+      (( passed )) && finding launchd noah 0 "$label is pinned to ${dates// /, } (month/day), which has passed, and fires again every year" $plist \
+        "If it was meant to run once, remove it: launchctl bootout gui/$UID/$label, then delete the plist. home/bin/once schedules one-time jobs that remove themselves."
+    fi
+
+    if (( ! $#missing )) && [[ $exe != *.app/* && $exe != $HOME/Library/Application\ Support/* ]] &&
+      ! declared $label $exe $script; then
+      finding launchd noah 0 "$label: no repo declares it" $plist \
+        "Find what installed it (it runs ${exe:-nothing}); if nothing needs it, launchctl bootout gui/$UID/$label and delete the plist."
+    fi
+  done
+
+  if (( $#once_jobs )); then
+    count $#once_jobs "one-time job" "one-time jobs"
+    if (( $+commands[once] )); then
+      finding launchd fix 0 "$REPLY from home/bin/once" $agents \
+        "--fix runs once reap, which removes each a day past its window." fix_once
+    else
+      finding launchd noah 0 "$REPLY from home/bin/once, which isn't on PATH" $agents \
+        "Install the dotfiles' once (a rebuild), so its hourly reap removes them when they expire."
+    fi
+  fi
+
+  # Loaded jobs: one that keeps crashing, and one loaded from outside LaunchAgents that no repo declares.
+  for label in ${(f)"$(launchctl list 2>/dev/null | awk 'NR > 1 { print $3 }')"}; do
+    [[ $label == (com.apple.*|application.*) ]] && continue
+    info=$(launchctl print gui/$UID/$label 2>/dev/null) || continue
+    where=${${(M)${(f)info}:#$'\t'path = *}#*= }
+    # macOS's own jobs, and an app's (an app registers its helpers itself: "submitted by smd").
+    [[ $where == /System/* || $where == '('* ]] && continue
+    runs=${${(M)${(f)info}:#$'\t'runs = *}#*= }
+    code=${${(M)${(f)info}:#$'\t'last exit code = *}#*= }
+    signal=${${(M)${(f)info}:#$'\t'last terminating signal = *}#*= }
+    props=${${(M)${(f)info}:#$'\t'properties = *}#*= }
+    if [[ $props == *keepalive* ]] && (( ${runs:-0} >= CRASH_LOOP_RUNS )) &&
+      [[ -n $signal || ( -n $code && $code != 0 && $code != '(never exited)' ) ]]; then
+      finding launchd noah 0 "$label is crash looping: $runs starts since it loaded, last exit ${signal:-$code}" ${where:-$label} \
+        "Read its log and fix it, or stop it: launchctl bootout gui/$UID/$label."
+    fi
+    [[ -n ${ours[$label]:-} || -z $where || $where == /Library/* ]] && continue
+    exe=${${(M)${(f)info}:#$'\t'program = *}#*= }
+    agent_paths+=${exe:A}$'\n'
+    declared $label $exe && continue
+    [[ -e $where ]] && gone= || gone=" (that plist is gone)"
+    finding launchd noah 0 "$label is loaded from $where, which no repo declares$gone" $where \
+      "If nothing needs it: launchctl bootout gui/$UID/$label."
+  done
+}
+
+# A launch agent is declared when home-manager's current generation has it, a declaring repo
+# names its label, or its program is a file a git repo tracks.
+declared() { # label, program paths...
+  local label=$1 repo p
+  shift
+  if [[ $label == org.nix-community.home.* ]]; then
+    [[ -e $hm_agents/$label.plist ]]
+    return
+  fi
+  for repo in $declaring; [[ -d $repo ]] && git -C $repo grep -q -F -e $label 2>/dev/null && return 0
+  for p; [[ $p == /* && -f $p ]] && git -C ${p:h} ls-files --error-unmatch -- ${p:t} >/dev/null 2>&1 && return 0
+  return 1
+}
+
+# Logs: over 50 MB, growing over 10 MB a day since the last run, untouched for 60 days, and
+# studio-migrate's leftovers.
+check_logs() {
+  local sizes=$state/log-sizes.tsv f kb at prev_kb prev_at rate dir
+  local -A previous idle_kb idle_n stat_
+  local -a lines
+  [[ -r $sizes ]] && while IFS=$'\t' read -r f kb at; do previous[$f]="$kb $at"; done <$sizes
+  for f in $HOME/Library/Logs/**/*.(log|out|err)(N.) $HOME/.local/state/**/*.(log|out|err)(N.) $HOME/.config/gcloud/logs/**/*.log(N.); do
+    zstat -H stat_ -- $f 2>/dev/null || continue
+    kb=$(( stat_[size] / 1024 ))
+    lines+=("$f"$'\t'"$kb"$'\t'"$now")
+    if (( kb > LOG_BIG_MB * 1024 )); then
+      finding logs noah $kb "A log over $LOG_BIG_MB MB" $f \
+        "Read its last lines (a log this size usually repeats one error), fix what writes it, then empty it: : >'$f'."
+    elif [[ -n ${previous[$f]:-} ]]; then
+      prev_kb=${previous[$f]% *} prev_at=${previous[$f]#* }
+      if (( now - prev_at >= 3600 )); then
+        rate=$(( (kb - prev_kb) * day / (now - prev_at) ))
+        human $rate
+        (( rate > LOG_GROWTH_MB_PER_DAY * 1024 )) && finding logs noah $kb "A log growing $REPLY a day" $f \
+          "Find what writes it so fast and quiet it, or rotate the log."
+      fi
+    fi
+    if older $stat_[mtime] $LOG_IDLE_DAYS; then
+      idle_kb[${f:h}]=$(( ${idle_kb[${f:h}]:-0} + kb )) idle_n[${f:h}]=$(( ${idle_n[${f:h}]:-0} + 1 ))
+    fi
+  done
+  for dir in ${(k)idle_kb}; do
+    count $idle_n[$dir] log logs
+    finding logs noah $idle_kb[$dir] "$REPLY untouched for $LOG_IDLE_DAYS days" $dir \
+      "Delete them: nothing has written to them in two months."
+  done
+  dir=$HOME/.local/state/studio-migrate
+  if [[ -d $dir ]]; then
+    kb_of $dir
+    (( REPLY )) && finding logs noah $REPLY "studio-migrate's leftover state and logs" $dir \
+      "Delete the folder if the migration it records is finished."
+  fi
+  mkdir -p $state && print -rl -- $lines >$state/log-sizes.tsv.$$ && mv -f $state/log-sizes.tsv.$$ $sizes
+}
+
+# Git: worktrees and local branches merged into main, worktrees whose folder is gone, old
+# stashes, uncommitted work left alone for two weeks, and repos with no remote.
+check_git() {
+  local g
+  local -a no_remote dirty
+  for g in ${(f)"$(find $code_roots -maxdepth 5 \( -name node_modules -o -name .venv -o -name Pods -o -name DerivedData -o -name .build \) -prune \
+    -o -name .git -type d -print -prune 2>/dev/null)"}; do
+    git_repo ${g:h}
+  done
+  # ~/me's repos: only whether a remote holds them, which reads none of their files.
+  for g in $HOME/me/.git(N/) $HOME/me/*/.git(N/) $HOME/me/*/*/.git(N/); do
+    [[ -n $(git -C ${g:h} remote 2>/dev/null) ]] || no_remote+=(${g:h})
+  done
+  grouped "repo with no remote" "repos with no remote" \
+    "Push it to a private remote, or make sure an off-disk backup holds it." $no_remote
+  grouped "repo with uncommitted changes untouched for $GIT_IDLE_DAYS days" "repos with uncommitted changes untouched for $GIT_IDLE_DAYS days" \
+    "Commit, stash or discard them: abandoned work is easy to lose." $dirty
+}
+
+# One finding per folder for repos that share one, so a folder of old projects reads as one line.
+grouped() { # what for one, what for several, recommendation, repos...
+  local one=$1 several=$2 rec=$3 p dir list
+  local -A names
+  shift 3
+  for p; names[${p:h}]+=${p:t}$'\n'
+  for dir in ${(ko)names}; do
+    local -a repos=(${(f)names[$dir]})
+    if (( $#repos == 1 )); then
+      finding git noah 0 "A $one" $dir/$repos[1] $rec
+    else
+      list=${(j:, :)repos[1,8]}
+      (( $#repos > 8 )) && list+=" and $(( $#repos - 8 )) more"
+      finding git noah 0 "$#repos $several: $list" $dir $rec
+    fi
+  done
+}
+
+git_repo() { # the repo's top folder
+  local top=$1 base= b line wt= br= gone= locked= first=1 t
+  integer n=0
+  local -a g=(git --no-optional-locks -C $1) names stamps
+  [[ -n $($g remote 2>/dev/null) ]] || no_remote+=($top)
+  base=$($g symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)
+  [[ -n $base ]] || for b in main master; $g show-ref -q --verify refs/heads/$b && { base=$b; break; }
+
+  stamps=(${(f)"$($g log -g --format=%ct refs/stash 2>/dev/null)"})
+  for t in $stamps; older $t $STASH_DAYS && n+=1
+  if (( n )); then
+    count $n stash stashes
+    finding git noah 0 "$REPLY older than $STASH_DAYS days" $top "Look through them (git stash list), then apply or drop them."
+  fi
+
+  for line in "${(@f)$($g worktree list --porcelain 2>/dev/null)}" ''; do
+    case $line in
+      'worktree '*) wt=${line#worktree } ;;
+      'branch '*) br=${line#branch refs/heads/} ;;
+      prunable*) gone=1 ;;
+      locked*) locked=1 ;;
+      '')
+        if [[ -n $wt ]]; then
+          if (( first )); then dirty_idle $wt; else git_worktree $top $wt "$br" "$base" "$gone" "$locked"; fi
+          first=0
+        fi
+        wt= br= gone= locked=
+        ;;
+    esac
+  done
+
+  [[ -n $base ]] || return
+  for line in ${(f)"$($g for-each-ref --merged=$base --format='%(refname:short)%09%(committerdate:unix)%09%(worktreepath)' refs/heads 2>/dev/null)"}; do
+    IFS=$'\t' read -r b t wt <<<$line
+    [[ $b == (${base#origin/}|main|master) || -n $wt ]] && continue
+    older $t $GIT_IDLE_DAYS && names+=($b)
+  done
+  (( $#names )) || return
+  local list=${(j:, :)names[1,5]}
+  (( $#names > 5 )) && list+=" and $(( $#names - 5 )) more"
+  count $#names "local branch" "local branches"
+  if never_fix $top; then
+    finding git noah 0 "$REPLY merged into $base, idle $GIT_IDLE_DAYS days: $list" $top \
+      "Delete them (git branch -d); their commits stay in $base. --fix leaves this repo alone."
+  else
+    finding git fix 0 "$REPLY merged into $base, idle $GIT_IDLE_DAYS days: $list" $top \
+      "--fix deletes them; their commits stay in $base." fix_branches $top $base $names
+  fi
+}
+
+git_worktree() { # repo, worktree, branch, base, gone, locked
+  local top=$1 wt=$2 br=$3 base=$4 why=
+  if [[ -n $5 || ! -d $wt ]]; then
+    finding git noah 0 "A worktree whose folder is gone (${br:-detached})" $wt "git -C '$top' worktree prune clears its entry."
+    return
+  fi
+  if [[ -z $br || -z $base ]] || ! git -C $top merge-base --is-ancestor refs/heads/$br $base 2>/dev/null; then
+    dirty_idle $wt
+    return
+  fi
+  untouched $wt $GIT_IDLE_DAYS || return # merged, but still in use
+  kb_of $wt
+  local kb=$REPLY
+  if ! clean_tree $wt; then why=$REPLY
+  elif [[ -n $6 ]]; then why="it is locked"
+  elif never_fix $top; then why="--fix leaves this repo alone"
+  elif ! guard $wt; then why=$REPLY
+  fi
+  if [[ -z $why ]]; then
+    finding git fix $kb "Worktree of $br, merged into $base and idle $GIT_IDLE_DAYS days" $wt \
+      "--fix removes it (git worktree remove) and deletes its branch." fix_worktree $top $wt $br $base
+  else
+    finding git noah $kb "Worktree of $br, merged into $base and idle $GIT_IDLE_DAYS days, but $why" $wt \
+      "Remove it once nothing in it is needed: git -C '$top' worktree remove '$wt'."
+  fi
+}
+
+# No uncommitted change but Finder's .DS_Store files, and nothing ignored but build output and
+# dependencies (an ignored .env or data folder would go with the worktree). If not, $REPLY says
+# why. Finder's files are in $reply, for --fix to delete before git removes the worktree.
+clean_tree() {
+  local -a lines=(${(0)"$(git --no-optional-locks -C $1 status --porcelain=v1 -z --ignored=matching --no-renames 2>/dev/null)"})
+  local line p
+  reply=()
+  for line in $lines; do
+    p=${${line[4,-1]}%/}
+    if [[ ${p:t} == .DS_Store && $line == '?? '* ]]; then reply+=($1/$p); continue; fi
+    if [[ $line != '!! '* ]]; then REPLY="it has uncommitted changes"; return 1; fi
+    [[ ${p:t} == (node_modules|.venv|venv|__pycache__|dist|build|.build|.next|.astro|.turbo|.cache|coverage|DerivedData|Pods|.pytest_cache|.mypy_cache|.ruff_cache|.DS_Store|*.pyc) ]] ||
+      { REPLY="it holds ignored files ($p)"; return 1; }
+  done
+}
+
+dirty_idle() { # worktree: uncommitted changes (Finder's .DS_Store aside) nobody touched for two weeks
+  local wt=$1 at entry p
+  local -a entries=(${(0)"$(git --no-optional-locks -C $wt status --porcelain=v1 -z --no-renames 2>/dev/null)"})
+  entries=(${entries:#?? (*/|).DS_Store})
+  (( $#entries )) || return
+  at=$(git -C $wt log -1 --format=%ct 2>/dev/null)
+  [[ -n $at ]] && ! older $at $GIT_IDLE_DAYS && return
+  for entry in ${entries[1,200]}; do
+    p=$wt/${entry[4,-1]}
+    [[ -e $p ]] && ! untouched $p $GIT_IDLE_DAYS && return
+  done
+  dirty+=($wt)
+}
+
+# node_modules, Pods and virtual environments in trees nobody touched for 60 days. A tree is
+# the git worktree holding the folder, or its parent outside git.
+check_deps() {
+  local d tree why
+  local -A idle
+  for d in ${(f)"$(find $code_roots -maxdepth 6 -name .git -prune -o \( -name node_modules -o -name Pods -o -name .venv \) -type d -print -prune 2>/dev/null)"}; do
+    tree=$(git -C ${d:h} rev-parse --show-toplevel 2>/dev/null) || tree=${d:h}
+    [[ -n ${idle[$tree]:-} ]] || { untouched $tree $DEPS_IDLE_DAYS skip && idle[$tree]=1 || idle[$tree]=0; }
+    (( idle[$tree] )) || continue
+    kb_of $d
+    (( REPLY >= 1024 )) || continue
+    local kb=$REPLY
+    case ${d:t} in
+      node_modules)
+        if guard $d && guard $tree; then
+          finding deps fix $kb "node_modules in a tree idle for $DEPS_IDLE_DAYS days" $d \
+            "--fix deletes it; npm install brings it back." fix_rm $d
+        else
+          finding deps noah $kb "node_modules in a tree idle for $DEPS_IDLE_DAYS days, but $REPLY" $d \
+            "Delete it if the project is done; npm install brings it back."
+        fi
+        ;;
+      Pods) finding deps noah $kb "Pods in a tree idle for $DEPS_IDLE_DAYS days" $d "Delete it if the project is done; pod install brings it back." ;;
+      *) finding deps noah $kb "A Python environment in a tree idle for $DEPS_IDLE_DAYS days" $d "Delete it if the project is done; uv sync brings it back." ;;
+    esac
+  done
+}
+
+# Caches over their cap. --fix cleans each with its own tool; three have none that runs unattended.
+check_caches() {
+  local name dir kb cap
+  typeset -A label=(uv "uv's cache" npm "npm's cache" puppeteer "Puppeteer's browsers"
+    playwright "Playwright's browsers" huggingface "Hugging Face models" cocoapods "CocoaPods' cache"
+    swiftpm "SwiftPM's cache" homebrew "Homebrew's downloads" claude-pool-check "claude-pool's check builds")
+  typeset -A tool=(uv "uv cache prune --force" npm "npm cache clean --force" cocoapods "pod cache clean --all"
+    swiftpm "swift package purge-cache" homebrew "brew cleanup --prune=all"
+    claude-pool-check "claude-pool's scripts/prune-check-cache")
+  typeset -A advice=(
+    puppeteer "Delete the browser builds no project pins (npx @puppeteer/browsers clear removes them all; Puppeteer downloads what it needs again)."
+    playwright "npx playwright uninstall --all removes them; npx playwright install brings back what a project pins."
+    huggingface "Delete the models no project uses (huggingface-cli delete-cache lists them).")
+  for name dir in uv $HOME/.cache/uv npm $HOME/.npm/_cacache puppeteer $HOME/.cache/puppeteer \
+    playwright $HOME/Library/Caches/ms-playwright huggingface $HOME/.cache/huggingface \
+    cocoapods $HOME/Library/Caches/CocoaPods swiftpm $HOME/Library/Caches/org.swift.swiftpm \
+    homebrew $HOME/Library/Caches/Homebrew claude-pool-check $HOME/.cache/claude-pool-check; do
+    [[ -d $dir ]] || continue
+    kb_of $dir
+    kb=$REPLY cap=$(( ${MAC_SLOP_CAP_MB:-$cap_mb[$name]} * 1024 ))
+    (( kb > cap )) || continue
+    human $cap
+    if [[ -n ${tool[$name]:-} ]]; then
+      finding caches fix $kb "$label[$name] is over its $REPLY cap" $dir \
+        "--fix runs $tool[$name], which removes only what nothing uses, so it frees part of this." fix_cache $name $dir
+    else
+      finding caches noah $kb "$label[$name] are over their $REPLY cap" $dir $advice[$name]
+    fi
+  done
+}
+
+# Claude Code: temp folders of jobs that finished over 30 days ago, and versions beyond the newest two.
+check_claude() {
+  local dir st at kb v current link=$HOME/.local/bin/claude
+  for dir in $HOME/.claude/jobs/*(N/); do
+    [[ -d $dir/tmp && -r $dir/state.json ]] || continue
+    kb_of $dir/tmp
+    (( REPLY )) || continue
+    kb=$REPLY
+    IFS=$'\x1f' read -r st at < <(jq -r '[.state // "", (.updatedAt // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch "" | tostring)] | join("\u001f")' $dir/state.json 2>/dev/null)
+    [[ $at == <-> ]] && older $at $JOB_TEMP_DAYS || continue
+    days_since $at
+    if [[ $st != (done|stopped|failed|error|killed|canceled|cancelled|completed) ]]; then
+      finding agents noah $kb "Temp of a Claude job still $st, untouched for $REPLY days" $dir/tmp \
+        "If the job is abandoned, stop it in Claude Code; --fix empties its temp once it has finished."
+    elif guard $dir/tmp; then
+      finding agents fix $kb "Temp of a Claude job $st $REPLY days ago" $dir/tmp \
+        "--fix empties it; the job's state and timeline stay." fix_empty $dir/tmp
+    else
+      finding agents noah $kb "Temp of a Claude job $st $REPLY days ago, but $REPLY" $dir/tmp "Empty it once nothing uses it."
+    fi
+  done
+  [[ -L $link ]] && current=${link:A}
+  local -a versions=($HOME/.local/share/claude/versions/*(Nn))
+  for v in ${versions[1,-$(( KEEP_CLAUDE_VERSIONS + 1 ))]}; do
+    [[ ${v:A} == ${current:-} ]] && continue
+    kb_of $v
+    if guard $v; then
+      finding agents fix $REPLY "Claude Code ${v:t}, older than the newest $KEEP_CLAUDE_VERSIONS" $v \
+        "--fix deletes it; Claude Code keeps the versions it runs." fix_rm $v
+    else
+      finding agents noah $REPLY "Claude Code ${v:t}, older than the newest $KEEP_CLAUDE_VERSIONS, but $REPLY" $v \
+        "Delete it once no session runs it."
+    fi
+  done
+}
+
+# Xcode: DerivedData not built in 14 days, and simulators whose iOS is no longer installed.
+check_xcode() {
+  local d udid
+  integer kb=0
+  for d in $HOME/Library/Developer/Xcode/DerivedData/*(N/); do
+    untouched $d $DERIVED_DATA_DAYS || continue
+    kb_of $d
+    if guard $d; then
+      finding xcode fix $REPLY "DerivedData not built in $DERIVED_DATA_DAYS days" $d "--fix deletes it; the next build makes it again." fix_rm $d
+    else
+      finding xcode noah $REPLY "DerivedData not built in $DERIVED_DATA_DAYS days, but $REPLY" $d "Delete it once nothing builds there."
+    fi
+  done
+  (( $+commands[xcrun] )) || return
+  local -a udids=(${(f)"$(xcrun simctl list devices unavailable -j 2>/dev/null | jq -r '.devices[][]?.udid')"})
+  (( $#udids )) || return
+  for udid in $udids; do kb_of $HOME/Library/Developer/CoreSimulator/Devices/$udid; kb+=$REPLY; done
+  count $#udids "unavailable simulator" "unavailable simulators"
+  finding xcode fix $kb "$REPLY: their OS is no longer installed" $HOME/Library/Developer/CoreSimulator/Devices \
+    "--fix runs xcrun simctl delete unavailable." fix_simulators
+}
+
+# The Trash (by when things went in) and Downloads (by when they last changed). Report only.
+check_disk() {
+  local dir days field item
+  integer n kb
+  local -a t
+  for dir days field in $HOME/.Trash $TRASH_DAYS ctime $HOME/Downloads $DOWNLOADS_DAYS mtime; do
+    [[ -d $dir ]] || continue
+    if ! ls -A $dir >/dev/null 2>&1; then
+      note "${dir/#$HOME/~} was not checked: this process may not read it (Full Disk Access)."
+      continue
+    fi
+    n=0 kb=0
+    for item in $dir/*(DN); do
+      [[ ${item:t} == (.DS_Store|.localized) ]] && continue
+      zstat -A t +$field -- $item 2>/dev/null && older $t[1] $days || continue
+      kb_of $item
+      n+=1 kb+=$REPLY
+    done
+    (( n )) || continue
+    count $n item items
+    if [[ ${dir:t} == .Trash ]]; then
+      finding disk noah $kb "$REPLY in the Trash for over $days days" $dir "Empty the Trash once nothing in it is needed."
+    else
+      finding disk noah $kb "$REPLY in Downloads untouched for $days days" $dir "Move what you want to keep into Documents and delete the rest."
+    fi
+  done
+}
+
+# Drift: Homebrew packages configuration.nix doesn't list (the next rebuild removes them), npm
+# globals mac-update doesn't list, and apps in ~/Applications nothing declares.
+check_drift() {
+  local conf=$dotfiles/configuration.nix f out name app repo
+  local -a want_brews want_casks want_npm
+  if (( $+commands[brew] )) && [[ -r $conf ]]; then
+    for f in ${(f)"$(awk '/^[[:space:]]*brews = \[/ { s = "brew" } /^[[:space:]]*casks = \[/ { s = "cask" }
+      s && /^[[:space:]]*"/ { match($0, /"[^"]+"/); print s, substr($0, RSTART + 1, RLENGTH - 2) }
+      s == "cask" && /^[[:space:]]*\];/ { s = "" }' $conf)"}; do
+      [[ $f == brew\ * ]] && want_brews+=(${${f#brew }:t}) || want_casks+=(${f#cask })
+    done
+    if out=$(brew leaves --installed-on-request 2>/dev/null); then
+      for f in ${(f)out}; (( ${want_brews[(Ie)${f:t}]} )) ||
+        finding drift noah 0 "Homebrew formula $f isn't in configuration.nix" $f \
+          "Add it to configuration.nix's brews to keep it; the next rebuild removes it."
+    else
+      note "Homebrew formulae were not compared: brew leaves failed."
+    fi
+    if out=$(brew list --cask 2>/dev/null); then
+      for f in ${(f)out}; (( ${want_casks[(Ie)$f]} )) ||
+        finding drift noah 0 "Homebrew cask $f isn't in configuration.nix" $f \
+          "Add it to configuration.nix's casks to keep it; the next rebuild removes it."
+    fi
+  fi
+  if (( $+commands[npm] )) && [[ -r $dotfiles/home/bin/mac-update ]]; then
+    want_npm=(npm corepack ${=$(sed -n 's/^readonly -a NPM_GLOBALS=(\(.*\))$/\1/p' $dotfiles/home/bin/mac-update)})
+    for name in ${(f)"$(npm ls -g --depth=0 --json 2>/dev/null | jq -r '.dependencies // {} | keys[]')"}; do
+      (( ${want_npm[(Ie)$name]} )) || finding drift noah 0 "npm global $name isn't in NPM_GLOBALS" $name \
+        "Add it to NPM_GLOBALS in home/bin/mac-update to keep it current, or npm uninstall -g $name."
+    done
+  fi
+  for app in $HOME/Applications/*.app(N); do
+    name=${app:t:r}
+    [[ $name == "Claude Code URL Handler" ]] && continue # Claude Code makes it for its links
+    for repo in $declaring; [[ -d $repo ]] && git -C $repo grep -q -F -e "$name.app" -e "\"$name\"" 2>/dev/null && continue 2
+    kb_of $app
+    finding drift noah $REPLY "$name.app: nothing declares it" $app "Delete it if you don't use it, or add it to the repo that should make it."
+  done
+}
+
+# --fix actions: 0 done, 2 skipped and 1 failed, with $REPLY saying why.
+fix_rm() {
+  guard $1 || return 2
+  rm -rf -- $1 || { REPLY="rm failed"; return 1; }
+}
+fix_empty() {
+  guard $1 || return 2
+  rm -rf -- $1/*(DN) || { REPLY="rm failed"; return 1; }
+}
+fix_worktree() { # repo, worktree, branch, base
+  never_fix $1 && { REPLY="it is in an excluded area"; return 2; }
+  guard $2 || return 2
+  git -C $1 merge-base --is-ancestor refs/heads/$3 $4 || { REPLY="$3 is not merged into $4"; return 2; }
+  clean_tree $2 || return 2
+  (( $#reply )) && { rm -f -- $reply || { REPLY="rm of .DS_Store failed"; return 1; }; }
+  git -C $1 worktree remove $2 >/dev/null || { REPLY="git worktree remove failed"; return 1; }
+  git -C $1 branch -D $3 >/dev/null || { REPLY="git branch -D $3 failed"; return 1; }
+}
+fix_branches() { # repo, base, branches...
+  local top=$1 base=$2 b
+  local -a kept
+  shift 2
+  never_fix $top && { REPLY="it is in an excluded area"; return 2; }
+  for b; do
+    if git -C $top merge-base --is-ancestor refs/heads/$b $base &&
+      [[ -z $(git -C $top for-each-ref --format='%(worktreepath)' refs/heads/$b) ]]; then
+      git -C $top branch -D $b >/dev/null || { REPLY="git branch -D $b failed"; return 1; }
+    else
+      kept+=($b)
+    fi
+  done
+  (( $#kept )) && { REPLY="kept ${(j:, :)kept}: no longer merged or now checked out"; return 2; }
+  return 0
+}
+fix_cache() { # name, folder
+  case $1 in
+    uv)
+      # Every Claude session's life-index server holds uv's cache lock for as long as it runs,
+      # so prune would wait forever without --force. Pruning while they run is safe: it removes
+      # only entries nothing references, and environments are clones of the cache on macOS,
+      # not links into it. So it runs unless uv links instead, or a process has a cache file
+      # open (beyond the lock files).
+      if [[ ${UV_LINK_MODE:-} == symlink ]] || grep -Eqs '^[[:space:]]*link-mode[[:space:]]*=[[:space:]]*"symlink"' $HOME/.config/uv/uv.toml; then
+        REPLY="uv is set to link environments into its cache"; return 2
+      fi
+      local -a held=(${${(M)${(f)open_paths}:#${2:A}/*}:#*.lock})
+      (( $#held )) && { REPLY="a process has ${held[1]} open"; return 2; }
+      uv cache prune --force >/dev/null 2>&1 || { REPLY="uv cache prune failed"; return 1; }
+      ;;
+    npm)
+      running 'npm|npx|npm-cli\.js' && { REPLY="npm is running"; return 2; }
+      npm cache clean --force >/dev/null 2>&1 || { REPLY="npm cache clean failed"; return 1; }
+      ;;
+    cocoapods)
+      running pod && { REPLY="pod is running"; return 2; }
+      pod cache clean --all >/dev/null 2>&1 || { REPLY="pod cache clean failed"; return 1; }
+      ;;
+    swiftpm)
+      running 'swift-build|swift-package|xcodebuild' && { REPLY="a Swift build is running"; return 2; }
+      swift package purge-cache >/dev/null 2>&1 || { REPLY="swift package purge-cache failed"; return 1; }
+      ;;
+    homebrew)
+      running brew && { REPLY="brew is running"; return 2; }
+      brew cleanup --prune=all >/dev/null 2>&1 || { REPLY="brew cleanup failed"; return 1; }
+      ;;
+    claude-pool-check)
+      [[ -x $pool_prune ]] || { REPLY="$pool_prune is missing"; return 2; }
+      $pool_prune $2 >/dev/null 2>&1 || { REPLY="prune-check-cache failed"; return 1; }
+      ;;
+  esac
+}
+fix_simulators() { xcrun simctl delete unavailable >/dev/null 2>&1 || { REPLY="simctl delete unavailable failed"; return 1; }; }
+fix_once() { once reap >/dev/null 2>&1 || { REPLY="once reap failed"; return 1; }; }
+
+html() { REPLY=${${${${1//&/&amp;}//</&lt;}//>/&gt;}//\"/&quot;}; }
+
+# The report: one self-contained page, light and dark.
+write_report() { # file; the totals are the run's
+  local c when mode_line note_
+  integer i n nfix kb
+  local -a order
+  typeset -A title=(launchd "Launch agents" logs "Logs" git "Git" deps "Dependencies in idle trees"
+    caches "Caches over their cap" agents "Claude Code leftovers" xcode "Xcode and simulators"
+    disk "Trash and Downloads" drift "Drift from the dotfiles")
+  local -a classes=(launchd logs git deps caches agents xcode disk drift)
+  # Biggest first within each class.
+  order=(${(f)"$(for (( i = 1; i <= $#F_kb; i++ )); do print -r -- "$F_kb[i] $i"; done | sort -k1,1nr -k2,2n | awk '{ print $2 }')"})
+  when=$(strftime '%A, %B %-d, %Y at %H:%M' $now)
+  {
+    print -r -- '<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Mac slop report</title>
+<style>
+:root { --bg: #f5f5f2; --card: #ffffff; --text: #1d1d1f; --muted: #6b6b70; --line: #e4e4df;
+  --fix: #17784a; --fix-bg: #e3f3ea; --noah: #95580a; --noah-bg: #fbefd9; --bar: #3a5bd9; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #151516; --card: #1e1e20; --text: #f1f1f2; --muted: #a0a0a6; --line: #323236;
+    --fix: #6fd39c; --fix-bg: #16301f; --noah: #f1b65e; --noah-bg: #382811; --bar: #8aa2ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased;
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+main { max-width: 1000px; margin: 0 auto; padding: 44px 28px 64px; }
+h1 { font-size: 30px; line-height: 1.15; letter-spacing: -0.015em; margin: 0 0 6px; }
+.sub { color: var(--muted); margin: 0 0 28px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 0 0 20px; }
+.stat { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+.stat b { display: block; font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--muted); font-size: 13px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; margin: 0 0 16px; overflow: hidden; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 10px 18px; text-align: left; border-top: 1px solid var(--line); }
+thead th { border-top: 0; color: var(--muted); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+td.none { color: var(--muted); }
+tr.empty td { color: var(--muted); }
+h2 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0;
+  padding: 14px 18px; font-size: 17px; border-bottom: 1px solid var(--line); }
+h2 small { color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.f { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; padding: 13px 18px; border-top: 1px solid var(--line); }
+h2 + .f { border-top: 0; }
+.what { font-weight: 600; }
+.size { font-weight: 600; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.size.zero { color: var(--muted); font-weight: 500; }
+.path { grid-column: 1 / -1; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow-wrap: anywhere; }
+.rec { grid-column: 1 / -1; }
+.done { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+.tag { display: inline-block; font-size: 12px; font-weight: 650; line-height: 1.5; padding: 0 8px; border-radius: 999px; margin: 0 6px 0 0; vertical-align: 1px; white-space: nowrap; }
+.tag.fix { color: var(--fix); background: var(--fix-bg); }
+.tag.noah { color: var(--noah); background: var(--noah-bg); }
+.notes { padding: 14px 18px; }
+.notes p { margin: 0 0 6px; color: var(--muted); }
+.notes ul { margin: 0; padding-left: 20px; }
+footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
+@media (max-width: 640px) {
+  main { padding: 26px 14px 48px; }
+  h1 { font-size: 25px; }
+  .stats { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .stat { padding: 13px 14px; }
+  .stat b { font-size: 20px; }
+  th, td { padding: 9px 12px; }
+  h2, .f { padding-left: 14px; padding-right: 14px; }
+  .hide-narrow { display: none; }
+}
+</style>
+</head>
+<body>
+<main>'
+    print -r -- "<h1>Mac slop report</h1>"
+    if (( fixing )); then mode_line="mac-slop --fix ran"; else mode_line="mac-slop ran as a report: nothing was changed"; fi
+    html "$when on ${HOST%%.*}. $mode_line."
+    print -r -- "<p class=\"sub\">$REPLY</p>"
+    print -r -- '<div class="stats">'
+    human $total; print -r -- "<div class=\"stat\"><b>$REPLY</b><span>found in all</span></div>"
+    if (( fixing )); then
+      human $freed; print -r -- "<div class=\"stat\"><b>$REPLY</b><span>freed by --fix</span></div>"
+    else
+      human $total_fix; print -r -- "<div class=\"stat\"><b>$REPLY</b><span>--fix would free</span></div>"
+    fi
+    print -r -- "<div class=\"stat\"><b>$needs</b><span>need Noah</span></div>"
+    print -r -- "<div class=\"stat\"><b>$#F_kb</b><span>findings</span></div>"
+    print -r -- '</div>'
+
+    print -r -- '<div class="card"><table><thead><tr><th>Class</th><th class="num">Findings</th><th class="num hide-narrow">--fix</th><th class="num">Size</th></tr></thead><tbody>'
+    for c in $classes; do
+      n=0 nfix=0 kb=0
+      for (( i = 1; i <= $#F_class; i++ )); do
+        [[ $F_class[i] == $c ]] || continue
+        n+=1 kb+=$F_kb[i]
+        [[ $F_tier[i] == fix ]] && nfix+=1
+      done
+      human $kb
+      if (( n )); then
+        print -r -- "<tr><td><a href=\"#$c\">$title[$c]</a></td><td class=\"num\">$n</td><td class=\"num hide-narrow\">$nfix</td><td class=\"num\">$REPLY</td></tr>"
+      else
+        print -r -- "<tr class=\"empty\"><td>$title[$c]</td><td class=\"num\">0</td><td class=\"num hide-narrow\">0</td><td class=\"num\">nothing found</td></tr>"
+      fi
+    done
+    print -r -- '</tbody></table></div>'
+
+    for c in $classes; do
+      n=0 kb=0
+      for (( i = 1; i <= $#F_class; i++ )); do [[ $F_class[i] == $c ]] && n+=1 kb+=$F_kb[i]; done
+      (( n )) || continue
+      human $kb
+      print -r -- "<section class=\"card\" id=\"$c\"><h2>$title[$c]<small>$n, $REPLY</small></h2>"
+      for i in $order; do
+        [[ $F_class[i] == $c ]] || continue
+        print -r -- '<div class="f">'
+        html $F_what[i]
+        if [[ $F_tier[i] == fix ]]; then
+          print -r -- "<div class=\"what\"><span class=\"tag fix\">--fix</span>$REPLY</div>"
+        else
+          print -r -- "<div class=\"what\"><span class=\"tag noah\">Needs Noah</span>$REPLY</div>"
+        fi
+        if (( F_kb[i] )); then human $F_kb[i]; print -r -- "<div class=\"size\">$REPLY</div>"
+        else print -r -- '<div class="size zero">no space</div>'
+        fi
+        html ${F_path[i]/#$HOME/\~}; print -r -- "<div class=\"path\">$REPLY</div>"
+        html $F_rec[i]; print -r -- "<div class=\"rec\">$REPLY</div>"
+        [[ -n $F_done[i] ]] && { html "--fix: $F_done[i]"; print -r -- "<div class=\"done\">$REPLY</div>"; }
+        print -r -- '</div>'
+      done
+      print -r -- '</section>'
+    done
+
+    if (( $#notes )); then
+      print -r -- '<section class="card"><h2>Not checked</h2><div class="notes"><ul>'
+      for note_ in $notes; { html $note_; print -r -- "<li>$REPLY</li>"; }
+      print -r -- '</ul></div></section>'
+    fi
+    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names. Sizes are on disk; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
+    print -r -- '</main>
+</body>
+</html>'
+  } >$1
+}
+
+print -- "mac-slop $(strftime '%Y-%m-%d %H:%M' $now)$( (( fixing )) && print ' --fix')"
+check_launchd
+check_logs
+check_git
+check_deps
+check_caches
+check_claude
+check_xcode
+check_disk
+check_drift
+
+integer i st
+if (( fixing )); then
+  for (( i = 1; i <= $#F_tier; i++ )); do
+    [[ $F_tier[i] == fix ]] || continue
+    REPLY=
+    eval "${F_fix[i]}"
+    st=$?
+    case $st in
+      0) F_done[i]=done ;;
+      2) F_done[i]="skipped, $REPLY" ;;
+      *) F_done[i]="failed, $REPLY"; job_health_fail "--fix failed: $REPLY" ;;
+    esac
+  done
+fi
+
+# Totals, and one line per finding for the log.
+integer total=0 total_fix=0 freed=0 needs=0
+for (( i = 1; i <= $#F_tier; i++ )); do
+  total+=$F_kb[i]
+  if [[ $F_tier[i] == fix ]]; then
+    total_fix+=$F_kb[i]
+    [[ $F_done[i] == done ]] && freed+=$F_kb[i]
+  else
+    needs+=1
+  fi
+  human $F_kb[i]
+  print -r -- "${(r:5:)F_tier[i]}${(l:8:)REPLY}  ${(r:8:)F_class[i]}$F_what[i]  $F_path[i]${F_done[i]:+  (--fix: $F_done[i])}"
+done
+for note_ in $notes; print -r -- "note $note_"
+
+# The report goes in its own folder, named by when the run started; the newest few stay. Where
+# macOS keeps this job out of ~/Documents, the report goes in its state folder, and the run fails.
+folder="$reports/$(strftime '%Y-%m-%d %H%M' $now) Mac slop report"
+if ! { mkdir -p $folder && write_report $folder/mac-slop.html; } 2>/dev/null; then
+  folder="$state/reports/${folder:t}"
+  mkdir -p $folder && write_report $folder/mac-slop.html
+  job_health_fail "the report could not be written in ${reports/#$HOME/\~}, so it is in ${folder/#$HOME/\~}"
+fi
+typeset -a reports_kept=($reports/[0-9](#c4)-[0-9](#c2)-[0-9](#c2)\ [0-9](#c4)\ Mac\ slop\ report(N/))
+for old in ${reports_kept[1,-$(( KEEP_REPORTS + 1 ))]}; rm -rf -- $old
+print -r -- "report: $folder/mac-slop.html"
+
+human $total
+summary="$REPLY found"
+if (( fixing )); then human $freed; summary+=", $REPLY freed by --fix"
+else human $total_fix; summary+=", $REPLY for --fix"
+fi
+summary+=", $needs need Noah"
+print -r -- $summary
+job_health_note $summary
