@@ -186,6 +186,7 @@ final class Tester {
     await cliTests()
     await remoteTests()
     await feedTests()
+    await guardTests()
   }
 
   func menuTests() async {
@@ -754,10 +755,12 @@ final class Tester {
 
     await test("a remote run that hangs is stopped, and noah on the host with it") {
       set("watch-hold", "30")
+      // Long enough for the fake host's zsh and noah to start on a loaded Mac (at 1 s, a load
+      // average near 200 killed ssh before noah ran, leaving no pid to check).
       var slow = remote
-      slow.timeout = 1
+      slow.timeout = 3
       let outcome = await slow.run(["watch"])
-      equal(outcome, .failed("noah room watch didn't answer in 1 s"))
+      equal(outcome, .failed("noah room watch didn't answer in 3 s"))
       guard let pid = watchPid else { return expect(false, "no watch pid") }
       expect(await until(3) { !alive(pid) }, "noah's watch \(pid) is gone")
     }

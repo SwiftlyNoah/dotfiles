@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var statusItem: NSStatusItem!
   private let portal = Portal()
   private let room = RoomFeed(cli: RoomCLI.configured())
+  private var barGuard: BarGuard?
   private var roomScenes: RoomScenes?
   private var scenesTriedAt: Date?
   private var hotkeysRegistered = false
@@ -34,13 +35,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    // The bar draws the moon and the menu; this item would only sit under it.
+    // The bar draws the moon and the menu; this item would only sit under it, so with the bar
+    // installed it shows only while the guard finds the bar down.
     statusItem.isVisible = Bar.sketchybar == nil
     let menu = NSMenu()
     menu.delegate = self
     menu.autoenablesItems = false
     statusItem.menu = menu
     updateIcon()
+
+    if let sketchybar = Bar.sketchybar {
+      let barGuard = BarGuard(sketchybar: sketchybar, job: "gui/\(getuid())/org.nix-community.home.sketchybar", world: .live)
+      barGuard.onDown = { [weak self] down in self?.statusItem.isVisible = down }
+      self.barGuard = barGuard
+      let timer = Timer.scheduledTimer(withTimeInterval: BarGuard.interval, repeats: true) { _ in
+        Task { @MainActor in await AppDelegate.shared?.barGuard?.check() }
+      }
+      timer.tolerance = 1
+    }
 
     portal.onChange = { [weak self] in
       self?.updatePortalLines()
@@ -92,6 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       case "copy-link":
         copyPortalLink()
       case "moon":
+        barGuard?.hello()
         updateIcon(force: true)
         publishMenu(force: true)
       case "room":
