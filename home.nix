@@ -708,6 +708,17 @@ in
         typeset -U path
         path+=(/opt/homebrew/bin /opt/homebrew/sbin)
       ''
+      # `"opServiceAccount"` in the local config names a login keychain item holding a 1Password
+      # service account token (the shared arcus account: its agents' own, limited to their vault).
+      # Every zsh then signs `op` in with it, so no person has to authorize the CLI. Only the
+      # keychain lookup is here; the token never enters this repository. A locked keychain (an SSH
+      # shell) leaves the variable unset, and `op` falls back to the desktop app.
+      + lib.optionalString ((localConfig.opServiceAccount or null) != null) ''
+        if _op_sa=$(/usr/bin/security find-generic-password -s ${lib.escapeShellArg localConfig.opServiceAccount} -w 2>/dev/null) && [[ -n $_op_sa ]]; then
+          export OP_SERVICE_ACCOUNT_TOKEN=$_op_sa
+        fi
+        unset _op_sa
+      ''
       + lib.optionalString (workspacePeople != { }) ''
         # Commits are made as the person this shell's herdr workspace, or SSH key, names.
         typeset -gA workspace_authors=(${

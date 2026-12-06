@@ -356,7 +356,8 @@ of that:
   own browser. 1Password fills passwords, only after I approve with Touch ID. A launchd job keeps each Chrome running (and relaunches it after Chrome updates
   itself); the profiles are readable only by me and kept out of Time Machine. Both are
   defined in `home/lib/agent-browser.zsh`, and each can have its own Chrome color, from a
-  `#RRGGBB` line in `~/.config/agent-browser/<name>/theme-color`. They run windowed but
+  `#RRGGBB` line in `~/.config/agent-browser/<name>/theme-color` (and `theme-variant`: `vibrant`
+  and `light` make it show, since Chrome mutes it to near gray in dark mode). They run windowed but
   hidden, and open agents' pages behind my apps, so they never take focus. Each has a
   launcher in the Dock that shows it at once, on the tab an agent used last, and
   Hammerspoon hides it again when I'm done. A session's pages close a few minutes after it
@@ -431,6 +432,9 @@ the Dock and menu bar need.
     it `true` and `./rebuild.sh` to have them). A switch, not a lock: anyone there can turn it on.
   - **1Password**: sign it in as a guest who holds only the vault the agents need, never as a
     person's own account, which would hand every session there that person's vaults.
+    For the CLI, a service account limited to that vault: its token in the account's login
+    keychain, named by `"opServiceAccount"` in its settings, and every shell exports it as
+    `OP_SERVICE_ACCOUNT_TOKEN`, so `op` never waits for someone to click Authorize.
   - **GitHub**: a deploy key per repo, which can push. "Pull requests only" holds only where the
     repo's branch protection enforces it; on a free organization's private repo it can't, so
     there it is a convention.
