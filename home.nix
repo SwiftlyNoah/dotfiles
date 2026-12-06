@@ -474,6 +474,16 @@ in
               Minute = 0;
             };
           };
+          # Weekly, Sunday mornings: new kinds of slop, reported in ~/Documents/Claude/Mac.
+          # It changes nothing; `mac-slop --fix` cleans the safe tier when run by hand.
+          mac-slop = {
+            args = [ ];
+            at = {
+              Weekday = 0;
+              Hour = 9;
+              Minute = 30;
+            };
+          };
         }
         # Always: each shared browser's Chrome, restarted whenever it exits. main's job keeps
         # the unsuffixed name it had before there were others (home/lib/agent-browser.zsh).
