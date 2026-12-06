@@ -123,7 +123,7 @@
               gitleaks dir . --redact --no-banner --log-level warn
               shellcheck bootstrap.sh rebuild.sh wallpaper/build.sh wallpaper/new-displays.sh home/.claude/hooks/*.sh home/.claude/statusline.sh home/.config/git/hooks/dispatch apps/noahs-mac/Tests/fake-noah apps/noahs-mac/Tests/fake-ssh
               # Each script in the language its first line names (menubar-hidden is Python).
-              for f in home/bin/* home/lib/*.zsh; do
+              for f in home/bin/* home/lib/*.zsh apps/*/*.sh apps/*/*.zsh; do
                 case "$(head -n 1 "$f")" in
                   *python*) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" ;;
                   *) zsh -n "$f" ;;
@@ -164,6 +164,16 @@
               node --test home/.claude/hooks/guard.test.mjs
               touch $out
             '';
+
+        # Mac Jobs (apps/mac-jobs): main.c compiled with build.sh's warnings, and its tests run
+        # against that binary. Signing needs Apple's codesign, so the app's build and its
+        # reproducible cdhash are checked by `zsh apps/mac-jobs/test.zsh` on the Mac.
+        mac-jobs = pkgs.runCommandCC "mac-jobs" { nativeBuildInputs = [ pkgs.zsh ]; } ''
+          cd ${./.}
+          $CC -Os -Wall -Wextra -Werror -o "$TMPDIR/mac-jobs" apps/mac-jobs/main.c
+          MAC_JOBS_EXE="$TMPDIR/mac-jobs" zsh -f apps/mac-jobs/test.zsh
+          touch $out
+        '';
 
         # configuration.nix with a shared ssh account (a made-up one: this flake has no local/)
         # refuses users.users.<name>.openssh.authorizedKeys, which its phone-keys command would leave
