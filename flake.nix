@@ -149,7 +149,9 @@
           pkgs.runCommand "tests"
             {
               nativeBuildInputs = with pkgs; [
+                git
                 jq
+                restic
                 zsh
               ];
             }
