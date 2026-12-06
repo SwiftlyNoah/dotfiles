@@ -126,7 +126,7 @@ local clicked = false
 pool:subscribe("mouse.clicked", function()
   clicked = true
   pool:set({ popup = { drawing = false } })
-  sbar.exec("open 'noahspool://open'")
+  sbar.exec(U.cmd("open 'noahspool://open'"))
 end)
 pool:subscribe("mouse.entered", function()
   if clicked then return end
@@ -139,4 +139,4 @@ pool:subscribe({ "mouse.exited", "mouse.exited.global" }, function()
 end)
 
 -- Ask Noah's Pool for its state now; an older app ignores this and the backstop answers.
-sbar.exec("open -g 'noahspool://pool' 2>/dev/null")
+sbar.exec(U.cmd("open -g 'noahspool://pool' 2>/dev/null"))

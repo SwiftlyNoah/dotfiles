@@ -83,6 +83,30 @@ M.gap = 4
 -- the corners are filled (items/edges.lua).
 M.edge = 16
 
+-- How far a pill's icon sits in from its left end, and its label from its right.
+M.inset = 11
+
+-- A copy of base with over laid on top, nested tables merged.
+local function merge(base, over)
+  local out = {}
+  for k, v in pairs(base) do out[k] = v end
+  for k, v in pairs(over or {}) do
+    out[k] = type(v) == "table" and type(out[k]) == "table" and merge(out[k], v) or v
+  end
+  return out
+end
+
+-- A pill item's properties: the shape, the gap to its neighbors, the insets, then props.
+function M.pill_item(props)
+  return merge({
+    background = M.pill,
+    padding_left = M.gap,
+    padding_right = M.gap,
+    icon = { padding_left = M.inset, padding_right = 4 },
+    label = { padding_right = M.inset },
+  }, props)
+end
+
 -- Severity, as the portal colors it: love acts now, gold soon, foam is a heads up.
 M.severity = { high = "love", medium = "gold", low = "foam" }
 

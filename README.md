@@ -75,6 +75,10 @@ to the chimes.
   notification, at most once a minute and five times an hour), showing its own moon in the
   menu bar until the bar is back; and Hammerspoon reloads it when it runs but its band window
   is gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked.
+  If one pill's Lua breaks, the rest still draw and a small red pill names the broken one. `test/run.sh` loads the whole bar
+  headless against invented data in under a second (`nix flake check` runs it too), and
+  `test/bar.sh` runs it as a second bar of its own, low on the screen, that touches no app, for
+  `test/render.swift` to draw to a PNG.
 - **One sound for "something needs me":** "Lilac", two soft falling marimba notes, both
   when an agent has a question and as the Mac's alert.
 - **A quiet [herdr](https://herdr.dev) sidebar:** one line per agent (a gold dot while it

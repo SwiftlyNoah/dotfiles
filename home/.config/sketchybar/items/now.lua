@@ -39,7 +39,7 @@ local now = sbar.add("item", "now", {
   update_freq = 30,
   icon = { string = L.glyph.next, color = L.c("foam"), padding_left = 12, padding_right = 6 },
   label = { font = L.text(13.0, "Medium"), color = L.c("bright"), padding_right = 4 },
-  click_script = "open -g 'noahsmac://portal'",
+  click_script = U.open("noahsmac://portal"),
   popup = { align = "center" },
 })
 
@@ -48,7 +48,7 @@ local when = sbar.add("item", "now.when", {
   drawing = false,
   icon = { drawing = false },
   label = { font = L.text(13.0, "Regular"), color = L.c("subtle"), padding_left = 2, padding_right = 12 },
-  click_script = "open -g 'noahsmac://portal'",
+  click_script = U.open("noahsmac://portal"),
 })
 
 local concern = sbar.add("item", "now.concern", {
@@ -56,7 +56,7 @@ local concern = sbar.add("item", "now.concern", {
   drawing = false,
   icon = { string = L.glyph.alert, color = L.c("love"), padding_left = 4, padding_right = 4 },
   label = { font = L.text(12.5, "SemiBold"), color = L.c("love"), padding_left = 0, padding_right = 12 },
-  click_script = "open -g 'noahsmac://portal'",
+  click_script = U.open("noahsmac://portal"),
 })
 
 sbar.add("bracket", "now.pill", { now.name, when.name, concern.name }, { background = L.pill })
