@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "generated_at": "@-5m@",
+  "timezone": "America/New_York",
+  "concerns": [
+    { "severity": "high", "title": "Renew the bike locker lease", "next_action": "Email the front desk", "area": "life" },
+    { "severity": "medium", "title": "Return the library atlas", "next_action": "", "area": "school" },
+    { "severity": "low", "title": "Water the fern", "next_action": "", "area": "home" }
+  ],
+  "agenda": [
+    { "all_day": false, "start": "@-90m@", "end": "@-30m@", "kind": "class", "area": "school",
+      "title": "Intro to Tidepools", "location": "Hall Two" },
+    { "all_day": false, "start": "@+25m@", "end": "@+100m@", "kind": "class", "area": "school",
+      "title": "Signals of the Sea", "location": "Room Ten" },
+    { "all_day": false, "start": "@+4h@", "end": "@+5h@", "kind": "event", "area": "life",
+      "title": "Kite club picnic", "location": "North Lawn" },
+    { "all_day": true, "start": null, "kind": "deadline", "area": "school", "title": "Essay on lighthouses" }
+  ],
+  "tomorrow": {
+    "agenda": [
+      { "all_day": false, "start": "@+19h@", "end": "@+20h@", "kind": "class", "area": "school",
+        "title": "Harbor Math", "location": "Room Ten" }
+    ]
+  },
+  "tasks": {
+    "open": [
+      { "kind": "exam", "title": "Tidepools midterm", "due": "@+50h@", "area": "school" }
+    ]
+  }
+}
