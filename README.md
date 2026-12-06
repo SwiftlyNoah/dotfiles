@@ -138,6 +138,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-check` | my Mac's security checklist (below) |
 | `mac-update` | update everything (below) |
 | `mac-tidy` | clear what builds, browsers and agents left behind (below); `--dry-run` lists it |
+| `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
@@ -293,6 +294,26 @@ It also brings each of your `copies` up to date whenever its external disk is co
 deleting nothing on either side, and moves Claude Code transcripts idle for two weeks to your
 `archive` disk (under `Claude transcripts`), from where moving one back restores it.
 
+A daily job, `mac-disk --sample`, records where the rest goes: the free space on `/`, the size
+of `~/.claude/projects`, each folder in `~/coding` and `~/.local/state`, the caches, `~/me`
+(its total only) and the Trash, and the count of local Time Machine snapshots, one line a day
+in `~/.local/state/mac-disk`, kept 120 days. It fails in job health when free space fell more
+than 50 GB in a day or is under 100 GB, naming the folders that grew most. `mac-disk` shows
+the week:
+
+```text
+$ mac-disk
+GB                      12-04   12-05   12-06  change
+free on /                 618     590     522     -96
+all folders measured      301     330     398     +97
+local snapshots            20      21      23
+~/coding/.worktrees       150     171     230     +80
+~/.claude/projects         19      20      23      +4
+~/Library/Caches           31      28      29      -2
+
+grew most since 2026-12-04: ~/coding/.worktrees +80 GB, ~/.claude/projects +4 GB
+```
+
 ## Security
 
 My Mac does company work, so it gets the device rules a security review expects from any
@@ -318,7 +339,7 @@ The last line is made to be pasted as evidence. It runs every night, and stays q
 something fails. Notifications fail too when macOS has muted terminal-notifier, since every
 job here alerts through it.
 
-Every scheduled job (`mac-check`, `mac-tidy`, `mac-update`, `agent-browser-doctor`) also
+Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-update`, `agent-browser-doctor`) also
 leaves its last result in `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`):
 whether it passed, a one-line summary, since when it has been failing, and how often it
 runs, so anything watching the Mac can tell a failing job, or one that stopped, without
@@ -500,7 +521,7 @@ home/
   .config/wezterm/        WezTerm
   .config/herdr/          herdr's config and chimes (its runtime files aren't tracked)
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
-  bin/                    mac-check, mac-update, github-setup, claude-setup, mac-system-owner,
+  bin/                    mac-check, mac-update, mac-disk, github-setup, claude-setup, mac-system-owner,
                           agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
                           agent-browser-doctor, work-bootstrap, vpn, herdr-workspace
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts

@@ -459,6 +459,15 @@ in
             args = [ ];
             at.Minute = 15;
           };
+          # Daily: free space and the size of the folders that grow, kept 120 days; failing
+          # in job health when free space fell more than 50 GB in a day or is under 100 GB.
+          mac-disk = {
+            args = [ "--sample" ];
+            at = {
+              Hour = 7;
+              Minute = 0;
+            };
+          };
           # Daily: every package manager to its latest version, and a notification saying
           # what changed and whether a rebuild is waiting.
           mac-update = {
