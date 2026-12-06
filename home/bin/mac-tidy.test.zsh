@@ -73,7 +73,7 @@ check "the writable disk still gets its copy" test -f $tmp/Volumes/Open/copy/fil
 check "and no probe file is left on it" test -z "$(print -r -- $tmp/Volumes/Open/.mac-tidy-probe*(N))"
 check "job health fails with that line" \
   jq -e --arg denied $denied '.ok == false and .summary == $denied' $health
-cp $tmp/stdout $tmp/first-run
+cat $tmp/stdout $tmp/stderr >$tmp/first-run
 
 # Once the job may write there, transcripts move to the archive and the run passes.
 config Open
@@ -106,4 +106,4 @@ check "and leaves a log no job of home.nix writes alone" test \
   $(wc -c <$HOME/Library/Logs/other-app.log) -eq $(( 12 * 1048576 )) -a ! -e $HOME/Library/Logs/other-app.log.1.gz
 check "job health still passes" jq -e '.ok == true' $health
 
-(( fails == 0 )) || { print "first run's output:"; cat $tmp/first-run; exit 1; }
+(( fails == 0 )) || { print "the first run's output and errors:"; cat $tmp/first-run; exit 1; }

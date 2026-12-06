@@ -102,7 +102,7 @@ if (( ${#stopped} )); then
 fi
 
 # Every file my processes have open, working directories included, listed once up front.
-open_paths=$(lsof -w -u $USER -Fn 2>/dev/null | sed -n 's/^n//p')
+open_paths=$(lsof -w -u $UID -Fn 2>/dev/null | sed -n 's/^n//p')
 
 # Chrome copies itself here on every launch, and leaves the copy behind when it is killed
 # rather than quit (as Playwright and other automation do), which is hundreds a day.
