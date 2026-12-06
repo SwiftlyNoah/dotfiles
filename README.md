@@ -287,11 +287,17 @@ job, `mac-tidy`, removes their leftovers once nothing has a file open in them:
 - Xcode DerivedData for projects not built in a week, Xcode's shared module caches unused
   for a week, and packages `npx` hasn't run in a month;
 - simulators for iOS versions no longer installed, and simulator runtimes no simulator uses
-  (each platform's newest stays).
+  (each platform's newest stays);
+- the logs of the launchd jobs in `home.nix`, once one passes 10 MB: it is gzipped beside
+  itself (`mac-tidy.log.1.gz`, three copies kept) and emptied in place, since launchd keeps it
+  open (`home/lib/log-rotate.zsh`). Other logs in `~/Library/Logs` are left alone.
 
 It also brings each of your `copies` up to date whenever its external disk is connected,
 deleting nothing on either side, and moves Claude Code transcripts idle for two weeks to your
-`archive` disk (under `Claude transcripts`), from where moving one back restores it.
+`archive` disk (under `Claude transcripts`), from where moving one back restores it. macOS
+keeps a launchd job off external disks until the job has the removable volume permission;
+until then each such disk gets one line in the log (`/Volumes/T9 not writable by this job`)
+and the run fails in job health.
 
 ## Security
 
