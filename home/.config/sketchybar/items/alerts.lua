@@ -1,11 +1,23 @@
--- Something broken: noah-os's open alerts (a job failing, the scheduler stopped, a source gone
--- stale), from freshness.json, which every tick rewrites. Nothing draws while all is well.
--- Hover for what and how to fix it; click for the portal.
+-- Something broken: noah-os's open alerts (a job failing, a source gone stale), from
+-- freshness.json, which every scheduler tick rewrites. Nothing draws while all is well. When the
+-- file stops changing the scheduler itself has stopped, and no alert can say so (the scheduler
+-- writes them), so the pill does. Hover for each alert and how to fix it; click for the portal.
+-- While private the popup says only how many.
 local L = require("lilac")
 local U = require("util")
+-- A broken privacy module mustn't also hide a stopped scheduler, so without it the pill still
+-- draws and its popup stays private.
+local ok, P = pcall(require, "items.privacy")
+if not ok then P = { private = function() return true end, watch = function() end } end
 
 local FRESHNESS = U.home .. "/me/_system/freshness.json"
-local QUERY = [[(.alerts.open // [])[] | [(.title // .what // "alert"), (.fix // "")] | @tsv]]
+-- Three missed 10 minute ticks.
+local STOPPED = 30 * 60
+local QUERY = [[
+  ["G", (.generated_at? // ""), ((.scheduler.tick_age_minutes? // "") | tostring)],
+  ((.alerts.open? // [])[]? | objects | ["A", (.title // .what // "alert"), (.fix // "")])
+  | @tsv
+]]
 
 local alerts = sbar.add("item", "alerts", {
   position = "right",
@@ -21,7 +33,7 @@ local alerts = sbar.add("item", "alerts", {
   popup = { align = "right" },
 })
 
-local ROWS = 6
+local ROWS = 12
 local rows = {}
 for i = 1, ROWS do
   rows[i] = sbar.add("item", "alerts.row." .. i, {
@@ -33,18 +45,72 @@ for i = 1, ROWS do
   })
 end
 
-local function update()
-  sbar.exec("jq -r " .. U.quote(QUERY) .. " " .. U.quote(FRESHNESS) .. " 2>/dev/null", function(out)
-    local list = U.rows(out)
-    alerts:set({ drawing = #list > 0, label = { string = tostring(#list) } })
-    for i = 1, ROWS do
-      local a = list[i]
-      rows[i]:set(a and { drawing = true, label = { string = a[1] } } or { drawing = false })
+local state = { list = {} }
+
+local function render()
+  local list, lines = state.list, {}
+  -- A line: text, its color, and whether it's a fix, set in under its alert.
+  local function add(text, color, fix) lines[#lines + 1] = { text, color, fix } end
+  local stopped = state.tick and state.tick > STOPPED
+  local label, color = tostring(#list), L.c("love")
+  if state.broken then
+    label, color = "?", L.c("gold")
+    add("Can't read freshness.json", L.c("gold"))
+  elseif stopped then
+    label, color = "scheduler stopped", L.c("gold")
+    add("noah-os last ran " .. U.ago(state.tick) .. " ago" .. (#list > 0 and ", so these may be old" or ""), L.c("gold"))
+  end
+  alerts:set({ drawing = state.broken or stopped or #list > 0,
+               icon = { color = color }, label = { string = label, color = color } })
+
+  if P.private() then
+    if #list > 0 then add(#list .. (#list == 1 and " open alert" or " open alerts") .. ", hidden while private",
+      L.c("subtle")) end
+  else
+    local shown = 0
+    for i, a in ipairs(list) do
+      -- Room for this alert, its fix, and a last line for the rest if any are left.
+      if #lines + (a.fix ~= "" and 2 or 1) + (i < #list and 1 or 0) > ROWS then break end
+      add(a.title, stopped and L.c("muted") or L.c("text"))
+      if a.fix ~= "" then add(a.fix, L.c("subtle"), true) end
+      shown = i
     end
-  end)
+    if shown < #list then add("+" .. (#list - shown) .. " more in the portal", L.c("subtle")) end
+  end
+  for i = 1, ROWS do
+    local l = lines[i]
+    rows[i]:set(l and {
+      drawing = true,
+      label = { string = l[1], color = l[2], font = L.text(l[3] and 12.0 or 12.5, "Regular"),
+                padding_left = l[3] and 26 or 14 },
+    } or { drawing = false })
+  end
+end
+
+local function update()
+  local file = U.quote(FRESHNESS)
+  -- A file that's there but not JSON says so (X) instead of passing for "all well".
+  sbar.exec("jq -r " .. U.quote(QUERY) .. " " .. file .. " 2>/dev/null || { [ -e " .. file .. " ] && echo X; }",
+    function(out)
+      local s = { list = {} }
+      for _, f in ipairs(U.rows(out)) do
+        if f[1] == "X" then
+          s = { list = {}, broken = true }
+          break
+        elseif f[1] == "G" then
+          -- How long since the last tick: the file's age plus how old the tick was when written.
+          local age = U.age(f[2])
+          s.tick = age and age + (tonumber(f[3]) or 0) * 60
+        elseif f[1] == "A" then
+          s.list[#s.list + 1] = { title = f[2], fix = f[3] }
+        end
+      end
+      state = s
+      render()
+    end)
 end
 
 alerts:subscribe({ "routine", "forced", "system_woke", "noah_today" }, update)
-alerts:subscribe("mouse.entered", function() alerts:set({ popup = { drawing = true } }) end)
-alerts:subscribe({ "mouse.exited", "mouse.exited.global" }, function() alerts:set({ popup = { drawing = false } }) end)
+U.hover(alerts, { alerts })
+P.watch(function() render() end)
 update()

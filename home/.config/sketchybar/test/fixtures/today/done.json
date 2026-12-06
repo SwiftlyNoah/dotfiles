@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "generated_at": "@-4m@",
+  "date": "2026-02-10",
+  "stale_since": null,
+  "concerns": null,
+  "agenda": [
+    { "id": "a1", "all_day": false, "start": "@-3h@", "end": "@-2h@", "kind": "class", "area": "school",
+      "title": "Reef Ecology", "location": "Shell Hall" }
+  ],
+  "tomorrow": { "date": "2026-02-11", "agenda": @TOMORROW@ },
+  "tasks": null
+}
