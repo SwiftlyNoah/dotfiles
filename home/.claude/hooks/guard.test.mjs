@@ -237,6 +237,7 @@ cases("deny", [
   `cp ${dated} ~/Library/LaunchAgents/`,
   `cp -f ${dated} ~/Library/LaunchAgents/com.example.dated.plist`,
   `mv ${dated} ~/Library/LaunchAgents`,
+  `cd $SOMEWHERE && cp ${dated} ~/Library/LaunchAgents/`,
   heredoc("~/Library/LaunchAgents/com.example.job.plist", DATED),
   heredoc("~/Library/LaunchAgents/com.example.job.plist", MONTHLY),
   `/usr/libexec/PlistBuddy -c 'Add :StartCalendarInterval:Day integer 25' ~/Library/LaunchAgents/com.example.job.plist`,

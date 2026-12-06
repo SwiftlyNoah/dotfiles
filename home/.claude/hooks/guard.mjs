@@ -471,7 +471,8 @@ function checkLaunchd(name, strings, cwd) {
   else if (name === "launchctl" && sub === "load") paths = rest.filter((w, k) => !w.startsWith("-") && !/^-[SD]$/.test(rest[k - 1] ?? ""));
   else if (name === "cp" || name === "mv") {
     const operands = strings.slice(1).filter((w) => !w.startsWith("-"));
-    into = operands.length > 1 && cwd ? resolve(cwd, operands.at(-1)) : null;
+    const last = operands.at(-1) ?? "";
+    into = operands.length > 1 && (cwd || isAbsolute(last)) ? resolve(cwd ?? "/", last) : null;
     if (!into || !(inAgents(into) || into.toLowerCase() === AGENTS)) return;
     paths = operands.slice(0, -1);
   }
