@@ -22,7 +22,8 @@ sbar.set_bar_name(U.bar) -- the bar running this file, so a test bar only ever t
 
 -- A test bar sits low and inset on the main screen, where Hammerspoon's watchdog never takes it
 -- for the band. It moves there first thing, and again after bar.lua.
-local test_place = U.test and { position = "bottom", margin = 10, y_offset = 10, display = "main", topmost = "off" }
+local test_place = U.test
+  and { position = "bottom", margin = 10, y_offset = 10, display = "main", topmost = "off" }
 if test_place then sbar.bar(test_place) end
 
 sbar.begin_config()
