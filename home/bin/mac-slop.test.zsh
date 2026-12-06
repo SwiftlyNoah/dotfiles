@@ -11,7 +11,7 @@
 # days old to it, and "recent" files are dated a day before that clock. Some planted names and
 # values are code to zsh's arithmetic: a folder's name prints a pwned mark on stderr, and each
 # value (pwn) makes its own $tmp/pwned-<mark> file, if mac-slop ever runs it. Copies of the bin
-# folder without lsof or plutil check that --fix then touches no file or folder.
+# folder without lsof, plutil or jq check that --fix then touches no file or folder.
 emulate -L zsh
 setopt extended_glob
 zmodload zsh/datetime
@@ -66,8 +66,8 @@ new_repo() { # folder
 # element of an array every zsh has, with no space, so splitting a list of them keeps it whole.
 pwn() { print -rn -- 'path[$(:>'$tmp/pwned-$1')]'; } # mark
 
-slop() { # runs mac-slop with arguments (on PATH $SLOP_BIN, $tmp/bin by default); sets $st
-  env -i HOME=$H MAC_SLOP_PATH=${SLOP_BIN:-$tmp/bin} MAC_SLOP_NOW=$T MAC_SLOP_CAP_MB=1 \
+slop() { # runs mac-slop with arguments (on PATH $SLOP_BIN, $tmp/bin by default); sets $st; SLOP_NOW, if set, is its clock
+  env -i HOME=$H MAC_SLOP_PATH=${SLOP_BIN:-$tmp/bin} MAC_SLOP_NOW=${SLOP_NOW:-$T} MAC_SLOP_CAP_MB=1 \
     MAC_SLOP_CODE_ROOTS=$H/coding:$H/dev MAC_SLOP_DOTFILES=$H/.dotfiles MAC_SLOP_STATE=$tmp/state \
     MAC_SLOP_HM_AGENTS=$tmp/hm MAC_SLOP_POOL_PRUNE=$tmp/stubs/prune-check-cache JOB_HEALTH_DIR=$tmp/health \
     ${MAC_SLOP_REPORTS:+MAC_SLOP_REPORTS=$MAC_SLOP_REPORTS} ${TZ:+TZ=$TZ} \
@@ -172,7 +172,18 @@ if [[ -n $plutil ]]; then
   print -l "epoch=$(( T + 300 * day ))" window="$(pwn window)" >$H/.local/state/once/oddwindow.job
   agent com.noahbrauner.crashy '"ProgramArguments": ["/bin/sh"], "KeepAlive": true'
   print -r -- '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>' >$A/com.google.placeholder.plist
+  # A plist with a date and data, which have no JSON form, naming a tree as its working folder.
+  print -rl -- '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
+    '<key>Label</key><string>com.example.dated</string>' '<key>ProgramArguments</key><array><string>/bin/sh</string></array>' \
+    "<key>WorkingDirectory</key><string>$H/dev/datedjs</string>" '<key>Made</key><date>2026-01-01T00:00:00Z</date>' \
+    '<key>Blob</key><data>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</data>' \
+    '</dict></plist>' >$A/com.example.dated.plist
+  $plutil -convert binary1 $A/com.example.dated.plist
+  # A plist that doesn't parse, and one that parses (as a string) but holds no dictionary.
+  print -r -- '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>x</key></dict>' >$A/com.example.broken.plist
+  print -r -- 'garbage' >$A/com.example.string.plist
 fi
+fill $H/dev/datedjs/node_modules/pkg/index.js 1100
 print -l com.apple.something local.tmpjob com.noahbrauner.crashy com.vendor.helper com.noahbrauner.oddruns >$tmp/stubs/loaded
 print -l "gui/501/com.noahbrauner.oddruns = {" $'\t'"path = $tmp/elsewhere/odd.plist" $'\t'"runs = $(pwn runs)" \
   $'\t''last exit code = 1' $'\t''properties = keepalive' "}" >$tmp/stubs/print.com.noahbrauner.oddruns
@@ -327,6 +338,10 @@ if [[ -n $plutil ]]; then
   not_said "runs that isn't a number is no crash loop" "oddruns is crash looping"
   said "a job log mac-tidy rotates, yet over 50 MB" "A job log over 50 MB, though mac-tidy rotates it  $L/job.log"
   not_said "a job log is not reported as any other log" "A log over 50 MB  $L/job.log"
+  said "a plist holding a date and data is read: the tree it names stays" "but a launch agent names it  $H/dev/datedjs/node_modules"
+  not_said "a plist holding a date and data is not called unreadable" "can't read  $A/com.example.dated.plist"
+  said "a plist that doesn't parse" "A plist launchd can't read  $A/com.example.broken.plist"
+  said "a plist that holds no dictionary" "A plist launchd can't read  $A/com.example.string.plist"
 else
   print -- "skip  launch agents: plutil is not on this Mac"
 fi
@@ -441,6 +456,7 @@ check "--fix keeps Pods and .venv" 'dirs_exist $H/dev/oldjs/ios/Pods $H/dev/oldp
 check "--fix keeps node_modules that is open, active, or excluded" \
   'dirs_exist $H/{dev/openjs,dev/activejs,coding/appier,coding/.swarm/missions/m,coding/.swarm-appier/missions/m,medical/x}/node_modules'
 [[ -n $plutil ]] && check "--fix keeps node_modules in a tree a launch agent names" 'dirs_exist $H/dev/tools/node_modules'
+[[ -n $plutil ]] && check "--fix keeps node_modules in a tree a plist holding a date names" 'dirs_exist $H/dev/datedjs/node_modules'
 check "--fix skips uv while a process has a file in its cache open" '! called "uv cache prune" && [[ $(<$tmp/out) == *"(--fix: skipped, a process has $H/.cache/uv/archive-v0/mod.so open)"* ]]'
 check "--fix skips npm while npm runs" '! called "npm cache clean" && [[ $(<$tmp/out) == *"(--fix: skipped, npm is running)"* ]]'
 check "--fix cleans the other caches with their own tools" \
@@ -470,31 +486,57 @@ check "--fix prunes uv's cache with --force while only its lock is held" 'called
 check "--fix cleans npm's cache once npm is idle" 'called "npm cache clean --force"'
 check "a --fix that all goes well exits 0 and passes in job health" '(( st == 0 )) && jq -e .ok $health >/dev/null'
 
-# --- --fix fails closed: without lsof's answer or plutil, it touches no file or folder ---
-# Fresh slop for each kind of path --fix removes: node_modules, a job's temp, a worktree, DerivedData.
+# --- --fix fails closed: without lsof's answer, plutil or jq, it touches no file or folder ---
+# Fresh slop for each kind of path --fix removes: node_modules, a job's temp, a worktree,
+# DerivedData and a merged branch. The expired once job and the caches over their cap are still
+# there from before.
 fill $H/dev/oldjs2/node_modules/pkg/index.js 1100
 job ffff6666 done 40
 merged done2 && git -C $P push -q origin main && git -C $P worktree add -q $H/dev/wt-done2 done2
+merged idle2 && git -C $P push -q origin main
 fill $H/Library/Developer/Xcode/DerivedData/Old2-ghi/Build/x 100
 kept_all() {
   [[ -d $H/dev/oldjs2/node_modules && -f $J/ffff6666/tmp/out.png && -d $H/dev/wt-done2 &&
-    -d $H/Library/Developer/Xcode/DerivedData/Old2-ghi ]]
+    -d $H/Library/Developer/Xcode/DerivedData/Old2-ghi ]] && have_branch idle2 $P &&
+    ! called reap && ! called "cache clean" && ! called "cache prune" && ! called purge-cache && ! called cleanup &&
+    ! called prune-check-cache && ! called "simctl delete"
 }
 bin_without $tmp/bin-nolsof lsof
 bin_without $tmp/bin-quietlsof lsof && stub $tmp/bin-quietlsof/lsof 'exit 0'
 bin_without $tmp/bin-badlsof lsof && stub $tmp/bin-badlsof/lsof 'print -r -- n/; exit 1'
 bin_without $tmp/bin-noplutil plutil
-for variant lack in nolsof "lsof unavailable" quietlsof "lsof unavailable" badlsof "lsof unavailable" noplutil "plutil unavailable"; do
+bin_without $tmp/bin-nojq jq
+for variant lack in nolsof "lsof unavailable" quietlsof "lsof unavailable" badlsof "lsof unavailable" \
+  noplutil "plutil unavailable" nojq "jq unavailable"; do
+  : >$tmp/calls
   SLOP_BIN=$tmp/bin-$variant slop --fix
   check "$variant: --fix exits 1" '(( st == 1 ))'
-  check "$variant: --fix touches no file or folder" kept_all
-  for p in $H/dev/oldjs2/node_modules $J/ffff6666/tmp $H/dev/wt-done2 $H/Library/Developer/Xcode/DerivedData/Old2-ghi; do
+  check "$variant: --fix touches no file or folder and runs no cleaning tool" kept_all
+  for p in $H/dev/oldjs2/node_modules $J/ffff6666/tmp $H/dev/wt-done2 $H/Library/Developer/Xcode/DerivedData/Old2-ghi \
+    $P $H/Library/Developer/CoreSimulator/Devices $H/.cache/claude-pool-check $H/.cache/uv; do
+    [[ $variant == nojq && $p == $J/* ]] && continue # the jobs' state is read with jq
+    [[ $variant == nojq && $p == */Devices ]] && continue # so is simctl's list
     said "$variant: --fix skips ${p:t}" "$p  (--fix: skipped, $lack)"
   done
-  [[ $lack == lsof* ]] && said "$variant: --fix skips uv's cache" "$H/.cache/uv  (--fix: skipped, lsof unavailable)"
+  [[ -n $plutil && $lack != (plutil|jq)* ]] && said "$variant: --fix skips once reap" "$A  (--fix: skipped, $lack)"
   check "$variant: the run fails in job health" \
     "jq -e '.ok == false and (.summary | startswith(\"--fix touched no file or folder: $lack\"))' \$health >/dev/null"
 done
+
+# A plist that parses but that plutil can't turn into JSON even so (a real that is NaN): what it
+# names is unknown, so --fix does nothing.
+if [[ -n $plutil ]]; then
+  print -rl -- '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' '<key>Label</key><string>com.example.nan</string>' \
+    "<key>WorkingDirectory</key><string>$H/dev/oldjs2</string>" '<key>Weight</key><real>nan</real>' '</dict></plist>' >$A/com.example.nan.plist
+  : >$tmp/calls
+  slop --fix
+  rm -f $A/com.example.nan.plist
+  check "a plist plutil can't turn into JSON: --fix exits 1" '(( st == 1 ))'
+  check "a plist plutil can't turn into JSON: --fix touches no file or folder" kept_all
+  said "a plist plutil can't turn into JSON is not called unreadable, and --fix says why it skipped" \
+    "$H/dev/oldjs2/node_modules  (--fix: skipped, the paths in com.example.nan.plist were not read)"
+  not_said "a plist plutil can't turn into JSON is not a plist launchd can't read" "can't read  $A/com.example.nan.plist"
+fi
 
 # --- --fix reads what is open again just before it acts, and never empties through a symlink ---
 # lsof's second answer has node_modules open; mid --fix, the job's temp becomes a link.
@@ -522,5 +564,9 @@ check "and the run fails in job health, saying where it went, and exits 1" \
 
 slop --bogus
 check "an unknown option is a usage error" '(( st == 2 )) && [[ $(<$tmp/err) == usage:* ]]'
+bad_now=$(pwn now)
+SLOP_NOW=$bad_now slop
+check "a clock that isn't epoch seconds is a usage error, never run as code" \
+  '(( st == 2 )) && [[ ! -e $tmp/pwned-now && $(<$tmp/err) == *"MAC_SLOP_NOW"* ]]'
 
 (( fails == 0 ))

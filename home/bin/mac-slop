@@ -19,7 +19,8 @@
 # ~/me, ~/medical, Appier's repos or the live checkouts scheduled jobs run from, nor on a branch
 # not fully merged, a tree with uncommitted changes, or a path a process has open or a launch
 # agent names. What is open comes from lsof, read again just before --fix acts, and what launch
-# agents name from plutil: without either, --fix touches no file or folder. Every run leaves its
+# agents name from plutil and jq: when any of them can't answer, --fix does nothing at all (no
+# file or folder, no branch, no cleaning tool) and says so beside each finding. Every run leaves its
 # result in job health (home/lib/job-health.zsh): how much it found and how many findings need
 # Noah. A run fails, in job health and with exit status 1, only when --fix fails, when --fix
 # can't tell what is open or what launch agents name, or when the report can't be written where
@@ -41,6 +42,8 @@ case ${1:-} in
   --fix) fixing=1 ;;
   *) print -u2 -- "usage: mac-slop [--fix]"; exit 2 ;;
 esac
+# The clock goes into arithmetic everywhere, so it has to be a whole number.
+[[ ${MAC_SLOP_NOW:-0} == <-> ]] || { print -u2 -- "mac-slop: MAC_SLOP_NOW is not epoch seconds"; exit 2; }
 
 export PATH=${MAC_SLOP_PATH:-$HOME/.npm-global/bin:/etc/profiles/per-user/${USER:-}/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin}
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1
@@ -118,11 +121,11 @@ untouched() { # path, days, [skip]
 }
 
 # Every file a process has open (working folders included), and every path a launch agent
-# names: --fix leaves both alone. open_ok and agents_ok say whether lsof and plutil answered:
-# a list that is empty because its tool is missing or failed means nothing, so without them
-# --fix touches no file or folder (known says why).
+# names: --fix leaves both alone. open_ok and agents_ok say whether lsof answered and whether
+# plutil and jq read every launch agent: a list that is empty because its tool is missing or
+# failed means nothing, so without them --fix does nothing at all (known says why).
 integer open_ok=0 agents_ok=0
-open_paths=$'\n' open_why= agent_paths=$'\n'
+open_paths=$'\n' open_why= agent_paths=$'\n' agents_why="launch agents were not read"
 snapshot_open() { # what is open now, in open_paths
   local out
   open_ok=0 open_paths=$'\n' open_why=
@@ -136,13 +139,13 @@ snapshot_open() { # what is open now, in open_paths
   fi
 }
 snapshot_open
-(( open_ok )) || note "What processes have open was not read: $open_why. --fix touches no file or folder without it."
+(( open_ok )) || note "What processes have open was not read: $open_why. --fix does nothing without it."
 procs=$(ps -axo uid=,command= 2>/dev/null | awk -v uid=$UID '$1 == uid { $1 = ""; print }')
 in_use() { [[ $open_paths == *$'\n'${1:A}(/*|)$'\n'* ]]; }
 named_by_agent() { [[ $agent_paths == *$'\n'${1:A}(/*|)$'\n'* ]]; }
 known() { # does --fix know what is open and what launch agents name? If not, $REPLY says which it lacks.
   if (( ! open_ok )); then REPLY="lsof unavailable"
-  elif (( ! agents_ok )); then REPLY="plutil unavailable"
+  elif (( ! agents_ok )); then REPLY=$agents_why
   else return 0
   fi
   return 1
@@ -164,23 +167,56 @@ guard() {
   return 1
 }
 
+# A plist as JSON, in $REPLY. 1: plutil -lint fails, or it holds no dictionary, so launchd
+# can't read it. 2: it parses, but plutil can't turn it into JSON. A date or data value has no
+# JSON form, so plutil refuses a whole plist holding one: its xml form, with each date and data
+# value an empty string (plutil's xml1 puts nothing but text inside them), converts instead and
+# keeps every path. plutil's xml1 indents all but the top level, so a top-level dictionary
+# starts a line.
+plist_json() {
+  local xml
+  plutil -lint -s -- $1 >/dev/null 2>&1 && xml=$(plutil -convert xml1 -o - -- $1 2>/dev/null) || return 1
+  [[ $xml == *$'\n''<dict>'* || $xml == *$'\n''<dict/>'* ]] || return 1
+  xml=${xml//\<date\>[^<]#\<\/date\>/<string/>}
+  xml=${xml//\<data\>[^<]#\<\/data\>/<string/>}
+  REPLY=$(plutil -convert json -o - -- - <<<$xml 2>/dev/null) || return 2
+}
+
 # Launch agents: a program or folder that is gone, a Month and Day that has passed (launchd
 # fires it again every year), a label no repo declares, a job that keeps crashing.
 check_launchd() {
-  local agents=$HOME/Library/LaunchAgents plist json label exe script dir dates md p where info runs code signal props gone
-  local -a missing paths expired_once
+  local agents=$HOME/Library/LaunchAgents plist json out label exe script dir dates md p where info runs code signal props gone
+  local -a missing expired_once
   local -A ours
-  local today=$(strftime '%m%d' $now)
-  if (( ! $+commands[plutil] )); then
-    note "Launch agents were not checked: plutil isn't on PATH. --fix touches no file or folder without it."
-    return
-  fi
+  local today=$(strftime '%m%d' $now) tool
+  for tool in plutil jq; do
+    if (( ! $+commands[$tool] )); then
+      agents_why="$tool unavailable"
+      note "Launch agents were not checked: $tool isn't on PATH. --fix does nothing without it."
+      return
+    fi
+  done
   agents_ok=1
   for plist in $agents/*.plist(N); do
-    if ! json=$(plutil -convert json -o - -- $plist 2>/dev/null); then
-      finding launchd noah 0 "A plist launchd can't read" $plist "Fix it or delete it."
+    plist_json $plist
+    case $? in
+      1)
+        finding launchd noah 0 "A plist launchd can't read" $plist "Fix it or delete it."
+        continue
+        ;;
+      2)
+        agents_ok=0 agents_why="the paths in ${plist:t} were not read"
+        note "$plist parses, but plutil could not turn it into JSON, so what it names was not read. --fix does nothing without it."
+        continue
+        ;;
+    esac
+    json=$REPLY
+    if ! out=$(jq -r '[.Program, .WorkingDirectory, (.ProgramArguments // [])[]] | .[] | strings | select(startswith("/"))' <<<$json 2>/dev/null); then
+      agents_ok=0 agents_why="the paths in ${plist:t} were not read"
+      note "jq could not read the paths in $plist. --fix does nothing without them."
       continue
     fi
+    for p in ${(f)out}; agent_paths+=${p:A}$'\n'
     label=$(jq -r '.Label // empty' <<<$json)
     [[ -n $label ]] || continue # an empty placeholder, as Google's updater leaves
     ours[$label]=$plist
@@ -191,8 +227,6 @@ check_launchd() {
          (.WorkingDirectory // ""),
          ([.StartCalendarInterval | if type == "array" then .[] elif type == "object" then . else empty end
            | select(.Month != null) | "\(.Month)/\(.Day // 1)"] | join(" "))] | join("\u001f")' <<<$json)
-    paths=(${(f)"$(jq -r '[.Program, .WorkingDirectory, (.ProgramArguments // [])[]] | .[] | strings | select(startswith("/"))' <<<$json)"})
-    for p in $paths; agent_paths+=${p:A}$'\n'
     if [[ $label == com.noahbrauner.once.* ]]; then
       # once's own record of the job (home/bin/once) has its full date: expired is a day past
       # its window, or no record at all while it isn't running.
@@ -901,7 +935,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
       for note_ in $notes; { shown $note_; print -r -- "<li>$REPLY</li>"; }
       print -r -- '</ul></div></section>'
     fi
-    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm and every ~/coding/.swarm* beside it, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names, and it touches no file or folder when it cannot read what is open (lsof) or what launch agents name (plutil). Sizes are on disk; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
+    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm and every ~/coding/.swarm* beside it, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names, and it does nothing at all (no file or folder, no branch, no cleaning tool) when it cannot read what is open (lsof) or what launch agents name (plutil and jq). Sizes are on disk; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
     print -r -- '</main>
 </body>
 </html>'
@@ -923,21 +957,26 @@ integer i st
 if (( fixing )); then
   # What is open now, not when the checks began: a process may have opened a path since.
   snapshot_open
-  if ! known; then
-    fail "--fix touched no file or folder: $REPLY${open_why:+ ($open_why)}" # open_why is empty when lsof answered
-    note "--fix touched no file or folder: $REPLY."
+  if known; then
+    for (( i = 1; i <= $#F_tier; i++ )); do
+      [[ $F_tier[i] == fix ]] || continue
+      REPLY=
+      eval "${F_fix[i]}"
+      st=$?
+      case $st in
+        0) F_done[i]=done ;;
+        2) F_done[i]="skipped, $REPLY" ;;
+        *) F_done[i]="failed, $REPLY"; fail "--fix failed: $REPLY" ;;
+      esac
+    done
+  else
+    # Not knowing what is open or what launch agents name, --fix does nothing: no path, no
+    # branch and no cleaning tool.
+    why=$REPLY
+    for (( i = 1; i <= $#F_tier; i++ )); do [[ $F_tier[i] == fix ]] && F_done[i]="skipped, $why"; done
+    fail "--fix touched no file or folder: $why${open_why:+ ($open_why)}" # open_why is empty when lsof answered
+    note "--fix touched no file or folder: $why."
   fi
-  for (( i = 1; i <= $#F_tier; i++ )); do
-    [[ $F_tier[i] == fix ]] || continue
-    REPLY=
-    eval "${F_fix[i]}"
-    st=$?
-    case $st in
-      0) F_done[i]=done ;;
-      2) F_done[i]="skipped, $REPLY" ;;
-      *) F_done[i]="failed, $REPLY"; fail "--fix failed: $REPLY" ;;
-    esac
-  done
 fi
 
 # Totals, and one line per finding for the log.

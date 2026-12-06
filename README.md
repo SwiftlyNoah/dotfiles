@@ -344,9 +344,9 @@ DerivedData, unavailable simulators, expired `once` jobs, clean merged worktrees
 idle for two weeks, and `node_modules` in projects idle for two months. It never acts in
 `~/coding/.swarm` (or any `~/coding/.swarm*`), `~/coding/.worktrees`, `~/me`, Appier's repos or
 the live checkouts, nor on anything unmerged, uncommitted, open in a process or named by a
-launch agent. When `lsof` or `plutil` can't say what is open or what launch agents name, it
-touches no file or folder, and the run fails in job health and exits 1, as it does when a fix
-fails.
+launch agent. When `lsof`, `plutil` or `jq` can't say what is open or what launch agents name,
+it does nothing at all (no file or folder, no branch, no cleaning tool), and the run fails in
+job health and exits 1, as it does when a fix fails.
 
 A daily job, `mac-disk --sample`, records where the rest goes: the free space on `/`, the size
 of `~/.claude/projects`, each folder in `~/coding` and `~/.local/state`, the caches, `~/me`
