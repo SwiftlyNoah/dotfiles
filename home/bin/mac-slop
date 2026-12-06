@@ -746,9 +746,9 @@ td a:hover { color: var(--bar); }
 h2 { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0;
   padding: 14px 18px; font-size: 17px; border-bottom: 1px solid var(--line); }
 h2 small { color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.f { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; padding: 13px 18px; border-top: 1px solid var(--line); }
+.f { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 16px; padding: 13px 18px; border-top: 1px solid var(--line); }
 h2 + .f { border-top: 0; }
-.what { font-weight: 600; }
+.what { font-weight: 600; overflow-wrap: anywhere; }
 .size { font-weight: 600; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .size.zero { color: var(--muted); font-weight: 500; }
 .path { grid-column: 1 / -1; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow-wrap: anywhere; }
