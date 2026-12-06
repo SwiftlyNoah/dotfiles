@@ -507,8 +507,8 @@ local function barTrigger(args)
   hs.task.new(barPath, nil, args):start()
 end
 -- Each event goes to the bar only when what it says changed. The last of each is kept, and all
--- of them are sent again every minute (barHeal below), so one the bar missed (it reloaded, or
--- its `hs` call timed out) is put right within a minute.
+-- of them are sent again when the bar starts and every minute (BarPrivacy.push below), so one
+-- the bar missed (its `hs` call timed out) is put right within a minute.
 local barSent = {}
 local function barSend(event, force, ...)
   local args = { "--trigger", event, ... }
@@ -568,8 +568,10 @@ pushFocus(true)
 -- counted in a file so a Hammerspoon reload doesn't forget them. What it does goes to its log.
 -- Noah's Mac's guard (apps/noahs-mac/Sources/BarGuard.swift) owns the rest: a SketchyBar that
 -- isn't running, doesn't answer or is half loaded. So this leaves a stopped SketchyBar alone and
--- holds off for a minute after the guard restarts it, so it never reloads a bar that the guard
--- is still bringing up.
+-- holds off for a minute after the guard restarts it (its bar-guard.json, Swift dates).
+-- The other way round, each reload's time is in BAR_RELOADS, ~/.local/state/bar-watchdog.json,
+-- written whole before the reload starts: {"reloads":[1765000000,1765003600]}, Unix seconds,
+-- oldest first, only the last hour's. The guard can read it to hold off a minute after a reload.
 local BAR_LOG = HOME .. "/Library/Logs/sketchybar/watchdog.log"
 local BAR_RELOADS = HOME .. "/.local/state/bar-watchdog.json"
 local GUARD_RESTARTS = HOME .. "/Library/Application Support/Noah's Mac/bar-guard.json"
@@ -596,16 +598,32 @@ local barReloads = lastHour((readJSON(BAR_RELOADS) or {}).reloads, os.time(), 0)
 -- For a look from the hs tool: hs -c 'return BarWatch()'.
 function BarWatch()
   return string.format("missing=%ds away=%s reloading=%s reloads=%d",
-    barMissingSince and os.time() - barMissingSince or 0, tostring(barScreensAway), tostring(barReloading), #barReloads)
+    barMissingSince and os.time() - barMissingSince or 0, tostring(barScreensAway ~= false), tostring(barReloading), #barReloads)
 end
 local function barRunning()
   local _, ok = hs.execute("/usr/bin/pgrep -qx -u " .. os.getenv("USER") .. " sketchybar")
   return ok == true
 end
+-- barScreensAway is when the screens went away (asleep, locked or switched from), or false, and
+-- it holds off the 2 second look and the watchdog. The caffeinate events below set and clear it,
+-- but after a missed wake a screen share would wait for the minute's heal to go private. So it
+-- holds only while the session agrees: locked, off the console, or no keyboard or mouse since
+-- (either would have woken the screens). Otherwise it clears itself.
+local function screensAway()
+  if not barScreensAway then return false end
+  local session = hs.caffeinate.sessionProperties() or {}
+  if session.CGSSessionScreenIsLocked or session.kCGSSessionOnConsoleKey == false
+    or hs.host.idleTime() >= os.time() - barScreensAway - 2 then
+    return true
+  end
+  barScreensAway = false
+  barLog("the screens were marked away, but I'm using them; looking again")
+  return false
+end
 local function watchBand(band)
   -- A reload that never reported back holds off the next only for 30 seconds.
   if barReloading and os.time() - barReloading > 30 then barReloading = false end
-  if band or barScreensAway or barReloading or hs.fs.attributes(barPath) == nil then
+  if band or screensAway() or barReloading or hs.fs.attributes(barPath) == nil then
     barMissingSince, barHolding = nil, false
     return
   end
@@ -624,7 +642,9 @@ local function watchBand(band)
   end
   barHolding = false
   barReloads[#barReloads + 1] = now
-  if not hs.json.write({ reloads = barReloads }, BAR_RELOADS, false, true) then
+  -- Renamed into place, so the guard never reads a half-written file.
+  local partial = BAR_RELOADS .. ".partial"
+  if not (hs.json.write({ reloads = barReloads }, partial, false, true) and os.rename(partial, BAR_RELOADS)) then
     barLog("couldn't save the reload count to " .. BAR_RELOADS)
   end
   barReloading = now
@@ -662,7 +682,10 @@ local function look()
   end
   return captured, band
 end
-function BarPrivacy.push(force)
+-- With `all`, privacy goes out together with everything else the bar was last told, in one call:
+-- for the bar's hello (privacy.lua asks with true when it starts, and the backup pill has no ask
+-- of its own), the minute's heal and a wake.
+function BarPrivacy.push(all)
   local captured, band = look()
   local why
   if BarPrivacy.manual then why = "held on (ctrl alt H)"
@@ -670,16 +693,18 @@ function BarPrivacy.push(force)
   elseif captured then why = "the screen, camera or microphone is in use"
   end
   BarPrivacy.on, BarPrivacy.why = why ~= nil, why or ""
-  barSend("noah_privacy", force, "ON=" .. (BarPrivacy.on and "1" or "0"), "WHY=" .. BarPrivacy.why)
+  local on, reason = "ON=" .. (BarPrivacy.on and "1" or "0"), "WHY=" .. BarPrivacy.why
+  if all then
+    barSent.noah_privacy = { "--trigger", "noah_privacy", on, reason }
+    local args = {}
+    for _, sent in pairs(barSent) do table.move(sent, 1, #sent, #args + 1, args) end
+    barTrigger(args)
+  else
+    barSend("noah_privacy", false, on, reason)
+  end
   watchBand(band)
 end
--- A fresh look, then everything the bar was last told again, in one call.
-local function barHeal()
-  BarPrivacy.push()
-  local args = {}
-  for _, sent in pairs(barSent) do table.move(sent, 1, #sent, #args + 1, args) end
-  if #args > 0 then barTrigger(args) end
-end
+local function barHeal() BarPrivacy.push(true) end
 -- Nothing tells Hammerspoon that a screen capture started, so the windows are looked at every
 -- 2 seconds while the screens are awake. The camera and microphone do say when they start or
 -- stop, and so does a new window (a share's toolbar, the screen picker): each of those gets a
@@ -712,7 +737,7 @@ if hs.fs.attributes(barPath) then
     hs.alert.show(BarPrivacy.manual and "Bar: private" or "Bar: back to normal", 0.8)
     BarPrivacy.push()
   end)
-  BarLook = hs.timer.doEvery(2, function() if not barScreensAway then BarPrivacy.push() end end)
+  BarLook = hs.timer.doEvery(2, function() if not screensAway() then BarPrivacy.push() end end)
   BarHeal = hs.timer.doEvery(60, barHeal)
   -- A failure here mustn't stop the rest of this file from loading.
   local ok, err = pcall(function()
@@ -732,7 +757,7 @@ BarScreenSleep = hs.caffeinate.watcher.new(function(event)
   local w = hs.caffeinate.watcher
   if event == w.screensDidSleep or event == w.screensDidLock or event == w.systemWillSleep
     or event == w.sessionDidResignActive then
-    barScreensAway = true
+    barScreensAway = os.time()
   elseif event == w.screensDidWake or event == w.screensDidUnlock or event == w.systemDidWake
     or event == w.sessionDidBecomeActive then
     barScreensAway, barMissingSince = false, nil
