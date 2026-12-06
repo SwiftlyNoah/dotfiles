@@ -46,7 +46,7 @@ job_health_start mac-slop 10080 "$HOME/Library/Logs/mac-slop.log" # weekly, Sund
 readonly LOG_BIG_MB=50 LOG_GROWTH_MB_PER_DAY=10 LOG_IDLE_DAYS=60 GIT_IDLE_DAYS=14 STASH_DAYS=30
 readonly DEPS_IDLE_DAYS=60 JOB_TEMP_DAYS=30 DERIVED_DATA_DAYS=14 TRASH_DAYS=30 DOWNLOADS_DAYS=60
 readonly KEEP_CLAUDE_VERSIONS=2 KEEP_REPORTS=4 CRASH_LOOP_RUNS=10
-# Each cache's cap in MB, and what cleans it.
+# Each cache's cap in MB (check_caches says what cleans each).
 typeset -A cap_mb=(uv 3072 npm 2048 puppeteer 1024 playwright 1024 huggingface 5120 cocoapods 1024
   swiftpm 1024 homebrew 2048 claude-pool-check 10240)
 
@@ -88,11 +88,14 @@ count() { if (( $1 == 1 )); then REPLY="1 $2"; else REPLY="$1 $3"; fi; } # n, on
 older() { (( $1 < now - $2 * day )); } # epoch, days
 days_since() { REPLY=$(( (now - $1) / day )); }
 # Nothing under path changed in that many days. With a third argument, git metadata and
-# dependency folders don't count. A tree find can't read all of counts as changed.
+# dependency folders don't count. A tree find can't read all of counts as changed. find
+# compares with a file dated that many days back, made once a run.
+typeset -A refs_made
 untouched() { # path, days, [skip]
   local ref=$state/.refs/$2 found
-  if [[ ! -e $ref ]]; then
+  if [[ -z ${refs_made[$2]:-} ]]; then
     mkdir -p ${ref:h} && touch -t $(strftime '%Y%m%d%H%M.%S' $(( now - $2 * day ))) $ref || return 1
+    refs_made[$2]=1
   fi
   if [[ -n ${3:-} ]]; then
     found=$(find $1 \( -name .git -o -name node_modules -o -name Pods -o -name .venv -o -name venv \) -prune \
@@ -130,7 +133,7 @@ guard() {
 # fires it again every year), a label no repo declares, a job that keeps crashing.
 check_launchd() {
   local agents=$HOME/Library/LaunchAgents plist json label exe script dir dates md p where info runs code signal props gone
-  local -a missing paths once_jobs
+  local -a missing paths expired_once
   local -A ours
   local today=$(strftime '%m%d' $now)
   if (( ! $+commands[plutil] )); then
@@ -154,7 +157,21 @@ check_launchd() {
            | select(.Month != null) | "\(.Month)/\(.Day // 1)"] | join(" "))] | join("\u001f")' <<<$json)
     paths=(${(f)"$(jq -r '[.Program, .WorkingDirectory, (.ProgramArguments // [])[]] | .[] | strings | select(startswith("/"))' <<<$json)"})
     for p in $paths; agent_paths+=${p:A}$'\n'
-    if [[ $label == com.noahbrauner.once.* ]]; then once_jobs+=($label); continue; fi
+    if [[ $label == com.noahbrauner.once.* ]]; then
+      # once's own record of the job (home/bin/once) has its full date: expired is a day past
+      # its window, or no record at all while it isn't running.
+      local job=$HOME/.local/state/once/${label#com.noahbrauner.once.}.job epoch= window=0
+      if [[ -r $job ]]; then
+        local -a record=(${(f)"$(<$job)"})
+        epoch=${${(M)record:#epoch=*}#epoch=} window=${${(M)record:#window=*}#window=}
+      fi
+      if [[ -e ${job:r}.running ]]; then
+        :
+      elif [[ $epoch != <-> ]] || (( epoch + ${window:-0} + day < now )); then
+        expired_once+=($label)
+      fi
+      continue
+    fi
 
     missing=()
     for p in $exe $script; [[ $p == /* && ! -e $p ]] && missing+=($p)
@@ -178,14 +195,14 @@ check_launchd() {
     fi
   done
 
-  if (( $#once_jobs )); then
-    count $#once_jobs "one-time job" "one-time jobs"
+  if (( $#expired_once )); then
+    count $#expired_once "expired one-time job" "expired one-time jobs"
     if (( $+commands[once] )); then
-      finding launchd fix 0 "$REPLY from home/bin/once" $agents \
-        "--fix runs once reap, which removes each a day past its window." fix_once
+      finding launchd fix 0 "$REPLY from home/bin/once: ${(j:, :)expired_once}" $agents \
+        "--fix runs once reap, which removes them." fix_once
     else
-      finding launchd noah 0 "$REPLY from home/bin/once, which isn't on PATH" $agents \
-        "Install the dotfiles' once (a rebuild), so its hourly reap removes them when they expire."
+      finding launchd noah 0 "$REPLY from home/bin/once, which isn't on PATH: ${(j:, :)expired_once}" $agents \
+        "Rebuild, so once and its hourly reap are installed, or remove them: launchctl bootout gui/$UID/<label>, then delete the plist."
     fi
   fi
 
@@ -240,19 +257,18 @@ check_logs() {
     zstat -H stat_ -- $f 2>/dev/null || continue
     kb=$(( stat_[size] / 1024 ))
     lines+=("$f"$'\t'"$kb"$'\t'"$now")
+    rate=0
+    if [[ -n ${previous[$f]:-} ]]; then
+      prev_kb=${previous[$f]% *} prev_at=${previous[$f]#* }
+      (( now - prev_at >= 3600 )) && rate=$(( (kb - prev_kb) * day / (now - prev_at) ))
+    fi
     if (( kb > LOG_BIG_MB * 1024 )); then
       finding logs noah $kb "A log over $LOG_BIG_MB MB" $f \
-        "Read its last lines (a log this size usually repeats one error), fix what writes it, then empty it: : >'$f'."
-    elif [[ -n ${previous[$f]:-} ]]; then
-      prev_kb=${previous[$f]% *} prev_at=${previous[$f]#* }
-      if (( now - prev_at >= 3600 )); then
-        rate=$(( (kb - prev_kb) * day / (now - prev_at) ))
-        human $rate
-        (( rate > LOG_GROWTH_MB_PER_DAY * 1024 )) && finding logs noah $kb "A log growing $REPLY a day" $f \
-          "Find what writes it so fast and quiet it, or rotate the log."
-      fi
-    fi
-    if older $stat_[mtime] $LOG_IDLE_DAYS; then
+        "Read its last lines (a log this size usually repeats one error), fix what writes it, then empty the file."
+    elif (( rate > LOG_GROWTH_MB_PER_DAY * 1024 )); then
+      human $rate
+      finding logs noah $kb "A log growing $REPLY a day" $f "Find what writes it so fast and quiet it, or rotate the log."
+    elif older $stat_[mtime] $LOG_IDLE_DAYS; then
       idle_kb[${f:h}]=$(( ${idle_kb[${f:h}]:-0} + kb )) idle_n[${f:h}]=$(( ${idle_n[${f:h}]:-0} + 1 ))
     fi
   done
@@ -417,7 +433,7 @@ dirty_idle() { # worktree: uncommitted changes (Finder's .DS_Store aside) nobody
 # node_modules, Pods and virtual environments in trees nobody touched for 60 days. A tree is
 # the git worktree holding the folder, or its parent outside git.
 check_deps() {
-  local d tree why
+  local d tree
   local -A idle
   for d in ${(f)"$(find $code_roots -maxdepth 6 -name .git -prune -o \( -name node_modules -o -name Pods -o -name .venv \) -type d -print -prune 2>/dev/null)"}; do
     tree=$(git -C ${d:h} rev-parse --show-toplevel 2>/dev/null) || tree=${d:h}
@@ -448,9 +464,12 @@ check_caches() {
   typeset -A label=(uv "uv's cache" npm "npm's cache" puppeteer "Puppeteer's browsers"
     playwright "Playwright's browsers" huggingface "Hugging Face models" cocoapods "CocoaPods' cache"
     swiftpm "SwiftPM's cache" homebrew "Homebrew's download cache" claude-pool-check "claude-pool's check cache")
-  typeset -A tool=(uv "uv cache prune --force" npm "npm cache clean --force" cocoapods "pod cache clean --all"
-    swiftpm "swift package purge-cache" homebrew "brew cleanup --prune=all"
-    claude-pool-check "claude-pool's scripts/prune-check-cache")
+  typeset -A tool=(uv "uv cache prune --force, which removes only what nothing references"
+    npm "npm cache clean --force; npm downloads what it needs again"
+    cocoapods "pod cache clean --all; pod install downloads what it needs again"
+    swiftpm "swift package purge-cache; the next build fetches what it needs again"
+    homebrew "brew cleanup --prune=all, which removes old downloads and old versions"
+    claude-pool-check "claude-pool's prune-check-cache, which removes the builds of worktrees that are gone or unused for a week")
   typeset -A advice=(
     puppeteer "Delete the browser builds no project pins (npx @puppeteer/browsers clear removes them all; Puppeteer downloads what it needs again)."
     playwright "npx playwright uninstall --all removes them; npx playwright install brings back what a project pins."
@@ -465,8 +484,7 @@ check_caches() {
     (( kb > cap )) || continue
     human $cap
     if [[ -n ${tool[$name]:-} ]]; then
-      finding caches fix $kb "$label[$name] is over its $REPLY cap" $dir \
-        "--fix runs $tool[$name], which removes only what nothing uses, so it frees part of this." fix_cache $name $dir
+      finding caches fix $kb "$label[$name] is over its $REPLY cap" $dir "--fix runs $tool[$name]." fix_cache $name $dir
     else
       finding caches noah $kb "$label[$name] are over their $REPLY cap" $dir $advice[$name]
     fi
@@ -543,7 +561,7 @@ check_disk() {
   for dir days field in $HOME/.Trash $TRASH_DAYS ctime $HOME/Downloads $DOWNLOADS_DAYS mtime; do
     [[ -d $dir ]] || continue
     if ! ls -A $dir >/dev/null 2>&1; then
-      note "${dir/#$HOME/~} was not checked: this process may not read it (Full Disk Access)."
+      note "$dir was not checked: this process may not read it (Full Disk Access)."
       continue
     fi
     n=0 kb=0

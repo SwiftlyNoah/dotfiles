@@ -135,7 +135,12 @@ if [[ -n $plutil ]]; then
   agent org.nix-community.home.old '"ProgramArguments": ["/bin/sh"]'
   agent org.nix-community.home.current '"ProgramArguments": ["/bin/sh"]'
   cp $A/org.nix-community.home.current.plist $tmp/hm/
-  agent com.noahbrauner.once.20270101T0000-echo '"ProgramArguments": ["/bin/sh"], "StartCalendarInterval": {"Month": 1, "Day": 1}'
+  # once's jobs: one a day past its window, one still ahead (next year to launchd's Month and Day).
+  agent com.noahbrauner.once.expired '"ProgramArguments": ["/bin/sh"], "StartCalendarInterval": {"Month": 1, "Day": 1}'
+  agent com.noahbrauner.once.ahead '"ProgramArguments": ["/bin/sh"], "StartCalendarInterval": {"Month": 1, "Day": 1}'
+  mkdir -p $H/.local/state/once
+  print -l "epoch=$(( T - 2 * day ))" window=1800 >$H/.local/state/once/expired.job
+  print -l "epoch=$(( T + 300 * day ))" window=1800 >$H/.local/state/once/ahead.job
   agent com.noahbrauner.crashy '"ProgramArguments": ["/bin/sh"], "KeepAlive": true'
   print -r -- '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>' >$A/com.google.placeholder.plist
 fi
@@ -151,6 +156,8 @@ mkdir -p $L/old $H/.local/state/studio-migrate $tmp/state
 dd if=/dev/zero of=$L/big.log bs=1048576 count=0 seek=60 2>/dev/null
 dd if=/dev/zero of=$L/growing.log bs=1048576 count=0 seek=20 2>/dev/null
 print -r -- "$L/growing.log"$'\t'1024$'\t'$(( T - day )) >$tmp/state/log-sizes.tsv
+# An earlier run's age marks, from long ago: each run dates them again from its own clock.
+mkdir -p $tmp/state/.refs && touch -t 200101010000 $tmp/state/.refs/{14,30,60}
 print old >$L/old/a.log; print old >$L/old/b.log
 print fresh >$L/fresh.log
 print migrated >$H/.local/state/studio-migrate/run.log
@@ -258,7 +265,8 @@ if [[ -n $plutil ]]; then
   not_said "a plist whose program a repo tracks is declared" "com.example.tracked"
   said "a home-manager job no longer in the generation" "org.nix-community.home.old: no repo declares it"
   not_said "a home-manager job in the generation" "org.nix-community.home.current"
-  said_as "once's jobs go to once reap" fix "1 one-time job from home/bin/once"
+  said_as "an expired once job goes to once reap" fix "1 expired one-time job from home/bin/once: com.noahbrauner.once.expired  "
+  not_said "a once job still ahead is not reported" "once.ahead"
   said "a crash looping job" "com.noahbrauner.crashy is crash looping: 57 starts since it loaded, last exit 1"
   said "a job loaded from outside LaunchAgents" "local.tmpjob is loaded from $tmp/elsewhere/job.plist, which no repo declares (that plist is gone)"
   not_said "an app's own helper" "com.vendor.helper"
