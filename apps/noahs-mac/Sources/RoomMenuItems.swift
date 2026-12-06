@@ -14,6 +14,46 @@ enum RoomMenuItems {
     (item.representedObject as? Box)?.action
   }
 
+  /// Items from the bar's rows (MenuExport.otherRows), so both menus say the same thing. Each
+  /// row with a link sends `selector` to `target` with the link as its representedObject; a
+  /// group's rows go in its submenu, and each section starts after a separator.
+  static func items(_ rows: [MenuRow], target: AnyObject, selector: Selector) -> [NSMenuItem] {
+    var top: [NSMenuItem] = []
+    var groups: [String: NSMenuItem] = [:]
+    for row in rows {
+      let item: NSMenuItem
+      switch row.kind {
+      case "section":
+        top.append(.separator())
+        item = .sectionHeader(title: row.text)
+      case "separator":
+        item = .separator()
+      default:
+        item = NSMenuItem(title: row.text, action: nil, keyEquivalent: "")
+        item.subtitle = row.subtitle
+        item.state = row.checked ? .on : .off
+        item.isEnabled = false
+        if row.kind == "group", let id = row.id {
+          item.submenu = NSMenu()
+          item.submenu?.autoenablesItems = false
+          groups[id] = item
+        } else if let link = row.link {
+          item.action = selector
+          item.target = target
+          item.representedObject = link
+          item.isEnabled = row.enabled
+        }
+      }
+      if let id = row.group, let group = groups[id] {
+        group.submenu?.addItem(item)
+        if item.isEnabled { group.isEnabled = true }
+      } else {
+        top.append(item)
+      }
+    }
+    return top
+  }
+
   private static func item(_ entry: RoomEntry, _ dots: [String: [String]]?, _ target: AnyObject, _ selector: Selector) -> NSMenuItem {
     switch entry {
     case .info(let text):

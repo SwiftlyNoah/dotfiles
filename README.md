@@ -48,14 +48,15 @@ to the chimes.
   lights and automations, live from noah-os's `noah room` (the moon takes the light bars'
   color, and fills with amber during wind down), with Focus (⌃⌥F) and Watch (⌃⌥W) from
   anywhere, the other scenes, Room off, Leaving, Going to bed and an hour's pause; whether
-  my portal is up, with Open Portal (⌘O) and Copy Link (on a Mac that doesn't serve it, the
+  my portal is up, with Open portal and Copy link (on a Mac that doesn't serve it, the
   portal on the tailnet machine named by `portalHost` in my settings); AirDrop on for 10, 30 or 60 minutes
   (the moon turns into radio waves while it's on); and the wallpaper following the sun or
-  held at any of its twelve times, each shown as a thumbnail. Built from source with
+  held at any of its twelve times. Opening the menu checks the room, the portal and the scene
+  colors again, so it never shows an old answer for long. Built from source with
   `swiftc` on every rebuild that changes it, and started at login. On a Mac without noah-os
   (my laptop), the Room section runs the same `noah room` commands on the Mac named by
   `roomHost` in my settings, over ssh. `test.sh` builds it without installing it and runs the
-  room's tests against a fake `noah` (and a fake `ssh`).
+  room's tests against a fake `noah` (and a fake `ssh`), then the menu's and the bar guard's.
 - **A bar of my own in place of the menu bar** ([`home/.config/sketchybar`](home/.config/sketchybar),
   [SketchyBar](https://github.com/FelixKratz/SketchyBar) in Lua): a translucent, blurred Lilac
   Moon band across the top that runs on around the screen as a thin frame with rounded inner
@@ -72,8 +73,9 @@ to the chimes.
   beside the notch. Three things bring the bar back: launchd starts SketchyBar again when it
   exits; Noah's Mac asks it for its band and clock every 15 seconds and restarts it through
   launchd when it stops answering, loads only half its config or its clock stops (with a
-  notification, at most once a minute and five times an hour), showing its own moon in the
-  menu bar until the bar is back; and Hammerspoon reloads it when it runs but its band window
+  notification, at most once a minute and five times an hour, and each step in
+  `~/Library/Logs/noahs-mac.log`), putting its own moon back in the menu bar, where it shows
+  once the band is gone, until the bar is back; and Hammerspoon reloads it when it runs but its band window
   is gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked.
   If one pill's Lua breaks, the rest still draw and a small red pill names the broken one. `test/run.sh` loads the whole bar
   headless against invented data in under a second (`nix flake check` runs it too), and

@@ -4,16 +4,17 @@
 // time the moon changes, the bar gets a `noah_moon` event with its state and color, so the color
 // rules stay here, in RoomIcon, and nowhere else. The bar reaches back through noahsmac:// links
 // (Info.plist in build.sh): `moon` sends the moon and the menu again (the bar asks when it
-// starts, which also tells the guard it's back), `menu` opens the native menu at the pointer,
-// and every menu action has a link of its own (App.swift).
-import AppKit
+// starts, which also tells the guard it's back), `menu` freshens what the menu shows (the bar
+// asks each time it opens the menu), and every menu action has a link of its own (App.swift).
+import Foundation
 
 enum Bar {
-  /// SketchyBar as home-manager installs it; nil on a Mac or account without the bar.
-  static let sketchybar: String? = {
+  /// SketchyBar as home-manager installs it, looked up each time it's needed (a stat), so a bar
+  /// installed or removed while this app runs is noticed; nil on a Mac or account without it.
+  static var sketchybar: String? {
     let path = "/etc/profiles/per-user/\(NSUserName())/bin/sketchybar"
     return FileManager.default.isExecutableFile(atPath: path) ? path : nil
-  }()
+  }
 
   /// The event's variables: STATE is plain, tinted, wind_down or airdrop; COLOR is "#rrggbb"
   /// for tinted and empty otherwise.

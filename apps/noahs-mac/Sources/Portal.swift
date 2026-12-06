@@ -112,24 +112,10 @@ final class Portal {
     return http.statusCode < 500
   }
 
-  /// Runs a command and returns its output, or nil if it failed.
+  /// Runs a command and returns its output, or nil if it failed or took over 5 s (a hung
+  /// Tailscale must not freeze the Portal line).
   nonisolated private static func run(_ path: String, _ args: [String]) async -> Data? {
-    await withCheckedContinuation { continuation in
-      DispatchQueue.global().async {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = args
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch {
-          continuation.resume(returning: nil)
-          return
-        }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        continuation.resume(returning: process.terminationStatus == 0 ? data : nil)
-      }
-    }
+    guard case .exited(code: 0, let output, _) = await Child.run([path] + args, timeout: 5) else { return nil }
+    return Data(output.utf8)
   }
 }

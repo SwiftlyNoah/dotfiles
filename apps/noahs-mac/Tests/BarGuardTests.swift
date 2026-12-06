@@ -10,16 +10,19 @@ final class FakeBar {
   enum State { case fine, stopped, hung, frozen, hidden }
 
   var bar = State.fine
+  /// Whether SketchyBar is installed at all.
+  var installed = true
   var now = Date(timeIntervalSince1970: 2_000_000_000)
   var away = false
   var queries = 0
   var timeouts: [TimeInterval] = []
   var kickstarts: [Date] = []
   var notes: [String] = []
+  var messages: [String] = []
   var logs: [String] = []
   var shown: [Bool] = []
-  /// What launchctl exits with.
-  var launchctl: Int32 = 0
+  /// What launchctl exits with, or nil when it never answers.
+  var launchctl: Int32? = 0
   /// While set, the next query waits here until the test resumes it.
   var hold = false
   var held: CheckedContinuation<Void, Never>?
@@ -30,17 +33,21 @@ final class FakeBar {
 
   var world: BarWorld {
     BarWorld(
+      sketchybar: { [unowned self] in self.installed ? "/fake/sketchybar" : nil },
       run: { [unowned self] args, timeout in await self.answer(args, timeout) },
       now: { [unowned self] in self.now },
       away: { [unowned self] in self.away },
-      notify: { [unowned self] title, _ in self.notes.append(title) },
+      notify: { [unowned self] title, message in
+        self.notes.append(title)
+        self.messages.append(message)
+      },
       log: { [unowned self] in self.logs.append($0) },
       limits: limits
     )
   }
 
   func makeGuard() -> BarGuard {
-    let barGuard = BarGuard(sketchybar: "/fake/sketchybar", job: "gui/501/test.sketchybar", world: world)
+    let barGuard = BarGuard(job: "gui/501/test.sketchybar", world: world)
     barGuard.onDown = { [unowned self] in self.shown.append($0) }
     return barGuard
   }
@@ -58,7 +65,8 @@ final class FakeBar {
     if args.first == "/bin/launchctl" {
       guard args == ["/bin/launchctl", "kickstart", "-k", "gui/501/test.sketchybar"] else { return .failed("not the test job") }
       kickstarts.append(now)
-      return .exited(code: launchctl, output: "")
+      guard let launchctl else { return .timedOut }
+      return .exited(code: launchctl, output: "", error: launchctl == 0 ? "" : "Could not find service in domain\n")
     }
     guard args == ["/fake/sketchybar", "--query", "edge.band", "--query", "clock.seconds"] else { return .failed("not the fake bar") }
     queries += 1
@@ -67,7 +75,7 @@ final class FakeBar {
       await withCheckedContinuation { held = $0 }
     }
     switch bar {
-    case .stopped: return .exited(code: 1, output: "")
+    case .stopped: return .exited(code: 1, output: "", error: Self.notFound)
     case .hung: return .timedOut
     case .fine: tick += 1
     case .frozen, .hidden: break
@@ -80,6 +88,8 @@ final class FakeBar {
   static let query = try! String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
     .deletingLastPathComponent().appending(path: "Fixtures/bar/query.txt"), encoding: .utf8)
   static let seconds = "\"value\": \":42 AM\""
+  /// What SketchyBar prints to stderr when the band isn't there.
+  static let notFound = "[!] Query: Item 'edge.band' not found\n"
   static let clockRect = "\t\t\"display-1\": {\n\t\t\t\"origin\": [ 3368.000000, 0.000000 ],\n\t\t\t\"size\": [ 56.000000, 40.000000 ]\n\t\t}\n"
 
   /// The real query's output with the clock at `seconds`, and off screen unless `shown`.
@@ -278,7 +288,7 @@ extension Tester {
       await f.check(g, 3)
       equal(f.kickstarts.count, 1)
       equal(f.notes, ["The bar didn't restart"])
-      expect(f.logs.contains { $0.contains("failed (exit 113)") }, "the failure is logged: \(f.logs)")
+      expect(f.logs.contains { $0.contains("failed (exit 113: Could not find service in domain)") }, "the failure is logged: \(f.logs)")
       await f.check(g, 4 * 50) // the rest of the hour
       equal(f.kickstarts.count, 5)
       equal(f.notes.filter { $0 == "The bar restarted" }.count, 0)
@@ -300,13 +310,14 @@ extension Tester {
       equal(f.kickstarts.count, 1)
     }
 
-    await test("the real runner answers, stops a command that runs past its timeout, and says why one can't start") {
-      equal(await BarWorld.run(["/bin/echo", "hello"], timeout: 2), .exited(code: 0, output: "hello\n"))
-      equal(await BarWorld.run(["/usr/bin/false"], timeout: 2), .exited(code: 1, output: ""))
+    await test("the real runner answers with stdout and stderr, stops a command that runs past its timeout, and says why one can't start") {
+      equal(await Child.run(["/bin/echo", "hello"], timeout: 2), .exited(code: 0, output: "hello\n"))
+      equal(await Child.run(["/usr/bin/false"], timeout: 2), .exited(code: 1, output: ""))
+      equal(await Child.run(["/bin/sh", "-c", "echo out; echo why >&2; exit 3"], timeout: 2), .exited(code: 3, output: "out\n", error: "why\n"))
       let start = Date()
-      equal(await BarWorld.run(["/bin/sleep", "5"], timeout: 0.3), .timedOut)
+      equal(await Child.run(["/bin/sleep", "5"], timeout: 0.3), .timedOut)
       expect(Date().timeIntervalSince(start) < 2, "stopped at the timeout")
-      let missing = await BarWorld.run(["/nonexistent/sketchybar"], timeout: 2)
+      let missing = await Child.run(["/nonexistent/sketchybar"], timeout: 2)
       guard case .failed(let why) = missing else { return expect(false, "a missing command is .failed, got \(missing)") }
       expect(!why.isEmpty, "the reason is given")
     }
@@ -315,10 +326,76 @@ extension Tester {
       let f = fake()
       var world = f.world
       world.run = { _, _ in .failed("The file doesn't exist.") }
-      let g = BarGuard(sketchybar: "/fake/sketchybar", job: "gui/501/test.sketchybar", world: world)
+      let g = BarGuard(job: "gui/501/test.sketchybar", world: world)
       for _ in 0..<3 { await g.check() }
       expect(f.logs.contains { $0.contains("couldn't be asked (The file doesn't exist.)") }, "the cause is logged: \(f.logs)")
       expect(!f.logs.contains { $0.contains("didn't answer") }, "not logged as a timeout: \(f.logs)")
+    }
+
+    await test("a miss is logged with what SketchyBar said, its last stderr line cut short") {
+      let f = fake()
+      let g = f.makeGuard()
+      f.bar = .stopped
+      await f.check(g, 3)
+      expect(f.logs.contains { $0.hasPrefix("bar: SketchyBar exited 1: [!] Query: Item 'edge.band' not found, 3 times") }, "the reason is logged: \(f.logs)")
+      equal(BarGuard.saying(""), "")
+      equal(BarGuard.saying("first\n  last  \n\n"), ": last")
+      equal(BarGuard.saying(String(repeating: "x", count: 300)), ": " + String(repeating: "x", count: 119) + "…")
+    }
+
+    await test("a bar that says hello between misses is still restarted on the third, its moon hidden meanwhile") {
+      let f = fake()
+      let g = f.makeGuard()
+      f.bar = .stopped
+      for _ in 0..<2 {
+        await f.check(g, 1)
+        g.hello()
+      }
+      equal(f.kickstarts.count, 0)
+      await f.check(g, 1)
+      equal(f.kickstarts.count, 1)
+      equal(f.shown, [true])
+      g.hello()
+      equal(f.shown, [true, false])
+    }
+
+    await test("a launchctl that doesn't answer in 10 s isn't reported as a restart") {
+      let f = fake()
+      let g = f.makeGuard()
+      f.launchctl = nil
+      f.bar = .stopped
+      await f.check(g, 3)
+      equal(f.kickstarts.count, 1)
+      equal(f.timeouts.last, 10)
+      equal(f.notes, ["The bar didn't restart"])
+      expect(f.logs.contains { $0.contains("failed (no answer in 10 s)") }, "the timeout is logged: \(f.logs)")
+    }
+
+    await test("with no SketchyBar installed the native moon shows and nothing is asked; once it is, the guard looks") {
+      let f = fake()
+      let g = f.makeGuard()
+      f.installed = false
+      await f.check(g, 10)
+      equal(f.queries, 0)
+      equal(f.kickstarts.count, 0)
+      equal(f.shown, [true])
+      f.installed = true
+      await f.check(g, 1)
+      equal(f.queries, 1)
+      equal(f.shown, [true, false])
+    }
+
+    await test("a notice that something is wrong says where the log is, and never promises a moon the band may cover") {
+      let f = fake()
+      let g = f.makeGuard()
+      f.bar = .stopped
+      f.launchctl = 113
+      await f.check(g, 4 * 60) // an hour: refused restarts, then it gives up
+      equal(Set(f.notes), ["The bar didn't restart", "The bar is still down"])
+      for message in f.messages {
+        expect(message.contains("~/Library/Logs/noahs-mac.log"), "names the log: \(message)")
+        expect(!message.contains("menu bar"), "no promise of the menu bar: \(message)")
+      }
     }
   }
 }
