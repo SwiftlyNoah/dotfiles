@@ -10,8 +10,8 @@
     nix-homebrew.url = "github:zhaofengli/nix-homebrew";
     # Homebrew itself. nix-homebrew pins it too but bumps it only now and then, and an old
     # Homebrew can't upgrade formulae that use newer install steps. The daily update
-    # workflow moves this to Homebrew's latest release. (Its store path still says 7.0.4:
-    # nix-homebrew names the build after its own pin, whatever source it gets.)
+    # workflow moves this to Homebrew's latest release. (The store path names nix-homebrew's
+    # own pin, such as brew-7.0.15-patched, whatever source it gets.)
     brew-src = {
       url = "github:Homebrew/brew/7.0.19";
       flake = false;
