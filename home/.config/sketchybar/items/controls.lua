@@ -1,9 +1,12 @@
 -- Controls: what Control Center did, in Lilac Moon, with no permission to grant. A click opens:
 --   a volume slider (click the speaker to mute), the sound outputs (the one playing marked),
---   Bluetooth on or off, and System Settings.
+--   Bluetooth on or off (off takes a second click), and System Settings.
 -- The rest of Control Center is in System Settings: Focus, Displays and Wi-Fi have rows here.
+-- It asks macOS only while the popup is open; a volume key moves the slider from the level
+-- SketchyBar sends with it.
 local L = require("lilac")
 local U = require("util")
+local P = require("items.privacy")
 
 local G = {
   tune = "\u{F062E}",
@@ -45,7 +48,6 @@ end
 local sound = row("sound", {
   icon = { string = G.volume_mid, color = L.c("iris") },
   label = { string = "Sound", color = L.c("bright"), font = L.text(13.0, "SemiBold") },
-  click_script = "osascript -e 'set volume output muted (not output muted of (get volume settings))'",
 })
 
 local slider = sbar.add("slider", "controls.volume", 220, {
@@ -72,7 +74,6 @@ end
 local bluetooth = row("bluetooth", {
   icon = { string = G.bluetooth, color = L.c("foam") },
   label = { string = "Bluetooth", color = L.c("text") },
-  click_script = U.cmd("blueutil --power toggle; " .. U.bar .. " --trigger noah_controls"),
 })
 
 -- The rest of Control Center, one click into System Settings each.
@@ -97,64 +98,135 @@ row("settings", {
 
 sbar.add("event", "noah_controls")
 
+-- Rows close the popup through SketchyBar's CLI, so whether it's open is SketchyBar's to say.
+local function open()
+  local drawing = (controls:query().popup or {}).drawing
+  return drawing == true or drawing == "on"
+end
+
 local function volume_glyph(v, muted)
   if muted or v == 0 then return G.volume_off end
   return v < 34 and G.volume_low or v < 67 and G.volume_mid or G.volume_high
+end
+
+local function show_volume(v, muted)
+  sound:set({ icon = { string = volume_glyph(v, muted), color = muted and L.c("muted") or L.c("iris") },
+              label = { string = muted and "Sound · muted" or ("Sound · " .. v .. "%") } })
+  slider:set({ slider = { percentage = v, highlight_color = muted and L.c("muted") or L.c("iris") } })
+end
+
+-- Output names are often a person's ("Wren's AirPods"): private mode numbers them instead.
+local playing, names = nil, {}
+local function show_outputs()
+  for i = 1, OUTPUTS do
+    local name = names[i]
+    if name then
+      local on = name == playing
+      outputs[i]:set({
+        drawing = true,
+        icon = { string = on and G.check or G.speaker, color = on and L.c("foam") or L.c("muted") },
+        label = { string = P.text(name, "Output " .. i), color = on and L.c("bright") or L.c("text") },
+        click_script = U.cmd("SwitchAudioSource -t output -s " .. U.quote(name)
+          .. " >/dev/null; " .. U.bar .. " --trigger noah_controls"),
+      })
+    else
+      outputs[i]:set({ drawing = false })
+    end
+  end
+end
+P.watch(show_outputs)
+
+-- SwitchAudioSource's JSON, one device a line: {"name": "…", "type": "output", …}. The name ends
+-- at a quote before the next field or the end, so an escaped quote inside it doesn't cut it short.
+local function device(line)
+  local name = line:match('"name":%s*"(.-)"%s*[,}]')
+  return name and (name:gsub('\\(.)', '%1'))
+end
+
+-- Bluetooth goes off only on a second click within a few seconds: on a desktop with a Bluetooth
+-- mouse, one stray click could leave no way to click it back on.
+local bt_on, armed = nil, false
+local function show_bluetooth()
+  local on = bt_on ~= false
+  bluetooth:set({
+    icon = { string = on and G.bluetooth or G.bluetooth_off, color = on and L.c("foam") or L.c("muted") },
+    label = armed and { string = "Click again to turn Bluetooth off", color = L.c("love") }
+      or { string = bt_on == nil and "Bluetooth" or on and "Bluetooth · on" or "Bluetooth · off", color = L.c("text") },
+  })
 end
 
 local function refresh()
   sbar.exec("osascript -e 'set s to get volume settings' -e 'return (output volume of s as text) & \" \" & (output muted of s as text)'",
     function(out)
       local v, m = tostring(out or ""):match("(%d+)%s+(%a+)")
-      v = tonumber(v) or 0
-      local muted = m == "true"
-      sound:set({ icon = { string = volume_glyph(v, muted), color = muted and L.c("muted") or L.c("iris") },
-                  label = { string = muted and "Sound · muted" or ("Sound · " .. v .. "%") } })
-      slider:set({ slider = { percentage = v, highlight_color = muted and L.c("muted") or L.c("iris") } })
+      show_volume(tonumber(v) or 0, m == "true")
     end)
   -- A plain first line keeps the output text: SbarLua hands back output that parses as JSON as a
   -- table instead.
   sbar.exec("echo outputs; SwitchAudioSource -c -t output -f json 2>/dev/null; echo '--'; "
     .. "SwitchAudioSource -a -t output -f json 2>/dev/null",
     function(out)
-      local text = tostring(out or "")
-      local current = text:match('"name":%s*"(.-)"')
-      local list = {}
-      for line in (text:match("%-%-\n(.*)$") or ""):gmatch("[^\n]+") do
-        local name = line:match('"name":%s*"(.-)"')
-        if name then list[#list + 1] = name end
-      end
-      for i = 1, OUTPUTS do
-        local name = list[i]
-        if name then
-          local on = name == current
-          outputs[i]:set({
-            drawing = true,
-            icon = { string = on and G.check or G.speaker, color = on and L.c("foam") or L.c("muted") },
-            label = { string = name, color = on and L.c("bright") or L.c("text") },
-            click_script = U.cmd("SwitchAudioSource -t output -s " .. U.quote(name)
-              .. " >/dev/null; " .. U.bar .. " --trigger noah_controls"),
-          })
-        else
-          outputs[i]:set({ drawing = false })
-        end
-      end
+      local current, all = tostring(out or ""):match("^outputs\n(.-)%-%-\n(.*)$")
+      playing, names = device(current or ""), {}
+      for line in (all or ""):gmatch("[^\n]+") do names[#names + 1] = device(line) end
+      show_outputs()
     end)
   sbar.exec("blueutil --power 2>/dev/null", function(out)
-    local on = tostring(out or ""):match("^1") ~= nil
-    bluetooth:set({ icon = { string = on and G.bluetooth or G.bluetooth_off, color = on and L.c("foam") or L.c("muted") },
-                    label = { string = on and "Bluetooth · on" or "Bluetooth · off" } })
+    bt_on = tostring(out or ""):match("^1") ~= nil
+    show_bluetooth()
   end)
 end
 
+-- Outputs with no mute control (some USB and HDMI ones) answer `missing value`; asking first
+-- keeps the click from failing with -1700, and says so instead.
+sound:subscribe("mouse.clicked", function()
+  sbar.exec(U.cmd("osascript -e 'set s to get volume settings' -e 'if output muted of s is missing value then return \"none\"' "
+    .. "-e 'set volume output muted (not output muted of s)'"), function(out)
+    if tostring(out or ""):match("none") then
+      sound:set({ label = { string = "Sound · this output can't mute" } })
+    else
+      refresh()
+    end
+  end)
+end)
+
 slider:subscribe("mouse.clicked", function(env)
   local p = tonumber(env.PERCENTAGE)
-  if p then sbar.exec("osascript -e 'set volume output volume " .. math.floor(p) .. "'") end
+  if p then sbar.exec(U.cmd("osascript -e 'set volume output volume " .. math.floor(p) .. "'")) end
+end)
+
+bluetooth:subscribe("mouse.clicked", function()
+  if bt_on ~= false and not armed then
+    armed = true
+    show_bluetooth()
+    sbar.delay(4, function()
+      if armed then
+        armed = false
+        show_bluetooth()
+      end
+    end)
+    return
+  end
+  armed = false
+  sbar.exec(U.cmd("blueutil --power " .. (bt_on == false and "1" or "0") .. "; " .. U.bar .. " --trigger noah_controls"))
 end)
 
 controls:subscribe("mouse.clicked", function()
-  refresh()
   controls:set({ popup = { drawing = "toggle" } })
+  if open() then refresh() end
 end)
-controls:subscribe("mouse.exited.global", function() controls:set({ popup = { drawing = false } }) end)
-controls:subscribe({ "volume_change", "noah_controls" }, refresh)
+controls:subscribe("mouse.exited.global", function()
+  armed = false
+  controls:set({ popup = { drawing = false } })
+end)
+controls:subscribe("volume_change", function(env)
+  local v = tonumber(env.INFO)
+  if open() then
+    refresh()
+  elseif v then
+    show_volume(math.floor(v), false)
+  end
+end)
+controls:subscribe("noah_controls", function()
+  if open() then refresh() end
+end)
