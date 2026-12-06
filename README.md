@@ -247,7 +247,8 @@ nix fmt -- *.nix    # format the Nix files
 ```
 
 `nix flake check` runs gitleaks over the whole repo, shellcheck, nixfmt, deadnix and statix,
-plus syntax checks on the zsh scripts, JSON, TOML and Lua. GitHub Actions runs the same
+syntax checks on the zsh scripts, JSON, TOML and Lua, and the zsh tests
+(`home/bin/*.test.zsh`, `home/lib/*.test.zsh`). GitHub Actions runs the same
 thing, plus a dry-run build of the whole Mac, on every push.
 
 ## Staying up to date
@@ -307,12 +308,21 @@ PASS  Time Machine: last backup 2026-10-26 (0 days ago)
 PASS  Disk space: 75% used
 PASS  Touch ID for sudo: on
 PASS  Commit signing: commit.gpgsign=true, key present
+PASS  Chrome extensions: profile installed
+PASS  Notifications: terminal-notifier may alert (banners)
 
-mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 8/8 pass
+mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 10/10 pass
 ```
 
 The last line is made to be pasted as evidence. It runs every night, and stays quiet unless
-something fails.
+something fails. Notifications fail too when macOS has muted terminal-notifier, since every
+job here alerts through it.
+
+Every scheduled job (`mac-check`, `mac-tidy`, `mac-update`, `agent-browser-doctor`) also
+leaves its last result in `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`):
+whether it passed, a one-line summary, since when it has been failing, and how often it
+runs, so anything watching the Mac can tell a failing job, or one that stopped, without
+reading logs.
 
 Three of Objective-See's tools watch what the checks can't: LuLu asks before an app
 connects somewhere new, BlockBlock speaks up when something installs itself to run in the
@@ -474,7 +484,7 @@ Fork it, then:
 ## Map
 
 ```
-flake.nix                 inputs, my user and platform, mkMac, lint check, formatter
+flake.nix                 inputs, my user and platform, mkMac, lint and test checks, formatter
 configuration.nix         nix-darwin: the Mac's own settings, security, firewall, Homebrew, the Dock's apps
 home.nix                  home-manager: your macOS settings, packages, shell, git, live links, launchd jobs
 bootstrap.sh              new Mac to done
@@ -495,6 +505,7 @@ home/
                           agent-browser-doctor, work-bootstrap, vpn, herdr-workspace
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
   lib/local-config.zsh    reads your own settings
+  lib/job-health.zsh      each scheduled job's last result, in ~/.local/state/job-health
   lib/workspace-author.zsh commits as the person a shared account's workspace names
   lib/agent-browser-mcp/  the browser server's npm pin
 docs/                     forwards the old GitHub Pages link to noahbrauner.com/lilac-moon

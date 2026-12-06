@@ -8,11 +8,14 @@
 #   mac-tidy --dry-run   print what would be removed, removing nothing
 #
 # Nothing is removed while a process has a file open in it (which includes a shell or
-# build whose working directory is inside it).
+# build whose working directory is inside it). Every run leaves its result in job health
+# (home/lib/job-health.zsh): it fails when a copy or an archive move fails.
 emulate -L zsh
 setopt no_unset pipe_fail null_glob extended_glob
 export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 source "${0:A:h:h}/lib/local-config.zsh"
+source "${0:A:h:h}/lib/job-health.zsh"
+job_health_start mac-tidy 60 "$HOME/Library/Logs/mac-tidy.log" # hourly at :15 (home.nix)
 
 readonly CLONE_MIN_AGE_MINUTES=60
 readonly SCRATCH_IDLE_DAYS=3
@@ -131,7 +134,7 @@ local_config '.copies[]? | [.from, .to] | @tsv' | while IFS=$'\t' read -r from t
   volume=${(M)to##/Volumes/[^/]##}
   [[ -d $from && -n $volume && -d $volume ]] || continue
   print -r -- "copy $from -> $to"
-  (( dry_run )) || { mkdir -p "$to" && rsync -a "$from/" "$to/"; }
+  (( dry_run )) || { mkdir -p "$to" && rsync -a "$from/" "$to/"; } || job_health_fail "copying to $volume failed"
 done
 
 # `archive`: a disk for what isn't expected to be used again. Claude Code transcripts (and
@@ -150,8 +153,12 @@ if [[ -n $archive && -d ${(M)archive##/Volumes/[^/]##} ]]; then
     (( dry_run )) && continue
     to="$archive/Claude transcripts/${${transcript:h}:t}"
     mkdir -p "$to" && rsync -a --remove-source-files "$transcript" ${session}(N/) "$to/" &&
-      { [[ ! -d $session ]] || find "$session" -type d -empty -delete; }
+      { [[ ! -d $session ]] || find "$session" -type d -empty -delete; } ||
+      job_health_fail "moving transcripts to ${(M)archive##/Volumes/[^/]##} failed"
   done
 fi
 
-print -- "done, $(free_gb) GB free"
+free="$(free_gb) GB free"
+print -- "done, $free"
+(( dry_run )) && free="dry run, $free"
+job_health_note $free

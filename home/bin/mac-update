@@ -11,6 +11,9 @@
 # Package managers: Homebrew formulae and casks, the global npm CLIs below, and uv's
 # Pythons. Nix packages (Node, Python and the CLI tools) move forward through flake.lock, which a daily GitHub Action
 # updates, checks and pushes; a rebuild applies it. macOS and Claude Code update themselves.
+#
+# Every run leaves its result in job health (home/lib/job-health.zsh): a step that fails stops
+# the run, and the result names that step.
 emulate -L zsh
 setopt err_exit no_unset pipe_fail
 # The shells' umask is 077 (home.nix, envExtra), and Homebrew installs with the one it is
@@ -21,6 +24,9 @@ setopt err_exit no_unset pipe_fail
 umask 022
 export HOMEBREW_NO_ENV_HINTS=1
 export PATH="$HOME/.npm-global/bin:/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+source "${0:A:h:h}/lib/job-health.zsh"
+job_health_start mac-update 1440 "$HOME/Library/Logs/mac-update.log" # daily at 10:00 (home.nix)
+step() { print -- "==> $1"; JOB_HEALTH_STEP=$1; }
 
 # Global npm CLIs, always at their latest release. They move faster than nixpkgs does.
 readonly -a NPM_GLOBALS=(eas-cli firebase-tools vercel)
@@ -34,10 +40,13 @@ readonly -a DEPLOY_DAYS=(${(f)"$(local_config '.deployDays[]')"})
 readonly REPO="$HOME/.dotfiles"
 mode=${1:-full}
 
-notify() { command -v terminal-notifier >/dev/null && terminal-notifier -title "mac-update" -group mac-update -message "$1"; }
+# Muted, terminal-notifier exits 3, which would end the run here (err_exit) before its other
+# notices; mac-check's Notifications check reports that instead.
+notify() { command -v terminal-notifier >/dev/null && terminal-notifier -title "mac-update" -group mac-update -message "$1" || true; }
 
 if [[ $mode == --scheduled ]] && (( ${DEPLOY_DAYS[(Ie)$(date +%F)]} )); then
   notify "Deploy day: no upgrades today. They run tomorrow, or now with mac-update."
+  job_health_note "deploy day, nothing upgraded"
   exit 0
 fi
 # A snapshot of every version, to say what changed. Each source may be empty (npm ls
@@ -54,9 +63,9 @@ versions() {
 git -C "$REPO" fetch --quiet origin main 2>/dev/null || true
 behind=$(git -C "$REPO" rev-list --count HEAD..origin/main 2>/dev/null || echo 0)
 if [[ $mode == full ]]; then
-  print -- "==> Pulling dotfiles"
+  step "Pulling dotfiles"
   git -C "$REPO" pull
-  print -- "==> Rebuilding"
+  step "Rebuilding"
   "$REPO/rebuild.sh"
 fi
 
@@ -69,7 +78,7 @@ chrome_note=
 if ! "$REPO/home/bin/mac-system-owner" --me; then
   print -- "==> Homebrew: $("$REPO/home/bin/mac-system-owner")'s, upgraded from that account"
 else
-  print -- "==> Homebrew"
+  step "Homebrew"
   brew update --quiet
   export HOMEBREW_NO_AUTO_UPDATE=1 # just updated
   brew upgrade --formula
@@ -87,7 +96,7 @@ else
   # script's), which nothing closes for it, it waits for a run without one, saying so.
   if (( ${outdated[(Ie)google-chrome]} )); then
     brew fetch --cask google-chrome # downloaded while everything still runs
-    print -- "==> Chrome (shared browsers closed)"
+    step "Chrome (shared browsers closed)"
     if "$REPO/home/bin/agent-browser-pause" brew upgrade --cask google-chrome; then
       "$REPO/home/bin/agent-browser-doctor" --fix || chrome_note="Shared browsers after the Chrome upgrade: run agent-browser-doctor."
     else
@@ -98,10 +107,10 @@ else
   fi
 fi
 
-print -- "==> npm globals"
+step "npm globals"
 npm install --global --no-fund --no-audit --loglevel=error ${^NPM_GLOBALS}@latest
 
-print -- "==> uv Pythons"
+step "uv Pythons"
 # 3.12 too: ~/me/photos pins its scripts to >=3.12,<3.13 (osxphotos) and runs them offline,
 # so it can't fetch one itself; without it the nightly photos refresh failed (2026-11-17).
 uv python install 3.14 3.12
@@ -110,6 +119,7 @@ uv python upgrade
 after=$(versions)
 changed=(${(f)"$(comm -13 <(print -r -- $before | sort -u) <(print -r -- $after | sort -u))"})
 print -- "Updated: ${(j:, :)changed:-nothing}"
+job_health_note "${#changed} packages updated"
 
 if [[ $mode == --scheduled ]]; then
   (( ${#changed} )) && notify "Updated ${#changed}: ${(j:, :)changed}"
