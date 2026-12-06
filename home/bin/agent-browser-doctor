@@ -11,8 +11,14 @@
 # refuses to repair a policy-installed extension by hand ("Cannot repair a policy-installed
 # extension"). It reinstalls one it finds corrupt when it starts, so a restart is the fix
 # (agent_browser_restart: tabs and sign-ins survive it). mac-update runs this with --fix.
+#
+# Every run leaves its result in job health (home/lib/job-health.zsh). Nothing in home.nix
+# schedules it: mac-update runs it after a Chrome upgrade, and the tools that drive the shared
+# browsers run it before they start, at least once a day.
 emulate -L zsh
 setopt no_unset pipe_fail
+source "${0:A:h:h}/lib/job-health.zsh"
+job_health_start agent-browser-doctor 1440
 source "${0:A:h:h}/lib/agent-browser.zsh"
 readonly ONEPASSWORD=aeblfdkhhhdcdjpifhhbdiojplfjncoa
 readonly EXTENSIONS="${0:A:h:h}/lib/agent-browser-extensions.mjs"
@@ -45,7 +51,9 @@ for id in ${(f)"$(agent_browser_ids)"}; do
     print -- "OK    $NAME: 1Password enabled"
   else
     print -- "FAIL  $NAME: $verdict"
+    job_health_fail "$NAME: $verdict"
     broken+=1
   fi
 done
+job_health_note "1Password enabled in every shared browser"
 (( broken == 0 ))

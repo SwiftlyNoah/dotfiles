@@ -7,9 +7,33 @@
 #
 #   vpn                open the window (restarts the app if it is frozen)
 #   vpn status         connected or not
+#   vpn connected      the same answer as an exit code, fast enough for the menu bar to ask
+#                      every minute: 0 connected, 1 not, 3 cannot tell. It prints nothing.
 #   vpn disconnect     disconnect
 emulate -L zsh
 setopt no_unset pipe_fail
+
+# vpn connected reads the tunnel itself, in one ifconfig, instead of asking the Cisco command
+# line (about 700 ms and 7 processes). While connected, vpnagentd holds a utun interface with
+# the VPN's IPv4 address on it, and it takes the address away when it disconnects. The Mac's
+# other utun interfaces carry only IPv6 link-local addresses, except Tailscale's, which is told
+# apart by its fd7a:115c:a1e0::/48 address. "Cannot tell" means ifconfig is missing or failed.
+# ifconfig comes from PATH (every shell and agent here has /sbin), so a test can stub it.
+if [[ ${1-} == connected ]]; then
+  out=$(ifconfig 2>/dev/null) && [[ -n $out ]] || exit 3
+  name=
+  typeset -A tunnels tailscale # utun interfaces that are up with an IPv4 address; Tailscale's
+  for line in ${(f)out}; do
+    case $line in
+      utun<->:\ flags=*\<UP[,\>]*) name=${line%%:*} ;;
+      [^[:space:]]*) name= ;;
+      [[:space:]]inet\ *) [[ -z $name ]] || tunnels[$name]=1 ;;
+      [[:space:]]inet6\ fd7a:115c:a1e0:*) [[ -z $name ]] || tailscale[$name]=1 ;;
+    esac
+  done
+  for name in ${(k)tunnels}; (( ${+tailscale[$name]} )) || exit 0
+  exit 1
+fi
 
 readonly app="/Applications/Cisco/Cisco Secure Client.app"
 readonly cli=/opt/cisco/secureclient/bin/vpn
@@ -41,5 +65,5 @@ case ${1:-open} in
     ;;
   status) print -r -- "$(state)" ;;
   disconnect) cisco disconnect >/dev/null; print -r -- "$(state)" ;;
-  *) print -u2 "usage: vpn [status|disconnect]"; exit 2 ;;
+  *) print -u2 "usage: vpn [status|connected|disconnect]"; exit 2 ;;
 esac

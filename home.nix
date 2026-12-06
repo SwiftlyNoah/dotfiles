@@ -69,6 +69,9 @@ let
   # Noah's Pool's own menu bar item; false hides it (the app keeps running, and the Lilac Moon
   # bar's pool pill opens it). Per account, since other pool members keep theirs.
   poolStatusItem = (localConfig.poolStatusItem or true) != false;
+  # Mac Jobs (apps/mac-jobs): a launchd job with `app = true` runs through it, so the job's
+  # removable volume permission is the app's rather than /bin/sh's.
+  macJobs = "${config.home.homeDirectory}/Applications/Mac Jobs.app/Contents/MacOS/mac-jobs";
   # Lilac Moon is my own. Another account wears another palette from palette.json with
   # `"theme"` in its local config (the shared arcus account: "arcus"): its WezTerm, herdr and
   # status line are copies recolored by palette.py, rebuilt when the originals change, and no
@@ -241,6 +244,13 @@ in
       run ${config.home.homeDirectory}/.dotfiles/apps/noahs-mac/build.sh
     ''
   );
+
+  # Mac Jobs (apps/mac-jobs), built only when its source changed: macOS ties the removable volume
+  # permission to the app's code, so an unchanged app keeps it. Installed before the launch
+  # agents that run through it load.
+  home.activation.macJobs = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+    run ${config.home.homeDirectory}/.dotfiles/apps/mac-jobs/build.sh
+  '';
 
   # Personal Chrome (apps/personal-chrome) is the default browser: it hands each link to my own
   # Chrome, never to a shared browser's (they are Chrome too, so macOS would pick any running
@@ -449,10 +459,17 @@ in
       (name: job: {
         enable = true;
         config = {
-          ProgramArguments = [
-            "${config.home.homeDirectory}/.dotfiles/home/bin/${job.program or name}"
-          ]
-          ++ job.args;
+          ProgramArguments =
+            (
+              if job.app or false then
+                [
+                  macJobs
+                  (job.program or name)
+                ]
+              else
+                [ "${config.home.homeDirectory}/.dotfiles/home/bin/${job.program or name}" ]
+            )
+            ++ job.args;
         }
         // (
           if job.keepAlive or false then
@@ -481,10 +498,18 @@ in
             };
           };
           # Hourly: leftovers of builds, browsers and agent sessions that nothing uses any
-          # more, and the `copies` in local/config.json to their external disk.
+          # more, and the `copies` in local/config.json to their external disk. Through Mac
+          # Jobs, which holds the permission to write to those disks.
           mac-tidy = {
+            app = true;
             args = [ ];
             at.Minute = 15;
+          };
+          # Hourly: removes one-shot jobs (home/bin/once) a day past their window, and reports
+          # in job health any that failed or never ran. Its log is the one once's jobs write.
+          once = {
+            args = [ "reap" ];
+            at.Minute = 50;
           };
           # Daily: every package manager to its latest version, and a notification saying
           # what changed and whether a rebuild is waiting.
@@ -745,6 +770,17 @@ in
         typeset -U path
         path+=(/opt/homebrew/bin /opt/homebrew/sbin)
       ''
+      # `"opServiceAccount"` in the local config names a login keychain item holding a 1Password
+      # service account token (the shared arcus account: its agents' own, scoped to the vaults they need).
+      # Every zsh then signs `op` in with it, so no person has to authorize the CLI. Only the
+      # keychain lookup is here; the token never enters this repository. A locked keychain (an SSH
+      # shell) leaves the variable unset, and `op` falls back to the desktop app.
+      + lib.optionalString ((localConfig.opServiceAccount or null) != null) ''
+        if _op_sa=$(/usr/bin/security find-generic-password -s ${lib.escapeShellArg localConfig.opServiceAccount} -w 2>/dev/null) && [[ -n $_op_sa ]]; then
+          export OP_SERVICE_ACCOUNT_TOKEN=$_op_sa
+        fi
+        unset _op_sa
+      ''
       + lib.optionalString (workspacePeople != { }) ''
         # Commits are made as the person this shell's herdr workspace, or SSH key, names.
         typeset -gA workspace_authors=(${
@@ -829,6 +865,13 @@ in
         gpg.ssh.allowedSignersFile = "~/.ssh/allowed_signers";
         core.hooksPath = "${config.xdg.configHome}/git/hooks";
         init.defaultBranch = "main";
+        # The Arcus checkouts are shared by group arcus but owned by one account (/opt/atg/atg by
+        # ryaneto, the desk site's /opt/atg/web by arcus), so git in the others refuses them as
+        # "dubious ownership" without this.
+        safe.directory = [
+          "/opt/atg/atg"
+          "/opt/atg/web"
+        ];
         pull.rebase = true;
         rebase.autoStash = true;
         push = {
