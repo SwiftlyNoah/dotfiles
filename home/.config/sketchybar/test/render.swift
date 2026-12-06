@@ -2,18 +2,20 @@
 // item), at 2x, as a PNG, and prints the WCAG contrast of every text on the bar. No window and no
 // Screen Recording permission: CoreGraphics and CoreText, with the fonts installed on this Mac.
 //
-//   swift test/render.swift <bar.sh out folder> <out.png>
+//   swift test/render.swift <bar.sh out folder> <out.png> [<item>]
 //
 // It draws what SketchyBar lays out: each item's rect from its bounding_rects, brackets behind
-// their members, backgrounds, icons, labels and graphs. Not drawn: popups, shadows, and the
-// blur (the wallpaper under the band is an invented Lilac Moon night, smooth enough that blur
-// would barely change it), so a last look at the real bar after a rebuild is still worth it.
+// their members, backgrounds, icons, labels and graphs. Given an item, it draws that item's
+// popup instead (bar.sh --popup=<item> opens it before the dump), its rows on the popup's
+// background. Not drawn: sliders, shadows, and the blur (the wallpaper is an invented Lilac Moon
+// night, smooth enough that blur would barely change it), so a last look at the real bar after a
+// rebuild is still worth it.
 import AppKit
 import CoreText
 
 let args = CommandLine.arguments
-guard args.count == 3 else {
-  FileHandle.standardError.write("usage: swift render.swift <bar.sh out folder> <out.png>\n".data(using: .utf8)!)
+guard args.count == 3 || args.count == 4 else {
+  FileHandle.standardError.write("usage: swift render.swift <bar.sh out folder> <out.png> [<item>]\n".data(using: .utf8)!)
   exit(2)
 }
 let folder = URL(fileURLWithPath: args[1])
@@ -78,7 +80,7 @@ func line(_ text: String, _ spec: Any?, _ color: RGBA) -> (CTLine, CTFont) {
   return (CTLineCreateWithAttributedString(s), f)
 }
 
-// MARK: the canvas: the band, with the bar's own color over an invented wallpaper
+// MARK: the canvas: the band with the bar's own color, or a popup, over an invented wallpaper
 
 let rects = items.compactMap { item -> (String, CGRect)? in
   guard let name = item["name"] as? String, let r = dict(item["bounding_rects"]).values.first as? [String: Any],
@@ -86,29 +88,53 @@ let rects = items.compactMap { item -> (String, CGRect)? in
   return (name, CGRect(x: num(o[0]), y: num(o[1]), width: num(s[0]), height: num(s[1])))
 }
 let rect = Dictionary(rects, uniquingKeysWith: { a, _ in a })
-guard let band = rect["edge.band"] else { fatalError("no edge.band in items.json: did the config finish?") }
 
-let width = Int(band.width * scale), height = Int(band.height * scale)
+// A popup's rows, only those SketchyBar placed (a hidden one sits at -9999).
+let popupOwner = args.count == 4 ? items.first { ($0["name"] as? String) == args[3] } : nil
+let popup = dict(popupOwner?["popup"])
+let popupRows = Set((popup["items"] as? [String] ?? []).filter { (rect[$0]?.minX ?? -9999) > -9000 })
+let frame: CGRect, panel: CGRect?
+if popupOwner != nil {
+  guard let first = popupRows.first.flatMap({ rect[$0] }) else { fatalError("\(args[3])'s popup isn't open in items.json") }
+  let rows = popupRows.reduce(first) { $0.union(rect[$1]!) }
+  let border = num(dict(popup["background"])["border_width"])
+  panel = rows.insetBy(dx: -border, dy: -border)
+  frame = panel!.insetBy(dx: -12, dy: -12)
+} else {
+  guard let band = rect["edge.band"] else { fatalError("no edge.band in items.json: did the config finish?") }
+  (frame, panel) = (band, nil)
+}
+
+let width = Int(frame.width * scale), height = Int(frame.height * scale)
 let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                     space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
 ctx.scaleBy(x: scale, y: scale)
 ctx.setShouldSmoothFonts(on(bar["font_smoothing"]))
 
-// SketchyBar's rects count y down from the screen's top; this canvas counts up from the band's bottom.
+// SketchyBar's rects count y down from the screen's top; this canvas counts up from its bottom.
 func local(_ r: CGRect) -> CGRect {
-  CGRect(x: r.minX - band.minX, y: band.maxY - r.maxY, width: r.width, height: r.height)
+  CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
 }
 
 let wallTop = RGBA(r: 0x39 / 255.0, g: 0x35 / 255.0, b: 0x52 / 255.0, a: 1) // overlay
 let wallBottom = RGBA(r: 0x4a / 255.0, g: 0x3f / 255.0, b: 0x66 / 255.0, a: 1) // selection: the lilac glow
 let wall = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [wallTop.cg, wallBottom.cg] as CFArray, locations: [0, 1])!
-ctx.drawLinearGradient(wall, start: CGPoint(x: 0, y: band.height), end: CGPoint(x: band.width, y: 0), options: [])
-let barColor = RGBA(bar["color"])
-ctx.setFillColor(barColor.cg)
-ctx.fill(CGRect(x: 0, y: 0, width: band.width, height: band.height))
-// What text over the bar itself sits on: the wallpaper's middle under the bar's color.
-let barUnder = barColor.over(RGBA(r: (wallTop.r + wallBottom.r) / 2, g: (wallTop.g + wallBottom.g) / 2,
-                                  b: (wallTop.b + wallBottom.b) / 2, a: 1))
+ctx.drawLinearGradient(wall, start: CGPoint(x: 0, y: frame.height), end: CGPoint(x: frame.width, y: 0), options: [])
+// What text with no background of its own sits on: the bar's color, or the popup's, over the
+// wallpaper's middle.
+let wallMiddle = RGBA(r: (wallTop.r + wallBottom.r) / 2, g: (wallTop.g + wallBottom.g) / 2,
+                      b: (wallTop.b + wallBottom.b) / 2, a: 1)
+let ground: RGBA
+if let panel {
+  let bg = dict(popup["background"])
+  ground = RGBA(bg["color"]).over(wallMiddle)
+  drawBackground(bg, in: local(panel))
+} else {
+  let barColor = RGBA(bar["color"])
+  ctx.setFillColor(barColor.cg)
+  ctx.fill(CGRect(x: 0, y: 0, width: frame.width, height: frame.height))
+  ground = barColor.over(wallMiddle)
+}
 
 // MARK: drawing
 
@@ -130,9 +156,9 @@ func drawBackground(_ bg: [String: Any], in r: CGRect) {
   }
 }
 
-// The color right under an item's text: its own background, else its bracket's, else the bar.
+// The color right under an item's text: its own background, else its bracket's, else the ground.
 func under(_ item: [String: Any], brackets: [[String: Any]]) -> RGBA {
-  var c = barUnder
+  var c = ground
   let name = item["name"] as? String ?? ""
   for b in brackets where (b["bracket"] as? [String] ?? []).contains(name) {
     let bg = dict(dict(b["geometry"])["background"])
@@ -198,10 +224,12 @@ func drawGraph(_ item: [String: Any], at x: CGFloat, in r: CGRect) -> CGFloat {
   return box.width
 }
 
+// Where an item draws on this canvas: the popup's rows, else what is on the bar.
 func shown(_ item: [String: Any]) -> CGRect? {
   let geometry = dict(item["geometry"])
-  guard on(geometry["drawing"]), (geometry["position"] as? String) != "popup",
-        let name = item["name"] as? String, name != "edge.band", let r = rect[name], r.minX > -9000 else { return nil }
+  guard on(geometry["drawing"]), let name = item["name"] as? String, name != "edge.band",
+        panel == nil ? (geometry["position"] as? String) != "popup" : popupRows.contains(name),
+        let r = rect[name], r.minX > -9000 else { return nil }
   return local(r)
 }
 
@@ -224,7 +252,7 @@ for item in items where (item["type"] as? String) != "bracket" {
 
 let image = ctx.makeImage()!
 let rep = NSBitmapImageRep(cgImage: image)
-rep.size = NSSize(width: band.width, height: band.height)
+rep.size = NSSize(width: frame.width, height: frame.height)
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[2]))
 
 // An icon (a Nerd Font glyph, or an app font name like ":finder:") is a graphic: WCAG asks 3:1.
