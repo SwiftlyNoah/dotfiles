@@ -48,9 +48,10 @@ M.fonts = {
 }
 
 -- Text colors by contrast over a pill (test/render.swift measures them): bright and text, 9:1
--- and up, for what I read; subtle, 4.5:1, only for what qualifies it (a date, the seconds, how
+-- and up, for what I read; subtle, 4.47:1, only for what qualifies it (a date, the seconds, how
 -- soon, old data). Muted is 2.8:1 on a pill, too faint for anything there; a popup's darker
--- ground gives it 3.2:1, enough for a hint or a notice. Pine is 3.9:1, so text never uses it.
+-- ground gives subtle 5.0:1 and muted 3.1:1, enough for a key, a hint or a notice. Pine is
+-- 3.9:1, so text never uses it.
 
 -- Nerd Font glyphs (Material Design), all in Maple Mono NF.
 M.glyph = {

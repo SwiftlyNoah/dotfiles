@@ -254,6 +254,8 @@ test("Studio: one jq for both files, a fan row without -1%, and no sample from a
   W = load({ env = { STUDIO_SENSORS_DIR = SYS .. "/stale" } })
   eq(#W.items["studio.cpu"].pushed, 0, "samples from an old reading")
   eq(prop(W, "studio.cpu", "label", "color"), L.c("subtle"), "old reading's color")
+  eq(prop(W, "studio.row.1", "label", "color"), L.c("subtle"), "an old figure, quieter but readable")
+  eq(prop(W, "studio.row.1", "icon", "color"), L.c("muted"), "its key a step below it")
 end)
 
 test("Studio disk: a popup row always, even with no sensor read, and a gold pill only below 10% free", function()

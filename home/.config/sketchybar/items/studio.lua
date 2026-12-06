@@ -197,7 +197,10 @@ local function show(out, sample)
       icon = { color = L.c(stale and "subtle" or level_color[lvl] or "foam") },
       label = { string = string.format("%d%%", p), color = L.c(text) },
     })
-    for _, r in ipairs(figures) do list[#list + 1] = { r[1], r[2], "subtle", stale and "muted" or "text" } end
+    -- Old figures go a step quieter, keys and values both, so each value still reads above its key.
+    for _, r in ipairs(figures) do
+      list[#list + 1] = { r[1], r[2], stale and "muted" or "subtle", stale and "subtle" or "text" }
+    end
   else
     -- No sensor read: the figures go, and the disk row (from df) stays.
     cpu:set({ label = { string = "–", color = L.c("subtle") } })
