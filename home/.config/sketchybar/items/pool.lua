@@ -1,142 +1,158 @@
--- The Claude pool: the account this Mac's sessions are on and how much of its 5-hour window is
--- spent, in the status line's colors (foam, then gold, then rose as it fills). Its name shows,
--- in gold, only once the sessions have moved to a teammate's. Sessions waiting at a dialog show
--- as a gold count. A click opens the Noah's Pool app (and closes this popup); hover for
--- every lane's room.
+-- The Claude pool, as Noah's Pool tells it: the lane this Mac's sessions are in ("Mine", or in
+-- gold the teammate's account they moved to) and how full that lane's 5-hour window is, with the
+-- star in the status line's colors (foam, then gold, then rose as it fills). Sessions waiting for
+-- me at a dialog and the pool's alerts follow as counts, and a rose dot by the star says some lane
+-- in the pool is limited. Hover for the details, click for Noah's Pool's own panel with every lane.
+-- While private, a teammate's lane is only "Teammate".
 --
--- Noah's Pool sends `noah_pool` whenever a value changes (claude-pool docs/menubar.md, "A bar in
--- place of the menu bar"): ACCOUNT, PCT, MOVED, STATE, SESSIONS, NEEDS, RESETS. Until an app
--- with that hook is installed (or if it stops), the pill reads `claude-pool room --json` itself.
+-- One source: the `noah_pool` event (claude-pool docs/menubar.md, "A bar in place of the menu
+-- bar"), which the app sends when a value changes and again whenever the bar asks with
+-- noahspool://pool. The app can go quiet for hours when nothing changes, so after 5 minutes
+-- without an event the bar asks, and what it last said turns muted once 10 minutes pass with no
+-- answer, so old numbers never pass for fresh. Nothing here runs claude-pool: its `room --json`
+-- takes 4 seconds and counts the lanes differently from the app.
 local L = require("lilac")
 local U = require("util")
+local P = require("items.privacy")
 
-local POOL = U.quote(U.home .. "/.local/bin/claude-pool")
-local QUERY = [[
-  ["S", .account, .pct, (.room // 0), (.resets // 0)],
-  (.lanes[]? | ["L", .account, .pct, (.room // 0), (if .usable then "1" else "0" end), (.resets // 0)])
-  | @tsv
-]]
+local ASK = 300 -- seconds without an event before the bar asks for one
+local STALE = 600 -- seconds without one before what the pill says is old
+local ROWS = 7
 
 sbar.add("event", "noah_pool")
 
 local pool = sbar.add("item", "pool", {
   position = "right",
-  update_freq = 60,
+  update_freq = ASK,
   updates = true,
-  icon = { string = L.glyph.star, color = L.c("foam"), padding_left = 12, padding_right = 5 },
-  label = { string = "…", font = L.text(12.5, "Medium"), padding_right = 12 },
+  icon = { string = L.glyph.star, color = L.c("muted"), padding_left = 12, padding_right = 5 },
+  label = { string = "…", font = L.text(12.5, "Medium"), color = L.c("muted"), padding_right = 12 },
   background = L.pill,
   padding_left = L.gap,
   padding_right = L.gap,
   popup = { align = "right" },
 })
 
-local ROWS = 9
 local rows = {}
 for i = 1, ROWS do
   rows[i] = sbar.add("item", "pool.row." .. i, {
     position = "popup." .. pool.name,
     drawing = false,
-    icon = { font = L.text(12.0, "Medium"), color = L.c("text"), width = 110, padding_left = 14 },
-    label = { font = L.text(12.0, "Regular"), color = L.c("subtle"), padding_right = 14 },
+    icon = { font = L.text(12.0, "Medium"), color = L.c("text"), width = 90, padding_left = 14 },
+    label = { font = L.text(12.0, "Regular"), padding_right = 14 },
     background = { height = 22 },
   })
 end
+
+-- The event's fields. Empty or missing means unknown: an older Noah's Pool sends fewer.
+local function read(env)
+  local function num(k) return tonumber(env[k] or "") end
+  return {
+    account = env.ACCOUNT or "",
+    pct = num("PCT"),
+    moved = env.MOVED == "1",
+    state = env.STATE or "",
+    sessions = num("SESSIONS"),
+    needs = num("NEEDS") or 0,
+    resets = num("RESETS"),
+    alerts = num("ALERTS"),
+    limited = ({ ["1"] = true, ["0"] = false })[env.LIMITED],
+  }
+end
+
+local ev, heard, born = nil, nil, os.time()
 
 local function fill(pct)
   if pct >= 85 then return "rose" elseif pct >= 60 then return "gold" end
   return "foam"
 end
 
--- What the pill says, from either source.
-local function show(s)
-  if not s.pct then
-    pool:set({ drawing = true, icon = { color = L.c("muted") }, label = { string = "?", color = L.c("muted") } })
+local function count(n, what) return n .. " " .. what .. (n == 1 and "" or "s") end
+
+local function lane(e)
+  if not e.moved then return "Mine" end
+  return P.text(e.account ~= "" and e.account or "Teammate", "Teammate")
+end
+
+local function room(e)
+  if e.state == "full" then return e.resets and ("full until " .. U.clock(e.resets)) or "full" end
+  return e.pct and (e.pct .. "% of 5h") or "?"
+end
+
+local function pill(stale)
+  if not ev then
+    pool:set({ icon = { string = L.glyph.star, color = L.c("muted") },
+               label = { string = stale and "?" or "…", color = L.c("muted") } })
     return
   end
-  local text = (s.moved and (s.account .. " ") or "") .. s.pct .. "%"
-  local color = s.moved and L.c("gold") or L.c("text")
-  if s.state == "switching" then text, color = "moving…", L.c("gold") end
-  if s.state == "full" and s.resets then text = "full · back " .. U.clock(s.resets) end
-  if (s.needs or 0) > 0 then text = text .. "  " .. s.needs .. " waiting" end
+  local text = ev.state == "switching" and "Moving…" or (lane(ev) .. " · " .. room(ev))
+  local alerts = ev.alerts or 0
+  if ev.needs > 0 then text = text .. ", " .. ev.needs .. " waiting" end
+  if alerts > 0 then text = text .. ", " .. count(alerts, "alert") end
+  local full = ev.state == "full"
+  local unread = not ev.pct and not full and ev.state ~= "switching"
+  local color = (stale or unread) and "muted" or full and "rose"
+    or (ev.moved or ev.state == "switching" or ev.needs > 0 or alerts > 0) and "gold" or "text"
+  local star = stale and "muted" or (full or ev.limited) and "rose" or ev.state == "switching" and "gold"
+    or ev.pct and fill(ev.pct) or "muted"
   pool:set({
-    drawing = true,
-    icon = { color = L.c(s.state == "full" and "rose" or fill(s.pct)) },
-    label = { string = text, color = (s.needs or 0) > 0 and L.c("gold") or color },
+    icon = { string = L.glyph.star .. (ev.limited and "•" or ""), color = L.c(star) },
+    label = { string = text, color = L.c(color) },
   })
 end
 
-local last_event = 0
+-- The popup: the same event in words, so it can never disagree with the pill.
+local function details(stale)
+  local list = {}
+  local function row(key, value, color) list[#list + 1] = { key, value, color or "subtle" } end
+  if not ev then
+    row("Pool", stale and "Noah's Pool hasn't answered" or "Waiting for Noah's Pool", "gold")
+  else
+    if stale then row("Heard", "Last at " .. U.clock(heard), "gold") end
+    row("Lane", lane(ev))
+    local window = ev.pct and (ev.pct .. "% used" .. (ev.resets and (", resets " .. U.clock(ev.resets)) or ""))
+    row("5h window", ev.state == "full" and room(ev) or window or "Not read yet")
+    if ev.state == "switching" then row("Now", "Sessions are moving lanes", "gold") end
+    if ev.state == "winding_down" then row("Now", "Winding down: sessions leave after their turn", "gold") end
+    if ev.sessions then
+      row("Sessions", ev.sessions .. " live" .. (ev.needs > 0 and (", " .. ev.needs .. " waiting for me") or ""))
+    end
+    if ev.alerts then row("Alerts", ev.alerts == 0 and "None" or count(ev.alerts, "alert") .. " in Noah's Pool") end
+    if ev.limited ~= nil then row("Limits", ev.limited and "A lane in the pool is limited" or "No lane is limited") end
+  end
+  row("", "Click for every lane", "muted")
+  for i = 1, ROWS do
+    local r = list[i]
+    rows[i]:set(r and { drawing = true, icon = { string = r[1] }, label = { string = r[2], color = L.c(r[3]) } }
+      or { drawing = false })
+  end
+end
+
+local function render()
+  local stale = os.time() - (heard or born) >= STALE
+  pill(stale)
+  details(stale)
+end
 
 pool:subscribe("noah_pool", function(env)
-  last_event = os.time()
-  show({
-    account = env.ACCOUNT,
-    pct = tonumber(env.PCT),
-    moved = env.MOVED == "1",
-    state = env.STATE,
-    needs = tonumber(env.NEEDS) or 0,
-    resets = tonumber(env.RESETS),
-  })
+  ev, heard = read(env), os.time()
+  render()
 end)
 
--- The backstop: only while no event has come for three minutes.
-pool:subscribe({ "routine", "forced", "system_woke" }, function()
-  if os.time() - last_event < 180 then return end
-  sbar.exec(POOL .. " room --json 2>/dev/null | jq -r " .. U.quote(QUERY), function(out)
-    for _, f in ipairs(U.rows(out)) do
-      if f[1] == "S" then
-        show({ account = f[2], pct = tonumber(f[3]), moved = f[2] ~= "login" })
-        return
-      end
-    end
-  end)
+local function ask() sbar.exec(U.open("noahspool://pool")) end
+
+-- The backstop: one `open` every 5 minutes, only while the app is quiet.
+pool:subscribe({ "routine", "system_woke" }, function()
+  if os.time() - (heard or born) >= ASK then ask() end
+  render()
 end)
 
--- The hover: every lane's room, read when it opens.
-local function lanes()
-  sbar.exec(POOL .. " room --json 2>/dev/null | jq -r " .. U.quote(QUERY), function(out)
-    local list, me = {}, nil
-    for _, f in ipairs(U.rows(out)) do
-      if f[1] == "S" then
-        me = { account = f[2], pct = tonumber(f[3]) or 0 }
-      elseif f[1] == "L" then
-        list[#list + 1] = { account = f[2], pct = tonumber(f[3]) or 0, usable = f[5] == "1",
-                            resets = tonumber(f[6]) or 0 }
-      end
-    end
-    if not me then return end
-    table.sort(list, function(a, b) return a.pct < b.pct end)
-    rows[1]:set({ drawing = true, icon = { string = me.account == "login" and "mine" or me.account },
-                  label = { string = me.pct .. "% of the 5-hour window" } })
-    for i = 2, ROWS do
-      local l = list[i - 1]
-      rows[i]:set(l and {
-        drawing = true,
-        icon = { string = l.account, color = l.usable and L.c("text") or L.c("muted") },
-        label = { string = l.usable and (l.pct .. "%") or ("full, back at " .. U.clock(l.resets)) },
-      } or { drawing = false })
-    end
-  end)
-end
-
--- A click opens the Noah's Pool app (noahspool://open) and closes this popup, which stays
--- closed until the pointer leaves, so the two never show at once.
-local clicked = false
+-- A click opens Noah's Pool's panel at the pointer, in place of this popup.
+U.hover(pool, { pool }, { on_open = render })
 pool:subscribe("mouse.clicked", function()
-  clicked = true
   pool:set({ popup = { drawing = false } })
-  sbar.exec(U.cmd("open 'noahspool://open'"))
-end)
-pool:subscribe("mouse.entered", function()
-  if clicked then return end
-  lanes()
-  pool:set({ popup = { drawing = true } })
-end)
-pool:subscribe({ "mouse.exited", "mouse.exited.global" }, function()
-  clicked = false
-  pool:set({ popup = { drawing = false } })
+  sbar.exec(U.open("noahspool://menu"))
 end)
 
--- Ask Noah's Pool for its state now; an older app ignores this and the backstop answers.
-sbar.exec(U.cmd("open -g 'noahspool://pool' 2>/dev/null"))
+P.watch(render)
+ask()
