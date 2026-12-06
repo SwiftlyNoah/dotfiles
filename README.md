@@ -142,7 +142,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
 | `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
-| `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. You sign in yourself |
+| `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. `vpn connected` gives the same answer as an exit code (0 connected, 1 not, 3 can't tell) in about 15 ms, from one `ifconfig` instead of the Cisco command line, for the menu bar. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
 
 **Apps and tools**:
@@ -302,6 +302,33 @@ deleting nothing on either side, and moves Claude Code transcripts idle for two 
 keeps a launchd job off external disks until the job has the removable volume permission;
 until then each such disk gets one line in the log (`/Volumes/T9 not writable by this job`)
 and the run fails in job health.
+
+macOS gives that permission to the program launchd started, which for every job here is
+`/bin/sh` (home-manager starts each as `/bin/sh -c "/bin/wait4path /nix/store && exec ..."`),
+and allowing `/bin/sh` would let every shell script launchd runs onto every external disk. So
+`mac-tidy` runs through **Mac Jobs** (`apps/mac-jobs`), a tiny app that runs one script from a
+fixed list in `home/bin` (`mac-tidy`, `mac-backup`), passing on the rest of its arguments and
+the script's exit status, and refuses anything else with one line. It first makes itself the
+script's responsible process, as Terminal is for the commands it runs, so the permission is
+the app's and nothing else's. The rebuild builds it into `~/Applications/Mac Jobs.app` with
+the Xcode command line tools, signed ad hoc, and only when `main.c` or `build.sh` changed:
+macOS ties the permission to the app's code, and the same source built with the same Xcode
+gives the same code (`zsh apps/mac-jobs/test.zsh` checks that, and the rest).
+
+Giving it the permission, once, after the rebuild that installs it:
+
+1. Plug in T9 and Archive, and run mac-tidy through the app in a terminal:
+   `~/Applications/Mac\ Jobs.app/Contents/MacOS/mac-jobs mac-tidy`. macOS asks whether
+   "Mac Jobs" may access files on a removable volume: Allow.
+2. If it didn't ask, or Don't Allow was clicked, turn on Removable Volumes under Mac Jobs in
+   System Settings, Privacy & Security, Files and Folders.
+
+It worked when that run prints no `not writable by this job` line, and after the next hourly
+run (at :15) `jq .ok ~/.local/state/job-health/mac-tidy.json` says `true`. A change to
+`main.c` or `build.sh` makes new code, so after the rebuild that brings one, do this again.
+A job added later that writes to an external disk (`mac-backup`'s, when they land) takes
+`app = true` in `home.nix`, as `mac-tidy` has; the app already runs `mac-backup`, and
+`mac-jobs mac-backup drill` its drill.
 
 `mac-tidy` removes a fixed list. A weekly job, `mac-slop`, looks wider and changes nothing:
 launch agents that can't run, that nothing declares or that keep crashing; logs over 50 MB or
@@ -543,6 +570,7 @@ local.example.json        the format of your own settings (local/, ignored here)
 palette.json              Lilac Moon's colors, the one source (palette.py checks the configs)
 wallpaper/                the dynamic wallpaper and the desk mat's print file
 apps/noahs-mac/           Noah's Mac, the menu bar app (build.sh builds and installs it, test.sh tests it)
+apps/mac-jobs/            Mac Jobs, the app mac-tidy runs through to write to external disks (build.sh, test.zsh)
 home/
   AGENTS.md               rules for every coding agent
   .claude/                Claude Code settings, hooks and status line

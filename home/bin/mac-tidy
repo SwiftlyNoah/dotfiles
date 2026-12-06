@@ -3,7 +3,8 @@
 # once nothing uses it any more, stops processes that idle agent sessions left running, copies folders from local/config.json's `copies` to an
 # external disk, and moves old transcripts to its `archive` disk, whenever those disks are
 # plugged in. It also keeps the dotfiles jobs' logs under 10 MB (home/lib/log-rotate.zsh).
-# The hourly launchd job in home.nix runs it.
+# The hourly launchd job in home.nix runs it through Mac Jobs (apps/mac-jobs), the app that holds
+# the removable volume permission.
 #
 #   mac-tidy             tidy, printing what was removed and how much space is free
 #   mac-tidy --dry-run   print what would be removed, removing nothing

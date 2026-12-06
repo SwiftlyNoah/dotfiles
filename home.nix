@@ -66,6 +66,9 @@ let
       ) "workspaceAuthors.personVariable must be a variable name";
       variable;
   menuBarApp = (localConfig.menuBarApp or true) != false;
+  # Mac Jobs (apps/mac-jobs): a launchd job with `app = true` runs through it, so the job's
+  # removable volume permission is the app's rather than /bin/sh's.
+  macJobs = "${config.home.homeDirectory}/Applications/Mac Jobs.app/Contents/MacOS/mac-jobs";
   # Lilac Moon is my own. Another account wears another palette from palette.json with
   # `"theme"` in its local config (the shared arcus account: "arcus"): its WezTerm, herdr and
   # status line are copies recolored by palette.py, rebuilt when the originals change, and no
@@ -214,6 +217,13 @@ in
       run ${config.home.homeDirectory}/.dotfiles/apps/noahs-mac/build.sh
     ''
   );
+
+  # Mac Jobs (apps/mac-jobs), built only when its source changed: macOS ties the removable volume
+  # permission to the app's code, so an unchanged app keeps it. Installed before the launch
+  # agents that run through it load.
+  home.activation.macJobs = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+    run ${config.home.homeDirectory}/.dotfiles/apps/mac-jobs/build.sh
+  '';
 
   # Personal Chrome (apps/personal-chrome) is the default browser: it hands each link to my own
   # Chrome, never to a shared browser's (they are Chrome too, so macOS would pick any running
@@ -422,10 +432,17 @@ in
       (name: job: {
         enable = true;
         config = {
-          ProgramArguments = [
-            "${config.home.homeDirectory}/.dotfiles/home/bin/${job.program or name}"
-          ]
-          ++ job.args;
+          ProgramArguments =
+            (
+              if job.app or false then
+                [
+                  macJobs
+                  (job.program or name)
+                ]
+              else
+                [ "${config.home.homeDirectory}/.dotfiles/home/bin/${job.program or name}" ]
+            )
+            ++ job.args;
         }
         // (
           if job.keepAlive or false then
@@ -454,8 +471,10 @@ in
             };
           };
           # Hourly: leftovers of builds, browsers and agent sessions that nothing uses any
-          # more, and the `copies` in local/config.json to their external disk.
+          # more, and the `copies` in local/config.json to their external disk. Through Mac
+          # Jobs, which holds the permission to write to those disks.
           mac-tidy = {
+            app = true;
             args = [ ];
             at.Minute = 15;
           };
