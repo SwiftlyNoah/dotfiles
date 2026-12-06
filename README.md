@@ -60,11 +60,13 @@ to the chimes.
 - **A bar of my own in place of the menu bar** ([`home/.config/sketchybar`](home/.config/sketchybar),
   [SketchyBar](https://github.com/FelixKratz/SketchyBar) in Lua): a translucent, blurred Lilac
   Moon band across the top that runs on around the screen as a thin frame with rounded inner
-  corners, so the desktop sits inside it, with pills on the band. The moon (Noah's Mac's, with its menu on a click) and any Focus,
-  the Spaces as colored chips and the app in front; in the middle, what's on now or next from my
-  day and the urgent concerns (hover for the rest); then alerts, headphones, the VPN, Time
-  Machine and anything else only while it has something to say, the account pool (Noah's Pool's
-  panel on a click), the Studio's CPU and memory pressure, Controls (volume, sound output,
+  corners, so the desktop sits inside it, with pills on the band. The moon (Noah's Mac's, with
+  its menu on a click) and any Focus, the Spaces as colored chips once there are two or more, and
+  the app in front; in the middle, what's on now or next from my day (tomorrow's first thing once
+  it's done), an exam this week and the count of concerns, quieter and saying how old when
+  noah-os's data is (hover for the rest); then the alerts that ask me to act, headphones, the VPN,
+  Time Machine and anything else only while it has something to say, the account pool (Noah's
+  Pool's panel on a click), the Studio's CPU and memory pressure, Controls (volume, sound output,
   Bluetooth) and the clock with seconds. It shows names and titles only while
   nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
   macOS's own menu bar and Dock never appear: the menu bar never hides and the bar is drawn
@@ -74,13 +76,14 @@ to the chimes.
   exits; Noah's Mac asks it for its band and clock every 15 seconds and restarts it through
   launchd when it stops answering, loads only half its config or its clock stops (with a
   notification, at most once a minute and five times an hour, and each step in
-  `~/Library/Logs/noahs-mac.log`), putting its own moon back in the menu bar, where it shows
-  once the band is gone, until the bar is back; and Hammerspoon reloads it when it runs but its band window
-  is gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked.
-  If one pill's Lua breaks, the rest still draw and a small red pill names the broken one. `test/run.sh` loads the whole bar
+  `~/Library/Logs/noahs-mac.log`), and meanwhile its own moon is back in the menu bar, where I
+  see it once the band is gone; and Hammerspoon reloads it when it runs but its band window is
+  gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked. If one
+  pill's Lua breaks, the rest still draw and a small red pill names the broken one. Every pill
+  takes its insets, gaps and text sizes from `lilac.lua`. `test/run.sh` loads the whole bar
   headless against invented data in under a second (`nix flake check` runs it too), and
   `test/bar.sh` runs it as a second bar of its own, low on the screen, that touches no app, for
-  `test/render.swift` to draw to a PNG.
+  `test/render.swift` to draw to a PNG with the contrast of every text and icon.
 - **One sound for "something needs me":** "Lilac", two soft falling marimba notes, both
   when an agent has a question and as the Mac's alert.
 - **A quiet [herdr](https://herdr.dev) sidebar:** one line per agent (a gold dot while it
