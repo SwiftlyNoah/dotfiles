@@ -806,7 +806,10 @@ in
         # The Arcus checkouts are shared by group arcus but owned by one account (/opt/atg/atg by
         # ryaneto, the desk site's /opt/atg/web by arcus), so git in the others refuses them as
         # "dubious ownership" without this.
-        safe.directory = [ "/opt/atg/atg" "/opt/atg/web" ];
+        safe.directory = [
+          "/opt/atg/atg"
+          "/opt/atg/web"
+        ];
         pull.rebase = true;
         rebase.autoStash = true;
         push = {

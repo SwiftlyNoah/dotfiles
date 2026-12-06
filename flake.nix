@@ -143,6 +143,24 @@
               touch $out
             '';
 
+        # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh).
+        # Each stubs the tools it calls and writes only to temp folders.
+        tests =
+          pkgs.runCommand "tests"
+            {
+              nativeBuildInputs = with pkgs; [
+                jq
+                zsh
+              ];
+            }
+            ''
+              cd ${./.}
+              for t in home/bin/*.test.zsh home/lib/*.test.zsh; do
+                zsh "$t"
+              done
+              touch $out
+            '';
+
         # configuration.nix with a shared ssh account (a made-up one: this flake has no local/)
         # refuses users.users.<name>.openssh.authorizedKeys, which its phone-keys command would leave
         # unused (services.openssh.extraConfig there), and has no failing assertion without them.

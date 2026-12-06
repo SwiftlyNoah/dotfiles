@@ -1,11 +1,29 @@
 #!/bin/zsh
-# Checks mac-check's Automatic updates line against stubbed SoftwareUpdate preferences.
+# Checks mac-check's Automatic updates and Notifications lines against stubbed SoftwareUpdate
+# preferences and terminal-notifier answers, and the result it leaves in job health.
 # Run: zsh home/bin/mac-check.test.zsh
 # Every tool mac-check calls is a function here, which zsh runs before anything on PATH, so
-# no real check runs and a broken stub fails instead of reaching the real tool.
+# no real check runs and a broken stub fails instead of reaching the real tool. Job health
+# goes to a temp folder.
 emulate -L zsh
 mac_check=${0:A:h}/mac-check
+export JOB_HEALTH_DIR=$(mktemp -d)
+trap 'rm -rf $JOB_HEALTH_DIR' EXIT
 integer fails=0
+tools=(defaults fdesetup pmset sysadminctl tmutil df git profiles scutil terminal-notifier
+  /usr/libexec/ApplicationFirewall/socketfilterfw)
+
+same() { # want, got
+  [[ $2 == $1 ]] && print "ok    $1" || { print "FAIL  want: $1\n      got:  $2"; fails+=1; }
+}
+
+# In a subshell that has defined its stubs: stubs every other tool, then runs mac-check there,
+# so its job health exit trap runs when the subshell ends, as at the end of a real run.
+run_mac_check() {
+  for tool in $tools; (( ${+functions[$tool]} )) || functions[$tool]=:
+  set --
+  source $mac_check
+}
 
 updates() { # expected Automatic updates line, then KEY=value for each key present
   local want=$1 got; shift
@@ -16,14 +34,9 @@ updates() { # expected Automatic updates line, then KEY=value for each key prese
       [[ $1 == read && $2 == /Library/Preferences/com.apple.SoftwareUpdate ]] || return 1
       (( ${+prefs[$3]} )) && print -- $prefs[$3]
     }
-    for tool in fdesetup pmset sysadminctl tmutil df git profiles scutil \
-      /usr/libexec/ApplicationFirewall/socketfilterfw; do
-      functions[$tool]=:
-    done
-    set --
-    source $mac_check | grep -E "^(PASS|FAIL)  Automatic updates:"
+    run_mac_check
   )
-  [[ $got == $want ]] && print "ok    $want" || { print "FAIL  want: $want\n      got:  $got"; fails+=1; }
+  same $want ${(M)${(f)got}:#(PASS|FAIL)  Automatic updates:*}
 }
 
 on=(AutomaticCheckEnabled=1 AutomaticDownload=1 CriticalUpdateInstall=1 ConfigDataInstall=1)
@@ -40,5 +53,47 @@ updates "PASS  Automatic updates: check, download, security responses and macOS 
 updates "FAIL  Automatic updates: AutomaticallyInstallMacOSUpdates is off" $on
 updates "FAIL  Automatic updates: ConfigDataInstall is off" \
   ${on:#ConfigDataInstall=*} AutomaticallyInstallMacOSUpdates=1
+
+notifications() { # expected Notifications line, then authorization, alerts, alert style
+  local want=$1 got
+  got=$(
+    local authorization=$2 alerts=$3 style=$4
+    terminal-notifier() { # the lines of terminal-notifier 3.1's -diagnose that mac-check reads
+      [[ $* == -diagnose ]] || return 64
+      [[ -n $authorization ]] || { print "Usage: terminal-notifier -[message|list|remove]"; return 1; }
+      print -l -- "terminal-notifier 3.1.0" "  authorization       $authorization" \
+        "  alerts              $alerts" "  alert style         $style" "" "Problems found:"
+      return 3
+    }
+    run_mac_check
+  )
+  same $want ${(M)${(f)got}:#(PASS|FAIL)  Notifications:*}
+}
+
+settings="System Settings > Notifications > terminal-notifier"
+notifications "PASS  Notifications: terminal-notifier may alert (banners)" authorized enabled banners
+notifications "PASS  Notifications: terminal-notifier may alert (alerts (stay until dismissed))" \
+  authorized enabled "alerts (stay until dismissed)"
+# How macOS muted it on 2026-12-05: every job's notification said "Notifications are turned off".
+notifications "FAIL  Notifications: off for terminal-notifier (authorization denied), so no failure alerts anyone (turn on Allow notifications in $settings)" \
+  denied enabled banners
+notifications "FAIL  Notifications: off for terminal-notifier (authorization provisional), so no failure alerts anyone (turn on Allow notifications in $settings)" \
+  provisional enabled banners
+notifications "FAIL  Notifications: terminal-notifier never asked to notify, so no failure alerts anyone (run terminal-notifier -message test and allow it)" \
+  "not requested yet" enabled banners
+notifications "FAIL  Notifications: terminal-notifier shows nothing on screen (alert style none; pick Banners in $settings)" \
+  authorized enabled none
+notifications "FAIL  Notifications: terminal-notifier shows nothing on screen (alert style banners; pick Banners in $settings)" \
+  authorized disabled banners
+# An older terminal-notifier has no -diagnose: nothing to read, so it fails.
+notifications "FAIL  Notifications: off for terminal-notifier (authorization unknown), so no failure alerts anyone (turn on Allow notifications in $settings)"
+
+# Job health, from the last run above, where the stubs make most checks fail.
+health=$JOB_HEALTH_DIR/mac-check.json
+jq -e '.label == "mac-check" and .ok == false and .every_minutes == 1440
+  and (.summary | test("^[0-9]+/10 pass, FAIL: .*Notifications$"))
+  and (.log | endswith("/Library/Logs/mac-check.log"))' $health >/dev/null &&
+  print "ok    job health names the failing checks" ||
+  { print "FAIL  job health names the failing checks\n      got:  $(<$health)"; fails+=1; }
 
 (( fails == 0 ))
