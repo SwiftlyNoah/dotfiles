@@ -115,6 +115,7 @@ test("a scene keeps its dot when checked, and a two-color scene shows both", fun
   eq(lilac.icon.color, L.hex("#c4a7e7"), "first color")
   eq(lilac.icon.shadow.color, L.hex("#ea9a97"), "second color")
   eq(lilac.icon.shadow.drawing, true, "second dot drawn")
+  eq(lilac.icon.shadow.distance < 4.3, true, "the second dot overlaps the first, peeking out")
   eq(W.icon(row(W, "Room off")), "", "no dot for a row without one")
 end)
 

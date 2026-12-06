@@ -92,10 +92,11 @@ local function add(i, row)
   else
     if row.dots then
       -- A scene keeps its dot when checked (the check goes after its name); a second color peeks
-      -- out from behind the first as the dot's shadow.
+      -- out from behind the first as the dot's shadow. The dot's ink is about 4.3 pt wide at 13 pt,
+      -- so 3 pt to the left shows a sliver of the second: 7 set them side by side, apart.
       opts.icon.string, opts.icon.color = G.dot, L.hex(row.dots[1])
       if row.dots[2] then
-        opts.icon.shadow = { drawing = true, color = L.hex(row.dots[2]), angle = 180, distance = 7 }
+        opts.icon.shadow = { drawing = true, color = L.hex(row.dots[2]), angle = 180, distance = 3 }
       end
       if row.checked then opts.label.string = opts.label.string .. "  " .. G.check end
     elseif row.checked then
