@@ -92,6 +92,7 @@ test("fields an older Noah's Pool leaves out are unknown and show nothing", func
   W.fire("noah_pool", E.unread)
   eq(W.label("pool"), "Mine · ?", "a lane not read yet")
   eq(color(W, "icon"), L.c("muted"), "star not read yet")
+  eq(color(W, "label"), L.c("muted"), "label not read yet")
   assert(rows(W):match("5h window: Not read yet"), rows(W))
   W.fire("noah_pool", {})
   eq(W.label("pool"), "Mine · ?", "an empty event")

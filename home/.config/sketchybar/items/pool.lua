@@ -90,7 +90,8 @@ local function pill(stale)
   if ev.needs > 0 then text = text .. ", " .. ev.needs .. " waiting" end
   if alerts > 0 then text = text .. ", " .. count(alerts, "alert") end
   local full = ev.state == "full"
-  local color = stale and "muted" or full and "rose"
+  local unread = not ev.pct and not full and ev.state ~= "switching"
+  local color = (stale or unread) and "muted" or full and "rose"
     or (ev.moved or ev.state == "switching" or ev.needs > 0 or alerts > 0) and "gold" or "text"
   local star = stale and "muted" or (full or ev.limited) and "rose" or ev.state == "switching" and "gold"
     or ev.pct and fill(ev.pct) or "muted"
