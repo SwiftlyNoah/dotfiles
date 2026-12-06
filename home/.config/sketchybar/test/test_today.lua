@@ -341,8 +341,12 @@ test("an exam today counts until midnight", function()
   assert(not W.drawing("now.exam"), "over at midnight")
 end)
 
-test("a long exam title is cut on the pill, so it stays narrow beside a notch", function()
+test("a long exam title is cut on the pill, and beside a notch to its course code", function()
   eq(load("long_title", true).label("now.exam"), "OCEAN 205 Compara… today", "cut")
+  local notched = S.load({ now = cases.long_title.now, env = { HOME = cases.long_title.home },
+    rules = { { "sysctl %-n hw%.model", "MacBookPro18,1\n" } } })
+  notched.fire("noah_privacy", { ON = "0", WHY = "" })
+  eq(notched.label("now.exam"), "OCEAN 205 today", "beside a notch")
 end)
 
 test("an exam's data class never names it on the pill", function()

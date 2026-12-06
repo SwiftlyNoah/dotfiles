@@ -51,9 +51,12 @@ local icon_for = {
 -- What the pill says while private, for the kinds worth naming; anything else is just now or next.
 local PRIVATE_NOW = { class = "In class", section = "In class", exam = "In an exam" }
 local PRIVATE_NEXT = { class = "Next class", section = "Next class", exam = "Next exam" }
--- How much of an exam's title fits beside its countdown: noah-os starts it with the course code,
--- about all that fits beside a notch.
-local EXAM_TITLE = U.notch and 9 or 18
+-- How much of an exam's title fits beside its countdown. noah-os starts it with the course code
+-- (two words, like OCEAN 205), and beside a notch only that fits.
+local function exam_title(s)
+  if U.notch then s = s:match("^%S+%s+%S+") or s end
+  return U.cut(s, U.notch and 13 or 18)
+end
 -- What the portal calls each severity.
 local SEVERITY = { high = "act now", medium = "soon", low = "heads up" }
 
@@ -227,7 +230,7 @@ local function render()
   exam:set(soonest and {
     drawing = true,
     icon = { color = tone(L.c("gold")) },
-    label = { string = ((not private and soonest.title ~= "") and U.cut(soonest.title, EXAM_TITLE) or "exam")
+    label = { string = ((not private and soonest.title ~= "") and exam_title(soonest.title) or "exam")
       .. " " .. exam_when(soonest_d), color = tone(L.c("gold")) },
   } or { drawing = false })
 
