@@ -134,7 +134,7 @@ sample() {
   for key in ${(k)sizes}; rows+=("size"$'\t'"$key"$'\t'"$sizes[$key]")
   for key in ${(k)notes}; rows+=("note"$'\t'"$key"$'\t'"$notes[$key]")
   local file=$dir/$day.json tmp=$dir/.$day.json.$$
-  zf_mkdir -p -m 700 $dir
+  zf_mkdir -p $dir
   print -rl -- $rows | jq -Rnc --arg date $day --arg t $now --argjson free $free \
     --argjson snapshots $snapshots '
     [inputs | split("\t")] as $rows | def pairs(kind; f):
