@@ -752,8 +752,8 @@ h2 + .f { border-top: 0; }
 .size { font-weight: 600; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .size.zero { color: var(--muted); font-weight: 500; }
 .path { grid-column: 1 / -1; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow-wrap: anywhere; }
-.rec { grid-column: 1 / -1; }
-.done { grid-column: 1 / -1; font-size: 13px; color: var(--muted); }
+.rec { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.done { grid-column: 1 / -1; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .tag { display: inline-block; font-size: 12px; font-weight: 650; line-height: 1.5; padding: 0 8px; border-radius: 999px; margin: 0 6px 0 0; vertical-align: 1px; white-space: nowrap; }
 .tag.fix { color: var(--fix); background: var(--fix-bg); }
 .tag.noah { color: var(--noah); background: var(--noah-bg); }
