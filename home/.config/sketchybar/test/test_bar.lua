@@ -58,10 +58,10 @@ test("a broken item still leaves every other item, edge.band, and a pill that sa
   assert(W.stderr:match("items/pool%.lua failed: .*pool fixture is broken.*traceback"), W.stderr)
 end)
 
-test("a broken privacy fails closed: every item that shows names goes with it", function()
+test("a broken privacy fails closed: every item that can show a name goes with it", function()
   local W = S.load({ preload = { ["items.privacy"] = function() error("privacy fixture is broken") end } })
   local pill = W.label("bar.error")
-  for _, name in ipairs({ "now", "pool" }) do
+  for _, name in ipairs({ "now", "pool", "controls", "studio", "tray" }) do
     assert(pill:match("^bar: privacy, .*" .. name), "error pill: " .. pill)
     assert(not W.items[name], name .. " drew without privacy")
   end
@@ -106,7 +106,7 @@ test("without BAR_TEST the load asks Noah's Mac, Noah's Pool and Hammerspoon, an
   eq(#ran, 4, "side effects at load")
   assert(find(ran, "^open %-g 'noahsmac://moon'$") and find(ran, "^open %-g 'noahspool://pool'")
     and find(ran, "BarPrivacy%.push%(true%)") and find(ran, "BarFocus%(%)"), "the four load-time asks")
-  assert(W.items["controls.bluetooth"].props.click_script:match("; sketchybar%-x %-%-trigger noah_controls$"))
+  assert(W.items["controls.displays"].props.click_script:match("; sketchybar%-x %-%-set controls popup%.drawing=off$"))
   eq(W.bar_name, "sketchybar-x", "bar name")
 end)
 
@@ -151,7 +151,7 @@ end)
 test("private mode keeps every fixture name off the bar, and the now line shows it once allowed", function()
   local W = S.load()
   -- Items that still show names while private; each wave 2 change takes its own off this list.
-  local gaps = { "^alerts%.row", "^studio%.row","^tray%.headphones", "^controls%.output" }
+  local gaps = { "^alerts%.row" }
   local function leaks()
     local found = {}
     for _, name in ipairs(W.order) do
