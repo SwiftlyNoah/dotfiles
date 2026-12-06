@@ -709,7 +709,7 @@ in
         path+=(/opt/homebrew/bin /opt/homebrew/sbin)
       ''
       # `"opServiceAccount"` in the local config names a login keychain item holding a 1Password
-      # service account token (the shared arcus account: its agents' own, limited to their vault).
+      # service account token (the shared arcus account: its agents' own, scoped to the vaults they need).
       # Every zsh then signs `op` in with it, so no person has to authorize the CLI. Only the
       # keychain lookup is here; the token never enters this repository. A locked keychain (an SSH
       # shell) leaves the variable unset, and `op` falls back to the desktop app.
