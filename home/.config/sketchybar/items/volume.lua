@@ -2,16 +2,12 @@
 -- the new level for two seconds, then lets it go.
 local L = require("lilac")
 
-local volume = sbar.add("item", "volume", {
+local volume = sbar.add("item", "volume", L.pill_item({
   position = "right",
   drawing = false,
   updates = true,
-  icon = { color = L.c("iris"), padding_left = 11, padding_right = 4 },
-  label = { font = L.text(12.5, "Medium"), padding_right = 11 },
-  background = L.pill,
-  padding_left = L.gap,
-  padding_right = L.gap,
-})
+  icon = { color = L.c("iris") },
+}))
 
 local shown = 0
 

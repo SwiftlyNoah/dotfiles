@@ -14,24 +14,19 @@ local glyphs = {
   ["com.apple.focus.personal-time"] = "\u{F0004}", -- person
 }
 
--- macOS's system colors to the palette.
+-- macOS's system colors to the palette; blue and green go to foam, since pine is too dark to read.
 local tints = {
   systemIndigoColor = "iris", systemPurpleColor = "iris", systemPinkColor = "love", systemRedColor = "love",
   systemOrangeColor = "gold", systemYellowColor = "gold", systemMintColor = "foam", systemTealColor = "foam",
-  systemCyanColor = "foam", systemBlueColor = "pine", systemGreenColor = "pine", systemBrownColor = "rose",
+  systemCyanColor = "foam", systemBlueColor = "foam", systemGreenColor = "foam", systemBrownColor = "rose",
 }
 
-local focus = sbar.add("item", "focus", {
+local focus = sbar.add("item", "focus", L.pill_item({
   position = "left",
   drawing = false,
   updates = true,
-  icon = { padding_left = 11, padding_right = 4 },
-  label = { font = L.text(12.5, "Medium"), padding_right = 11 },
-  background = L.pill,
-  padding_left = L.gap,
-  padding_right = L.gap,
   click_script = U.cmd("open 'x-apple.systempreferences:com.apple.Focus-Settings.extension'"),
-})
+}))
 
 focus:subscribe("noah_focus", function(env)
   if (env.ID or "") == "" then

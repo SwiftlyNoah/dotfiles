@@ -73,7 +73,7 @@ test("a broken privacy fails closed: every item that can show a name goes with i
 end)
 
 test("with BAR_TEST=1 nothing reaches outside the bar: every side effect is logged instead", function()
-  local log = "/tmp/bar-test-side-effects.log"
+  local log = S.home .. "/side-effects.log"
   local W = S.load({
     env = { BAR_TEST = "1", BAR_TEST_LOG = log, BAR_NAME = "sketchybar-test-1" },
     rules = { { "SwitchAudioSource", 'outputs\n{"name": "Desk Speakers"}\n--\n{"name": "Desk Speakers"}\n' } },
@@ -154,23 +154,18 @@ end)
 
 test("private mode keeps every fixture name off the bar, and the now line shows it once allowed", function()
   local W = S.load()
-  -- Items that still show names while private; each wave 2 change takes its own off this list.
-  local gaps = { "^alerts%.row" }
   local function leaks()
     local found = {}
     for _, name in ipairs(W.order) do
-      local gap = false
-      for _, g in ipairs(gaps) do gap = gap or name:match(g) ~= nil end
-      if not gap then
-        local text = W.label(name) .. " " .. W.icon(name)
-        for _, secret in ipairs(F.private) do
-          if text:find(secret, 1, true) then found[#found + 1] = name .. ": " .. secret end
-        end
+      local text = W.label(name) .. " " .. W.icon(name)
+      for _, secret in ipairs(F.private) do
+        if text:find(secret, 1, true) then found[#found + 1] = name .. ": " .. secret end
       end
     end
     return table.concat(found, ", ")
   end
   W.fire("mouse.entered", nil, "now")
+  W.fire("mouse.entered", nil, "alerts")
   eq(leaks(), "", "names while private")
   eq(W.label("now"), "Next class", "now while private")
   eq(W.label("now.when"), "in 25m", "when while private")
@@ -181,11 +176,14 @@ end)
 
 test("the clock runs on the stub's clock", function()
   local W = S.load()
-  eq(W.icon("clock"), "Tue 10 Feb", "day")
+  eq(W.icon("clock"), "Tue Feb 10", "day")
   eq(W.label("clock"), "2:30", "time")
   eq(W.label("clock.seconds"), ":00 PM", "seconds")
   W.advance(61)
   eq(W.label("clock"), "2:31", "a minute on")
+  W = S.load({ now = S.now - 9 * 86400 - 5 * 3600 })
+  eq(W.icon("clock") .. " " .. W.label("clock") .. W.label("clock.seconds"), "Sun Feb 1 9:30:00 AM",
+    "no leading zeros")
 end)
 
 test("U.age and U.iso read noah-os times with any offset", function()
@@ -222,16 +220,70 @@ test("U.hover keeps one popup open across a pill's items, and pins on a click", 
   eq(opened, 3, "on_open runs")
 end)
 
-test("L.pill_item lays props over the shared pill without changing it", function()
+test("L.pill_item lays props over the shared pill, its gap on the side away from the edge", function()
   S.load()
   local L = package.loaded.lilac
-  local p = L.pill_item({ icon = { string = "x" }, background = { color = 1 } })
+  local p = L.pill_item({ position = "left", icon = { string = "x" }, background = { color = 1 } })
   eq(p.icon.string, "x", "own icon")
-  eq(p.icon.padding_left, L.inset, "inset")
-  eq(p.label.padding_right, L.inset, "label inset")
+  eq(p.padding_left .. " " .. p.padding_right, "0 " .. L.gap, "a left pill's gap")
+  p = L.pill_item({ position = "right" })
+  eq(p.padding_left .. " " .. p.padding_right, L.gap .. " 0", "a right pill's gap")
+  p = L.pill_item({ position = "center", background = { color = 1 } })
+  eq(p.padding_left .. " " .. p.padding_right, "0 0", "the middle's")
   eq(p.background.color, 1, "own color")
   eq(p.background.corner_radius, L.pill.corner_radius, "pill shape")
   assert(L.pill.color ~= 1, "the shared pill changed")
+end)
+
+test("one rhythm: every padding is one of lilac's, every text one of its two sizes, and pills keep one gap", function()
+  local W = S.load()
+  local L = package.loaded.lilac
+  W.fire("noah_privacy", { ON = "0" })
+  W.fire("mouse.clicked", nil, "moon") -- its rows exist only while open
+  local paddings = { [0] = true, [L.join / 2] = true, [L.join] = true, [L.inset] = true, [L.gap] = true }
+  for _, name in ipairs(W.order) do
+    local p = W.items[name].props
+    local popup = tostring(p.position or ""):match("^popup") ~= nil
+    if not popup then
+      for _, part in ipairs({ p, p.icon or {}, p.label or {} }) do
+        for _, side in ipairs({ "padding_left", "padding_right" }) do
+          assert(part[side] == nil or paddings[part[side]], name .. " " .. side .. " " .. tostring(part[side]))
+        end
+      end
+    end
+    local font = p.label and p.label.font
+    if font and p.label.string ~= " " then
+      eq(font.size, popup and L.fonts.row.size or L.fonts.label.size, name .. " text size")
+    end
+    -- A pill of one item keeps its gap on the side away from the edge; a bracket's spacer does.
+    local bg = p.background or {}
+    if bg.color == L.pill.color and W.items[name].kind ~= "bracket" and p.position ~= "center" then
+      local inner = p.position == "left" and p.padding_right or p.padding_left
+      eq(inner, L.gap, name .. " gap")
+    elseif W.items[name].kind == "bracket" and name ~= "edge.band" and name ~= "now.pill" then
+      eq(W.items[name .. ".gap"].props.width, L.gap, name .. " spacer")
+    end
+  end
+  eq(W.default.label.font.size, L.fonts.label.size, "the default text")
+end)
+
+test("the Spaces pill draws only while there are two Spaces or more", function()
+  local W = S.load()
+  local function space(i, mask) W.items["space." .. i].props.geometry = { associated_display_mask = mask } end
+  for i = 1, 10 do space(i, 1 << 30) end -- SketchyBar's mask for a Space on no display
+  space(1, 2)
+  W.fire("space_change", { SELECTED = "true" }, "spaces.end")
+  for _, name in ipairs({ "space.1", "spaces", "spaces.end", "spaces.gap" }) do
+    assert(not W.drawing(name), name .. " draws with one Space")
+  end
+  space(2, 2)
+  W.fire("space_change", nil, "spaces.end")
+  for _, name in ipairs({ "space.1", "space.2", "spaces", "spaces.end", "spaces.gap" }) do
+    assert(W.drawing(name), name .. " hidden with two Spaces")
+  end
+  space(2, 1 << 30)
+  W.fire("display_change", nil, "spaces.end")
+  assert(not W.drawing("spaces"), "one Space again")
 end)
 
 S.done()

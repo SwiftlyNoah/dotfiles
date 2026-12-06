@@ -38,8 +38,7 @@ if #failed > 0 then
   sbar.add("item", "bar.error", L.pill_item({
     position = "left",
     icon = { string = L.glyph.alert, color = L.c("love") },
-    label = { string = "bar: " .. table.concat(failed, ", ") .. " failed", font = L.text(12.5, "SemiBold"),
-              color = L.c("love") },
+    label = { string = "bar: " .. table.concat(failed, ", ") .. " failed", font = L.fonts.strong, color = L.c("love") },
   }))
 end
 

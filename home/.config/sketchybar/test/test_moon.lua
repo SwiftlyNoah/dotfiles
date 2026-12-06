@@ -46,7 +46,7 @@ local file = assert(io.open(dir .. "/menu.json", "w"))
 file:write(MENU)
 file:close()
 
-local LOG = "/tmp/bar-test-side-effects.log"
+local LOG = S.home .. "/side-effects.log"
 local function load(rules)
   return S.load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG }, rules = rules })
 end
@@ -135,13 +135,19 @@ test("one group opens at a time at each level, as submenus do", function()
   assert(not labels(W):find("Every morning", 1, true), "a second click closes it: " .. labels(W))
 end)
 
-test("with no menu.json the menu says Noah's Mac isn't running, and the next click closes it", function()
-  local W = load({ { "menu%.json", "", 2 } })
+test("with no menu.json the menu says Noah's Mac hasn't written it, and the next click closes it", function()
+  local W = load({ { "menu%.json", "", 1 } })
   click(W, "moon")
   eq(popup(W), true, "popup")
-  eq(labels(W), "Noah's Mac isn't running", "rows")
+  eq(labels(W), "Noah's Mac hasn't written its menu", "rows")
   click(W, "moon")
   eq(popup(W), false, "closed")
+end)
+
+test("a menu.json that doesn't read says so, rather than that Noah's Mac isn't there", function()
+  local W = load({ { "menu%.json", "X\n" } })
+  click(W, "moon")
+  eq(labels(W), "Can't read Noah's Mac's menu", "rows")
 end)
 
 test("with BAR_TEST=1 every row's click is logged and nothing runs for real", function()

@@ -1,7 +1,7 @@
 -- The bar is a Lilac Moon band across the whole top edge, drawn above everything, macOS's menu
 -- bar included: that menu bar never hides (home.nix), so it never slides down over the band,
--- and the band covers it, so it is never seen or clicked (items/init.lua). The pills sit on the band, and the band runs on
--- around the screen as a frame (Hammerspoon).
+-- and the band covers it, so it is never seen or clicked (items/init.lua). The pills sit on the
+-- band, and the band runs on around the screen as a frame (Hammerspoon).
 local L = require("lilac")
 
 sbar.bar({
@@ -30,16 +30,16 @@ sbar.bar({
 sbar.default({
   updates = "when_shown",
   icon = {
-    font = L.text(14.0, "Regular"),
+    font = L.text(14.0),
     color = L.c("text"),
-    padding_left = 10,
-    padding_right = 4,
+    padding_left = L.inset,
+    padding_right = L.join,
   },
   label = {
-    font = L.text(13.0, "Medium"),
+    font = L.fonts.label,
     color = L.c("text"),
-    padding_left = 4,
-    padding_right = 10,
+    padding_left = L.join,
+    padding_right = L.inset,
   },
   background = { height = 26, corner_radius = 8 },
   popup = {

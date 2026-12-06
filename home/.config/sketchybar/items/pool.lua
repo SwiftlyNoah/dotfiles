@@ -1,14 +1,15 @@
 -- The Claude pool, as Noah's Pool tells it: the lane this Mac's sessions are in ("Mine", or in
 -- gold the teammate's account they moved to) and how full that lane's 5-hour window is, with the
 -- star in the status line's colors (foam, then gold, then rose as it fills). Sessions waiting for
--- me at a dialog and the pool's alerts follow as counts, and a rose dot by the star says some lane
--- in the pool is limited. Hover for the details, click for Noah's Pool's own panel with every lane.
--- While private, a teammate's lane is only "Teammate".
+-- me at a dialog and the pool's own alerts follow as counts ("pool alerts", so they never pass
+-- for noah-os's alerts pill beside it). Hover for the details, among them whether any lane in the
+-- pool is limited, whoever's it is; click for Noah's Pool's own panel with every lane. While
+-- private, a teammate's lane is only "Teammate".
 --
 -- One source: the `noah_pool` event (claude-pool docs/menubar.md, "A bar in place of the menu
 -- bar"), which the app sends when a value changes and again whenever the bar asks with
 -- noahspool://pool. The app can go quiet for hours when nothing changes, so after 5 minutes
--- without an event the bar asks, and what it last said turns muted once 10 minutes pass with no
+-- without an event the bar asks, and what it last said turns quieter once 10 minutes pass with no
 -- answer, so old numbers never pass for fresh. Nothing here runs claude-pool: its `room --json`
 -- takes 4 seconds and counts the lanes differently from the app.
 local L = require("lilac")
@@ -17,30 +18,28 @@ local P = require("items.privacy")
 
 local ASK = 300 -- seconds without an event before the bar asks for one
 local STALE = 600 -- seconds without one before what the pill says is old
-local ROWS = 7
+-- The most the popup says: last heard, lane, window, now, sessions, alerts, limits, the hint.
+local ROWS = 8
 
 sbar.add("event", "noah_pool")
 
-local pool = sbar.add("item", "pool", {
+local pool = sbar.add("item", "pool", L.pill_item({
   position = "right",
   update_freq = ASK,
   updates = true,
-  icon = { string = L.glyph.star, color = L.c("muted"), padding_left = 12, padding_right = 5 },
-  label = { string = "…", font = L.text(12.5, "Medium"), color = L.c("muted"), padding_right = 12 },
-  background = L.pill,
-  padding_left = L.gap,
-  padding_right = L.gap,
+  icon = { string = L.glyph.star, color = L.c("subtle") },
+  label = { string = "…", color = L.c("subtle") },
   popup = { align = "right" },
-})
+}))
 
 local rows = {}
 for i = 1, ROWS do
   rows[i] = sbar.add("item", "pool.row." .. i, {
     position = "popup." .. pool.name,
     drawing = false,
-    icon = { font = L.text(12.0, "Medium"), color = L.c("text"), width = 90, padding_left = 14 },
-    label = { font = L.text(12.0, "Regular"), padding_right = 14 },
-    background = { height = 22 },
+    icon = { font = L.fonts.key, color = L.c("subtle"), width = 100, padding_left = 14 },
+    label = { font = L.fonts.row, padding_right = 14 },
+    background = { height = 24 },
   })
 end
 
@@ -81,34 +80,30 @@ end
 
 local function pill(stale)
   if not ev then
-    pool:set({ icon = { string = L.glyph.star, color = L.c("muted") },
-               label = { string = stale and "?" or "…", color = L.c("muted") } })
+    pool:set({ icon = { color = L.c("subtle") }, label = { string = stale and "?" or "…", color = L.c("subtle") } })
     return
   end
   local text = ev.state == "switching" and "Moving…" or (lane(ev) .. " · " .. room(ev))
   local alerts = ev.alerts or 0
   if ev.needs > 0 then text = text .. ", " .. ev.needs .. " waiting" end
-  if alerts > 0 then text = text .. ", " .. count(alerts, "alert") end
+  if alerts > 0 then text = text .. ", " .. count(alerts, "pool alert") end
   local full = ev.state == "full"
   local unread = not ev.pct and not full and ev.state ~= "switching"
-  local color = (stale or unread) and "muted" or full and "rose"
+  local color = (stale or unread) and "subtle" or full and "rose"
     or (ev.moved or ev.state == "switching" or ev.needs > 0 or alerts > 0) and "gold" or "text"
-  local star = stale and "muted" or (full or ev.limited) and "rose" or ev.state == "switching" and "gold"
-    or ev.pct and fill(ev.pct) or "muted"
-  pool:set({
-    icon = { string = L.glyph.star .. (ev.limited and "•" or ""), color = L.c(star) },
-    label = { string = text, color = L.c(color) },
-  })
+  local star = stale and "subtle" or full and "rose" or ev.state == "switching" and "gold"
+    or ev.pct and fill(ev.pct) or "subtle"
+  pool:set({ icon = { color = L.c(star) }, label = { string = text, color = L.c(color) } })
 end
 
 -- The popup: the same event in words, so it can never disagree with the pill.
 local function details(stale)
   local list = {}
-  local function row(key, value, color) list[#list + 1] = { key, value, color or "subtle" } end
+  local function row(key, value, color) list[#list + 1] = { key, value, color or "text" } end
   if not ev then
     row("Pool", stale and "Noah's Pool hasn't answered" or "Waiting for Noah's Pool", "gold")
   else
-    if stale then row("Heard", "Last at " .. U.clock(heard), "gold") end
+    if stale then row("Last heard", U.clock(heard), "gold") end
     row("Lane", lane(ev))
     local window = ev.pct and (ev.pct .. "% used" .. (ev.resets and (", resets " .. U.clock(ev.resets)) or ""))
     row("5h window", ev.state == "full" and room(ev) or window or "Not read yet")
@@ -118,7 +113,10 @@ local function details(stale)
       row("Sessions", ev.sessions .. " live" .. (ev.needs > 0 and (", " .. ev.needs .. " waiting for me") or ""))
     end
     if ev.alerts then row("Alerts", ev.alerts == 0 and "None" or count(ev.alerts, "alert") .. " in Noah's Pool") end
-    if ev.limited ~= nil then row("Limits", ev.limited and "A lane in the pool is limited" or "No lane is limited") end
+    if ev.limited ~= nil then
+      row("Limits", ev.limited and "Some lane in the pool is limited, maybe not mine" or "No lane in the pool is limited",
+        ev.limited and "gold" or nil)
+    end
   end
   row("", "Click for every lane", "muted")
   for i = 1, ROWS do

@@ -16,12 +16,18 @@ local function read(rel)
   f:close()
   return text
 end
-os.execute("mkdir -p '" .. SYS .. "/stale'")
+os.execute("mkdir -p '" .. SYS .. "/stale' '" .. SYS .. "/unread'")
 for _, rel in ipairs({ "bluetooth.json", "fans-none.json", "fans-manual.json", "stale/latest.json" }) do
   local f = assert(io.open(SYS .. "/" .. rel, "w"))
   f:write(read(rel))
   f:close()
 end
+-- A sensor log cut off mid-write.
+assert(io.open(SYS .. "/unread/latest.json", "w")):write('{"t": "2026-02-10T14:30:00-05:00", "cpu_pct": 4'):close()
+
+local L = dofile(S.config .. "lilac.lua")
+-- Where a test bar would log what it runs.
+local LOG = S.home .. "/side-effects.log"
 
 -- Every device name in the fixtures, and the Studio's accounts and processes.
 local NAMES = { "Marlow", "marlow", "Kestrel", "Loft", "wren", "juniper", "tidecalc", "kiteview" }
@@ -50,19 +56,17 @@ end
 local function leaks(W)
   local found = {}
   for _, name in ipairs(W.order) do
-    if not name:match("^pool") and not name:match("^alerts") then -- other branches' items
-      local text = W.label(name) .. " " .. W.icon(name)
-      for _, secret in ipairs(NAMES) do
-        if text:find(secret, 1, true) then found[#found + 1] = name .. ": " .. secret end
-      end
+    local text = W.label(name) .. " " .. W.icon(name)
+    for _, secret in ipairs(NAMES) do
+      if text:find(secret, 1, true) then found[#found + 1] = name .. ": " .. secret end
     end
   end
   return table.concat(found, ", ")
 end
 
--- The processes a command starts, the way perf.md counted them: a single simple command is one
--- (sh runs it in its own place), anything else is sh plus each command that isn't a shell
--- builtin. `vpn connected` is zsh and one ifconfig.
+-- The processes a command starts, as ps would see them: a single simple command is one (sh runs
+-- it in its own place), anything else is sh plus each command that isn't a shell builtin.
+-- `vpn connected` is zsh and one ifconfig.
 local BUILTIN = { echo = true, printf = true, test = true }
 local function processes(cmd)
   local plain = cmd:gsub("'[^']*'", "Q"):gsub("%d*>&%d", ""):gsub("%d*>>?%s*[^%s;|&]+", "")
@@ -152,8 +156,7 @@ test("headphones: Bluetooth off is the icon alone, centered", function()
   W.advance(120)
   assert(W.drawing("tray.headphones"), "hidden with Bluetooth off")
   eq(prop(W, "tray.headphones", "label", "drawing"), false, "label drawn")
-  eq(prop(W, "tray.headphones", "icon", "padding_right"), prop(W, "tray.headphones", "icon", "padding_left"),
-    "icon padding")
+  eq(prop(W, "tray.headphones", "icon", "padding_right"), L.inset, "the icon's right inset, as its left")
 end)
 
 test("VPN: exit 0 shows the pill, 1 hides it, 3 and a missing script leave it as it was", function()
@@ -191,22 +194,22 @@ test("backup: a phase with no percent is the icon alone, and the click opens Ham
   W.fire("noah_backup", { TITLE = "Backup" })
   assert(W.drawing("tray.backup"), "hidden while backing up")
   eq(prop(W, "tray.backup", "label", "drawing"), false, "empty label drawn")
-  eq(prop(W, "tray.backup", "icon", "padding_right"), 11, "icon padding alone")
+  eq(prop(W, "tray.backup", "icon", "padding_right"), L.inset, "icon padding alone")
   W.fire("noah_backup", { TITLE = "Backup 17% · 4h 42m left" })
   eq(W.label("tray.backup"), "17% · 4h 42m left", "progress")
   eq(prop(W, "tray.backup", "label", "drawing"), true, "label drawn")
-  eq(prop(W, "tray.backup", "icon", "padding_right"), 4, "icon padding with text")
+  eq(prop(W, "tray.backup", "icon", "padding_right"), L.join, "icon padding with text")
   W.fire("noah_backup", { TITLE = "" })
   assert(not W.drawing("tray.backup"), "shown with no backup")
   eq(prop(W, "tray.backup", "click_script"),
     "/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs -q -c 'BarBackupMenu()' 2>/dev/null", "click")
-  local T = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = "/tmp/bar-test.log" } })
+  local T = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG } })
   eq(prop(T, "tray.backup", "click_script"), "printf '%s\\n' '/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs "
-    .. "-q -c '\"'\"'BarBackupMenu()'\"'\"' 2>/dev/null' >> '/tmp/bar-test.log'", "click in a test bar")
+    .. "-q -c '\"'\"'BarBackupMenu()'\"'\"' 2>/dev/null' >> '" .. LOG .. "'", "click in a test bar")
 end)
 
 test("every click in these files goes through U.cmd", function()
-  local W = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = "/tmp/bar-test.log" },
+  local W = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG },
                    rules = { { "SwitchAudioSource", read("outputs.txt") }, { "blueutil %-%-power 2", "1\n" } } })
   W.fire("mouse.clicked", nil, "controls")
   W.fire("mouse.clicked", nil, "controls.sound")
@@ -250,11 +253,10 @@ test("Studio: one jq for both files, a fan row without -1%, and no sample from a
 
   W = load({ env = { STUDIO_SENSORS_DIR = SYS .. "/stale" } })
   eq(#W.items["studio.cpu"].pushed, 0, "samples from an old reading")
-  eq(prop(W, "studio.cpu", "label", "color"), require("lilac").c("muted"), "old reading's color")
+  eq(prop(W, "studio.cpu", "label", "color"), L.c("subtle"), "old reading's color")
 end)
 
-test("Studio disk: a popup row always, and a gold pill only below 10% free", function()
-  local L = require("lilac")
+test("Studio disk: a popup row always, even with no sensor read, and a gold pill only below 10% free", function()
   local function disk_row(W)
     for i = 1, 13 do
       if W.icon("studio.row." .. i) == "Disk" and W.drawing("studio.row." .. i) then return W.label("studio.row." .. i) end
@@ -263,14 +265,18 @@ test("Studio disk: a popup row always, and a gold pill only below 10% free", fun
   local W = load({ rules = { { "^df ", read("df-70.txt") } } })
   eq(disk_row(W), "307 GB free of 1.0 TB  ·  30%", "70% used row")
   assert(not W.drawing("studio.disk"), "a disk pill at 30% free")
-  eq(prop(W, "studio.mem", "padding_right"), L.gap, "memory's outer padding")
+
+  W = load({ env = { STUDIO_SENSORS_DIR = SYS .. "/unread" }, rules = { { "^df ", read("df-70.txt") } } })
+  eq(W.label("studio.cpu"), "–", "CPU with no sensor read")
+  eq(disk_row(W), "307 GB free of 1.0 TB  ·  30%", "the disk row with no sensor read")
+  assert(not W.drawing("studio.row.2"), "a sensor row with no sensor read")
 
   W = load({ rules = { { "^df ", read("df-95.txt") } } })
   eq(disk_row(W), "51 GB free of 1.0 TB  ·  5%", "95% used row")
   assert(W.drawing("studio.disk"), "no disk pill at 5% free")
   eq(W.label("studio.disk"), "51 GB free", "disk pill")
   eq(prop(W, "studio.disk", "label", "color"), L.c("gold"), "disk pill color")
-  eq(prop(W, "studio.mem", "padding_right"), 0, "memory's padding beside the disk")
+  eq(W.icon("studio.disk"), L.glyph.disk, "disk glyph")
   local members = {}
   for _, m in ipairs(W.items.studio.members) do members[m] = true end
   assert(members["studio.disk"], "the disk is outside the Studio pill")
@@ -365,6 +371,18 @@ test("Controls: Bluetooth goes off only on a second click, and back on in one", 
   W.fire("mouse.clicked", nil, "controls.bluetooth")
   W.fire("mouse.clicked", nil, "controls.bluetooth")
   eq(last(W, "blueutil %-%-power 0"), "blueutil --power 0; sketchybar --trigger noah_controls", "off on the second click")
+
+  -- A new arming gets its full 4 seconds, whatever an earlier arming's delay does: armed at t, off at
+  -- t+2, armed again at t+3 while macOS hasn't said it's off yet; still asking at t+4.
+  W.fire("mouse.clicked", nil, "controls.bluetooth")
+  W.advance(2)
+  W.fire("mouse.clicked", nil, "controls.bluetooth")
+  W.advance(1)
+  W.fire("mouse.clicked", nil, "controls.bluetooth")
+  W.advance(1.5)
+  eq(W.label("controls.bluetooth"), "Click again to turn Bluetooth off", "the second arming, past the first's delay")
+  W.advance(3)
+  eq(W.label("controls.bluetooth"), "Bluetooth · on", "and its own delay disarms it")
 
   power[2] = "0\n"
   W.fire("noah_controls")

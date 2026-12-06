@@ -143,24 +143,27 @@ func under(_ item: [String: Any], brackets: [[String: Any]]) -> RGBA {
   return c
 }
 
-var report: [(String, String, RGBA, RGBA)] = []
+var report: [(item: String, part: String, text: String, color: RGBA, bg: RGBA)] = []
 
-// Draws an icon or label starting at x; returns how wide it is, as SketchyBar measures it.
+// Draws an icon or label starting at x; returns how wide it is. SketchyBar measures text by its
+// ink (the glyphs' path bounds, rounded), not its advance, and draws it so the ink starts right
+// after the padding: a Nerd Font icon's ink is wider than its cell, so this matters.
 func drawText(_ t: [String: Any], at x: CGFloat, in r: CGRect, name: String, part: String, bg: RGBA) -> CGFloat {
   guard on(t["drawing"]) else { return 0 }
   let text = t["value"] as? String ?? ""
   let color = RGBA(t["color"])
   let (l, f) = line(text, t["font"], color)
-  let textWidth = CGFloat(CTLineGetTypographicBounds(l, nil, nil, nil))
+  let ink = CTLineGetBoundsWithOptions(l, .useGlyphPathBounds)
+  let textWidth = text.isEmpty ? 0 : CGFloat(Int(ink.width + 1.5))
   let (padL, padR, fixed) = (num(t["padding_left"]), num(t["padding_right"]), num(t["width"]))
   var tx = x + padL
   if fixed > 0 && (t["align"] as? String) == "center" { tx = x + (fixed - textWidth) / 2 }
   if fixed > 0 && (t["align"] as? String) == "right" { tx = x + fixed - textWidth - padR }
   if !text.isEmpty {
     let baseline = r.midY - (CTFontGetAscent(f) - CTFontGetDescent(f)) / 2 + num(t["y_offset"])
-    ctx.textPosition = CGPoint(x: tx, y: baseline)
+    ctx.textPosition = CGPoint(x: tx - CGFloat(Int(ink.minX + 0.5)), y: baseline)
     CTLineDraw(l, ctx)
-    report.append((name, part + " " + String(text.prefix(18)), color, bg))
+    report.append((name, part, text, color, bg))
   }
   return fixed > 0 ? fixed : max(0, padL + textWidth + padR)
 }
@@ -224,10 +227,21 @@ let rep = NSBitmapImageRep(cgImage: image)
 rep.size = NSSize(width: band.width, height: band.height)
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[2]))
 
-print("WCAG contrast of each text over what is under it (AA: 4.5 for text, 3 for large text and icons)")
-for (name, what, color, bg) in report {
-  let ratio = contrast(color.over(bg), bg)
-  let flag = ratio < 3 ? "  below 3" : ratio < 4.5 ? "  below 4.5" : ""
-  print(String(format: "%6.2f  %@ on %@  %@: %@%@", ratio, color.hex, bg.hex, name, what, flag))
+// An icon (a Nerd Font glyph, or an app font name like ":finder:") is a graphic: WCAG asks 3:1.
+// Text asks 4.5:1; between 3 and 4.5 it may only qualify other text (a date, how soon).
+func isIcon(_ s: String) -> Bool {
+  (s.count > 2 && s.hasPrefix(":") && s.hasSuffix(":"))
+    || s.unicodeScalars.allSatisfy { (0xE000...0xF8FF).contains($0.value) || $0.value >= 0xF0000 }
+}
+
+print("WCAG contrast of each text and icon over what is under it")
+print(" ratio  needs  color on ground     item: what")
+for r in report {
+  let ratio = contrast(r.color.over(r.bg), r.bg)
+  let icon = isIcon(r.text)
+  let verdict = icon ? (ratio < 3 ? "  FAILS" : "")
+    : ratio < 3 ? "  FAILS" : ratio < 4.5 ? "  secondary text only" : ""
+  print(String(format: "%6.2f  %@  %@ on %@  %@: %@ %@%@", ratio, icon ? "3.0" : "4.5", r.color.hex, r.bg.hex, r.item,
+               r.part, icon ? "(icon)" : "\"" + String(r.text.prefix(24)) + "\"", verdict))
 }
 print("wrote \(args[2]) (\(width) x \(height) px)")

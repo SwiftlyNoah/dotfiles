@@ -1,38 +1,32 @@
--- The clock: the day in a quiet color, the time bright, its seconds dimmer beside it. A click
--- opens the portal's Today.
+-- The clock: "Sun Dec 6  2:25:57 AM", the time bright and the date and seconds quieter beside
+-- it. A click opens the portal's Today.
 local L = require("lilac")
 local U = require("util")
 
--- Right items are added from the screen's edge inward: the seconds first, then the time.
+-- Right items are added from the screen's edge inward: the seconds first, then the time. They
+-- touch, so the time reads as one: the time's label ends where the seconds' begins.
 local seconds = sbar.add("item", "clock.seconds", {
   position = "right",
   icon = { drawing = false },
-  label = { font = L.text(13.0, "Regular"), color = L.c("muted"), padding_left = 0, padding_right = 12 },
-  padding_right = 0, -- the corner strip (items/edges.lua) runs right up to it
+  label = { color = L.c("subtle"), padding_left = 0 },
   click_script = U.open("noahsmac://portal"),
 })
 
 local time = sbar.add("item", "clock", {
   position = "right",
   update_freq = 1,
-  icon = {
-    font = L.text(13.0, "Regular"),
-    color = L.c("subtle"),
-    padding_left = 12,
-    padding_right = 6,
-  },
-  label = { font = L.text(13.0, "SemiBold"), color = L.c("bright"), padding_right = 0 },
-  padding_left = L.gap,
+  -- Two spaces' room between the date and the time, so each reads on its own.
+  icon = { font = L.fonts.label, color = L.c("subtle"), padding_right = L.inset },
+  label = { font = L.fonts.strong, color = L.c("bright"), padding_right = 0 },
   click_script = U.open("noahsmac://portal"),
 })
 
-sbar.add("bracket", "clock.pill", { time.name, seconds.name }, { background = L.pill })
+L.bracket("clock.pill", { time.name, seconds.name }, "right")
 
 local function tick()
-  local h = tonumber(os.date("%I"))
   time:set({
-    icon = { string = os.date("%a ") .. tonumber(os.date("%d")) .. os.date(" %b") },
-    label = { string = string.format("%d:%s", h, os.date("%M")) },
+    icon = { string = os.date("%a %b ") .. tonumber(os.date("%d")) },
+    label = { string = tonumber(os.date("%I")) .. os.date(":%M") },
   })
   seconds:set({ label = { string = os.date(":%S %p") } })
 end

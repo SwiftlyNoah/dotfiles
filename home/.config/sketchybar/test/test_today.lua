@@ -108,6 +108,21 @@ end
 cases.overflow = { now = S.now, today = '{' .. GENERATED .. ', "concerns": [' .. table.concat(many, ", ") .. ']}' }
 cases.stopped_clear = { now = S.now, freshness = '{"generated_at": "' .. iso(S.now - 3 * HOUR) .. '",'
   .. ' "scheduler": {"tick_age_minutes": 0}, "alerts": {"open": []}}' }
+-- Alerts with a severity, as noah-os marks them: action asks me to act, notice only tells me.
+local function alerts_home(open)
+  return '{"generated_at": "' .. iso(S.now - 2 * MIN) .. '", "scheduler": {"tick_age_minutes": 1},'
+    .. ' "alerts": {"open": [' .. table.concat(open, ", ") .. ']}}'
+end
+cases.severity = { now = S.now, freshness = alerts_home({
+  '{"title": "Kelp feed is late", "fix": "Check the kelp token", "severity": "notice"}',
+  '{"title": "Lagoon sweep failed", "fix": "Sign in to Lagoon again", "severity": "action"}',
+  '{"title": "Coral notes are late", "fix": "", "severity": "notice"}',
+  '{"title": "Anchor job exited 1", "fix": ""}',
+  '{"title": "Harbor sweep is slow", "fix": "", "severity": "info"}',
+}) }
+cases.notices = { now = S.now, freshness = alerts_home({
+  '{"title": "Kelp feed is late", "fix": "", "severity": "notice"}',
+}) }
 
 for name, c in pairs(cases) do
   c.home = S.home .. "/today/" .. name
@@ -178,6 +193,24 @@ test("fresh alerts: each with its fix, then how many more", function()
   eq(W.items["alerts.row.2"].props.label.padding_left, 26, "a fix sits in under its alert")
 end)
 
+test("the alerts pill counts only those that ask me to act; notices follow in the popup, quieter", function()
+  local W = load("severity", true)
+  eq(W.label("alerts"), "3", "action, none given, and one it doesn't know all count")
+  local rows = popup(W, "alerts")
+  eq(table.concat(rows, "\n"), table.concat({
+    "Lagoon sweep failed", "Sign in to Lagoon again", "Anchor job exited 1", "Harbor sweep is slow",
+    "Kelp feed is late", "Check the kelp token", "Coral notes are late",
+  }, "\n"), "the ones to act on first, in order, then the notices")
+  eq(color(W, "alerts.row.1"), L.c("text"), "an alert to act on")
+  eq(color(W, "alerts.row.5"), L.c("muted"), "a notice")
+  eq(color(W, "alerts.row.6"), L.c("muted"), "a notice's fix")
+  W.fire("noah_privacy", { ON = "1", WHY = "" })
+  eq(table.concat(popup(W, "alerts"), "\n"), "3 open alerts and 2 notices, hidden while private", "private")
+
+  W = load("notices", true)
+  assert(not W.drawing("alerts"), "a pill for a notice alone")
+end)
+
 test("private: names never show, popups count, and the now popup says why first", function()
   local W = load("fresh")
   W.fire("noah_privacy", { ON = "1", WHY = "screen shared" })
@@ -216,19 +249,20 @@ test("in class, then the next thing: only a class says class while private", fun
   eq(W.label("now.when"), "in 1h 30m · stale 2h", "when")
 end)
 
-test("a today.json 3 hours old is muted and says how old, a freshness.json too", function()
+test("a today.json 3 hours old goes quiet and says how old in gold, a freshness.json too", function()
   local W = load("stale", true)
   eq(W.label("now"), "Ocean Acoustics", "still shows the day")
-  eq(color(W, "now", "icon"), L.c("muted"), "muted icon")
-  eq(color(W, "now"), L.c("subtle"), "muted title")
+  eq(color(W, "now", "icon"), L.c("subtle"), "quiet icon")
+  eq(color(W, "now"), L.c("subtle"), "quiet title")
   eq(W.label("now.when"), "in 25m · stale 3h", "says how old")
-  eq(color(W, "now.concern"), L.c("muted"), "muted concerns")
-  eq(color(W, "now.exam"), L.c("muted"), "muted exam")
+  eq(color(W, "now.when"), L.c("gold"), "the one text that says it's old stays easy to read")
+  eq(color(W, "now.concern"), L.c("subtle"), "quiet concerns")
+  eq(color(W, "now.exam"), L.c("subtle"), "quiet exam")
   eq(popup(W, "now")[1], "stale | Last updated 11:30 AM, 3h ago", "the popup leads with it")
   eq(W.label("alerts"), "scheduler stopped", "a frozen freshness.json")
   eq(color(W, "alerts"), L.c("gold"), "a warning, not an alert")
   eq(popup(W, "alerts")[1], "noah-os last ran 3h ago, so these may be old", "how old")
-  eq(color(W, "alerts.row.2"), L.c("muted"), "the old alerts, muted")
+  eq(color(W, "alerts.row.2"), L.c("subtle"), "the old alerts, quieter")
 end)
 
 test("freshness.json says the tick itself is old", function()
@@ -334,7 +368,7 @@ test("a popup with more lines than rows ends with how many more", function()
   local rows = popup(load("overflow", true), "now")
   eq(#rows, 10, "nothing past the last row")
   eq(rows[9], "heads up | Rinse wetsuit 9", "the last that fits")
-  eq(rows[10], "+3 more", "the rest")
+  eq(rows[10], "+3 more in the portal", "the rest, as the alerts popup words it")
 end)
 
 test("a stopped scheduler with nothing open just says when it last ran", function()

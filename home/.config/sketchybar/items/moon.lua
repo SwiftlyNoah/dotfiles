@@ -14,21 +14,12 @@ local MENU = U.home .. "/Library/Application Support/Noah's Mac/menu.json"
 sbar.add("event", "noah_moon")
 sbar.add("event", "noah_menu")
 
-local moon = sbar.add("item", "moon", {
+local moon = sbar.add("item", "moon", L.pill_item({
   position = "left",
-  icon = {
-    string = L.glyph.moon,
-    font = L.text(17.0),
-    color = L.c("iris"),
-    padding_left = 11,
-    padding_right = 11,
-  },
+  icon = { string = L.glyph.moon, font = L.text(17.0), color = L.c("iris"), padding_right = L.inset },
   label = { drawing = false },
-  background = L.pill,
-  padding_left = 0, -- the corner strip (items/edges.lua) runs right up to it
-  padding_right = L.gap,
   popup = { align = "left" },
-})
+}))
 
 moon:subscribe("noah_moon", function(env)
   local state, color = env.STATE, env.COLOR
@@ -82,16 +73,15 @@ local function add(i, row)
     -- grows with the indent, so indented rows line up under their group's title.
     icon = { string = "", width = indent + 12, align = "right", padding_left = 0, padding_right = 6,
              font = L.text(13.0) },
-    label = { string = text, font = L.text(13.0, "Regular"), color = L.c("text"), padding_right = 18, max_chars = 70 },
+    label = { string = text, font = L.fonts.row, color = L.c("text"), padding_right = 18, max_chars = 70 },
     background = { height = 26, drawing = false },
   }
   if row.kind == "section" then
     opts.icon = { drawing = false }
-    opts.label = { string = text, font = L.text(12.0, "SemiBold"), color = L.c("subtle"), padding_left = 14,
-                   padding_right = 18 }
+    opts.label = { string = text, font = L.fonts.head, color = L.c("subtle"), padding_left = 14, padding_right = 18 }
     opts.background = { height = 28 }
   elseif row.kind == "info" then
-    opts.label.color, opts.label.font = L.c("muted"), L.text(12.0, "Regular")
+    opts.label.color = L.c("subtle")
     opts.background.height = 22
   elseif row.kind == "separator" then
     opts.icon = { drawing = false }
@@ -150,24 +140,31 @@ local FIELDS = [[.rows[] | [.kind, .text, (.subtitle // ""), (.checked | tostrin
 local function blank(s) return s ~= "" and s or nil end
 
 local function load(then_)
-  sbar.exec("jq -r " .. U.quote(FIELDS) .. " " .. U.quote(MENU) .. " 2>/dev/null", function(out)
-    local list = {}
-    for _, f in ipairs(U.rows(out)) do
-      local first, second = blank(f[7] or ""), blank(f[8] or "")
-      list[#list + 1] = {
-        kind = f[1], text = f[2] or "", subtitle = blank(f[3] or ""), checked = f[4] == "true",
-        enabled = f[5] ~= "false", link = blank(f[6] or ""), dots = first and { first, second } or nil,
-        hotkey = blank(f[9] or ""), id = blank(f[10] or ""), group = blank(f[11] or ""),
-      }
-    end
-    -- No menu.json (or one that doesn't read): say so, rather than open nothing.
-    if #list == 0 then list = { { kind = "info", text = "Noah's Mac isn't running" } } end
-    rows, parents = list, {}
-    for _, row in ipairs(rows) do
-      if row.kind == "group" and row.id then parents[row.id] = row.group end
-    end
-    if then_ then then_() end
-  end)
+  local file = U.quote(MENU)
+  -- A menu.json that's there but doesn't read says so (X); with none, Noah's Mac hasn't run yet,
+  -- and the noahsmac://menu sent on opening starts it.
+  sbar.exec("jq -r " .. U.quote(FIELDS) .. " " .. file .. " 2>/dev/null || { [ -e " .. file .. " ] && echo X; }",
+    function(out)
+      local list = {}
+      for _, f in ipairs(U.rows(out)) do
+        if f[1] == "X" then
+          list = { { kind = "info", text = "Can't read Noah's Mac's menu" } }
+          break
+        end
+        local first, second = blank(f[7] or ""), blank(f[8] or "")
+        list[#list + 1] = {
+          kind = f[1], text = f[2] or "", subtitle = blank(f[3] or ""), checked = f[4] == "true",
+          enabled = f[5] ~= "false", link = blank(f[6] or ""), dots = first and { first, second } or nil,
+          hotkey = blank(f[9] or ""), id = blank(f[10] or ""), group = blank(f[11] or ""),
+        }
+      end
+      if #list == 0 then list = { { kind = "info", text = "Noah's Mac hasn't written its menu" } } end
+      rows, parents = list, {}
+      for _, row in ipairs(rows) do
+        if row.kind == "group" and row.id then parents[row.id] = row.group end
+      end
+      if then_ then then_() end
+    end)
 end
 
 moon:subscribe("mouse.clicked", function()
