@@ -299,17 +299,20 @@ of `~/.claude/projects`, each folder in `~/coding` and `~/.local/state`, the cac
 (its total only) and the Trash, and the count of local Time Machine snapshots, one line a day
 in `~/.local/state/mac-disk`, kept 120 days. It fails in job health when free space fell more
 than 50 GB in a day or is under 100 GB, naming the folders that grew most. `mac-disk` shows
-the week:
+the week; when free space fell by more than the folders grew, the rest went somewhere it
+doesn't measure (another account, `/nix/store`, an app's container):
 
 ```text
 $ mac-disk
-GB                      12-04   12-05   12-06  change
-free on /                 618     590     522     -96
-all folders measured      301     330     398     +97
-local snapshots            20      21      23
-~/coding/.worktrees       150     171     230     +80
-~/.claude/projects         19      20      23      +4
-~/Library/Caches           31      28      29      -2
+GB                     12-04   12-05   12-06  change
+free on /                618     590     522     -96
+all folders measured     312     331     394     +82
+local snapshots           20      21      23
+~/coding/.worktrees      150     171     230     +80
+~/me                      70      70      70       0
+~/Library/Developer       42      42      42       0
+~/Library/Caches          31      28      29      -2
+~/.claude/projects        19      20      23      +4
 
 grew most since 2026-12-04: ~/coding/.worktrees +80 GB, ~/.claude/projects +4 GB
 ```
