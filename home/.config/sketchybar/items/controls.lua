@@ -72,7 +72,7 @@ end
 local bluetooth = row("bluetooth", {
   icon = { string = G.bluetooth, color = L.c("foam") },
   label = { string = "Bluetooth", color = L.c("text") },
-  click_script = "blueutil --power toggle; sketchybar --trigger noah_controls",
+  click_script = U.cmd("blueutil --power toggle; " .. U.bar .. " --trigger noah_controls"),
 })
 
 -- The rest of Control Center, one click into System Settings each.
@@ -84,14 +84,15 @@ for _, place in ipairs({
   row(place[1], {
     icon = { string = place[2], color = L.c("subtle") },
     label = { string = place[3], color = L.c("subtle") },
-    click_script = "open 'x-apple.systempreferences:" .. place[4] .. "'; sketchybar --set controls popup.drawing=off",
+    click_script = U.cmd("open 'x-apple.systempreferences:" .. place[4] .. "'; " .. U.bar
+      .. " --set controls popup.drawing=off"),
   })
 end
 
 row("settings", {
   icon = { string = G.settings, color = L.c("subtle") },
   label = { string = "System Settings…", color = L.c("subtle") },
-  click_script = "open -b com.apple.systempreferences; sketchybar --set controls popup.drawing=off",
+  click_script = U.cmd("open -b com.apple.systempreferences; " .. U.bar .. " --set controls popup.drawing=off"),
 })
 
 sbar.add("event", "noah_controls")
@@ -131,8 +132,8 @@ local function refresh()
             drawing = true,
             icon = { string = on and G.check or G.speaker, color = on and L.c("foam") or L.c("muted") },
             label = { string = name, color = on and L.c("bright") or L.c("text") },
-            click_script = "SwitchAudioSource -t output -s " .. U.quote(name)
-              .. " >/dev/null; sketchybar --trigger noah_controls",
+            click_script = U.cmd("SwitchAudioSource -t output -s " .. U.quote(name)
+              .. " >/dev/null; " .. U.bar .. " --trigger noah_controls"),
           })
         else
           outputs[i]:set({ drawing = false })

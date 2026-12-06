@@ -5,6 +5,8 @@
 -- and never reaches macOS's menu bar under it (an app's menus, or its clock, which opens
 -- Notification Center, which SketchyBar's windows don't survive). SketchyBar passes hover only
 -- to a bracket's own members, so every item must be one, or its hover stops working.
+local L = require("lilac")
+
 local members = {}
 local add = sbar.add
 sbar.add = function(kind, name, ...)
@@ -18,21 +20,30 @@ sbar.add = function(kind, name, ...)
   return item
 end
 
-require("items.edges") -- first of all: the outermost item on each side
-require("items.privacy") -- the others ask it whether to show private text
-require("items.moon")
-require("items.focus")
-require("items.spaces")
-require("items.front_app")
-require("items.now")
-require("items.clock")
-require("items.controls")
-require("items.studio")
-require("items.pool")
-require("items.alerts")
-require("items.tray")
-require("items.volume")
+-- Each item loads on its own: one that fails leaves its traceback in SketchyBar's error log and
+-- a small pill saying so, and every other item still draws.
+local failed = {}
+for _, name in ipairs({
+  "edges", -- first of all: the outermost item on each side
+  "privacy", -- the others ask it whether to show private text
+  "moon", "focus", "spaces", "front_app", "now", "clock", "controls", "studio", "pool", "alerts", "tray", "volume",
+}) do
+  local ok, err = xpcall(require, debug.traceback, "items." .. name)
+  if not ok then
+    failed[#failed + 1] = name
+    io.stderr:write("bar: items/" .. name .. ".lua failed: " .. tostring(err) .. "\n")
+  end
+end
+if #failed > 0 then
+  sbar.add("item", "bar.error", L.pill_item({
+    position = "left",
+    icon = { string = L.glyph.alert, color = L.c("love") },
+    label = { string = "bar: " .. table.concat(failed, ", ") .. " failed", font = L.text(12.5, "SemiBold"),
+              color = L.c("love") },
+  }))
+end
 
+-- Last of all, so that the band being there also says the whole config ran.
 sbar.add = add
 sbar.add("bracket", "edge.band", members, {
   background = { drawing = true, color = 0x01000000, height = 40, corner_radius = 0 },

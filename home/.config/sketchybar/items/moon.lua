@@ -116,7 +116,7 @@ local function add(i, row)
     end)
   elseif row.kind == "item" and row.enabled ~= false and row.link then
     item:subscribe("mouse.clicked", function()
-      sbar.exec("open -g " .. U.quote(row.link))
+      sbar.exec(U.open(row.link))
       open = false
       moon:set({ popup = { drawing = false } })
     end)
@@ -179,4 +179,4 @@ moon:subscribe("mouse.exited.global", function()
 end)
 
 -- Ask Noah's Mac for the moon and the menu now; it sends both again on every change.
-sbar.exec("open -g 'noahsmac://moon'")
+sbar.exec(U.open("noahsmac://moon"))

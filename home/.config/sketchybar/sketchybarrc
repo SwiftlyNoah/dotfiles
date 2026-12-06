@@ -9,14 +9,26 @@
 --   pool    claude-pool room --json
 --   studio  /Users/Shared/studio-sensors/latest.json (apps/studio-sensors)
 --   privacy Hammerspoon (home/.hammerspoon/init.lua): screen shared or mirrored, or ⌃⌥H
-local config = os.getenv("HOME") .. "/.config/sketchybar/"
+--
+-- The folder this file is in, wherever that is: the live link, or a worktree's copy that
+-- test/bar.sh runs as a test bar.
+local config = debug.getinfo(1, "S").source:match("^@(.*/)") or "./"
 package.path = config .. "?.lua;" .. config .. "?/init.lua;"
   .. os.getenv("HOME") .. "/.config/sketchybar-app-font/?.lua;" .. package.path
 
 sbar = require("sketchybar")
+local U = require("util")
+sbar.set_bar_name(U.bar) -- the bar running this file, so a test bar only ever talks to itself
+
+-- A test bar sits low and inset on the main screen, where Hammerspoon's watchdog never takes it
+-- for the band. It moves there first thing, and again after bar.lua.
+local test_place = U.test
+  and { position = "bottom", margin = 10, y_offset = 10, display = "main", topmost = "off" }
+if test_place then sbar.bar(test_place) end
 
 sbar.begin_config()
 require("bar")
+if test_place then sbar.bar(test_place) end
 require("items")
 sbar.end_config()
 

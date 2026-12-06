@@ -69,7 +69,11 @@ to the chimes.
   macOS's own menu bar and Dock never appear: the menu bar never hides and the bar is drawn
   over it, a solid band that covers it whole (the app menus are ⌘⇧/ and ⌃F2 away), Hammerspoon
   keeps windows below the band, and ⌥⌘D brings the
-  Dock back. On a MacBook the middle sits beside the notch.
+  Dock back. On a MacBook the middle sits beside the notch. If one pill's Lua breaks, the
+  rest still draw and a small red pill names the broken one. `test/run.sh` loads the whole bar
+  headless against invented data in under a second (`nix flake check` runs it too), and
+  `test/bar.sh` runs it as a second bar of its own, low on the screen, that touches no app, for
+  `test/render.swift` to draw to a PNG.
 - **One sound for "something needs me":** "Lilac", two soft falling marimba notes, both
   when an agent has a question and as the Mac's alert.
 - **A quiet [herdr](https://herdr.dev) sidebar:** one line per agent (a gold dot while it

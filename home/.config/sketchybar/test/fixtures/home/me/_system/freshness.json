@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "generated_at": "@-3m@",
+  "scheduler": { "tick_age_minutes": 3 },
+  "alerts": {
+    "open": [
+      { "what": "job", "title": "Lantern sync failed twice", "fix": "Run lantern-sync by hand", "since": "@-2h@" },
+      { "what": "source", "title": "Tide feed is 3 days stale", "fix": "", "since": "@-3h@" }
+    ]
+  }
+}
