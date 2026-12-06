@@ -6,7 +6,7 @@
 // refusing to start the bar at all). The restarts are counted in memory, so the limit holds even
 // when the file they're copied to can't be written, and read back from it at launch, so the
 // limit outlives this app. Nothing is asked while the screens sleep or the session is locked,
-// when the band can't be seen anyway.
+// when the band can't be seen anyway. Every step it takes goes to ~/Library/Logs/noahs-mac.log.
 //
 // Hammerspoon's watchdog (home/.hammerspoon/init.lua) is the other half: it reloads a SketchyBar
 // that runs and answers but lost its windows, and leaves a stopped one alone. This guard owns
@@ -14,17 +14,11 @@
 import CoreGraphics
 import Foundation
 
-/// How a command went.
-enum Ran: Equatable {
-  case exited(code: Int32, output: String)
-  /// Stopped after its timeout.
-  case timedOut
-  /// Couldn't start, and why.
-  case failed(String)
-}
-
 /// Everything the guard does to the world, so the tests can stand in for each piece.
 struct BarWorld {
+  /// SketchyBar's path, looked up on every look, so a bar installed after launch is found; nil
+  /// while there is none.
+  var sketchybar: @MainActor () -> String?
   var run: @MainActor (_ args: [String], _ timeout: TimeInterval) async -> Ran
   var now: @MainActor () -> Date
   /// The screens asleep or the session locked or switched away.
@@ -39,7 +33,6 @@ struct BarWorld {
 final class BarGuard {
   static let interval: TimeInterval = 15
 
-  private let sketchybar: String
   private let job: String
   private let world: BarWorld
   private var limits: Limits
@@ -53,16 +46,16 @@ final class BarGuard {
   var onDown: ((Bool) -> Void)?
 
   /// `job` is SketchyBar's launchd service ("gui/<uid>/<label>"), restarted with `launchctl kickstart -k`.
-  init(sketchybar: String, job: String, world: BarWorld) {
-    self.sketchybar = sketchybar
+  init(job: String, world: BarWorld) {
     self.job = job
     self.world = world
     limits = Self.load(world)
   }
 
-  /// The bar opened noahsmac://moon, which it does each time it starts.
+  /// The bar opened noahsmac://moon, which it does each time it starts: it is drawing its own
+  /// moon, so the native one hides. Only an answer to a look clears the misses, so a bar that
+  /// starts, says hello and dies over and over still gets restarted.
   func hello() {
-    misses = 0
     down = false
   }
 
@@ -74,9 +67,15 @@ final class BarGuard {
       return
     }
     guard !busy else { return }
+    // No bar on this Mac, or not yet: the native moon is the only one, and there is nothing to restart.
+    guard let sketchybar = world.sketchybar() else {
+      misses = 0
+      down = true
+      return
+    }
     busy = true
     defer { busy = false }
-    guard let miss = await probe() else {
+    guard let miss = await probe(sketchybar) else {
       misses = 0
       down = false
       return
@@ -90,21 +89,27 @@ final class BarGuard {
   }
 
   /// nil when the bar answered with its band and a clock that moved; otherwise what was wrong.
-  private func probe() async -> String? {
+  private func probe(_ sketchybar: String) async -> String? {
     switch await world.run([sketchybar, "--query", "edge.band", "--query", "clock.seconds"], 2) {
     case .timedOut:
       return "SketchyBar didn't answer in 2 s"
     case .failed(let why):
       return "SketchyBar couldn't be asked (\(why))"
-    case .exited(let code, let output):
-      guard code == 0, let clock = Self.clock(output) else {
-        return "SketchyBar isn't running, or its band or clock is missing"
-      }
+    case .exited(let code, let output, let error):
+      guard code == 0 else { return "SketchyBar exited \(code)\(Self.saying(error))" }
+      guard let clock = Self.clock(output) else { return "SketchyBar answered without its band or clock\(Self.saying(error))" }
       defer { lastSeconds = clock.seconds }
       // A clock that isn't on screen isn't updated (SketchyBar runs it only while shown).
       if clock.shown, clock.seconds == lastSeconds { return "the bar's clock stopped at \(clock.seconds)" }
       return nil
     }
+  }
+
+  /// `: <the last line SketchyBar printed to stderr>`, cut short, or nothing when it printed none.
+  static func saying(_ stderr: String) -> String {
+    guard let line = stderr.split(whereSeparator: \.isNewline).last?.trimmingCharacters(in: .whitespaces),
+          !line.isEmpty else { return "" }
+    return ": " + (line.count > 120 ? String(line.prefix(119)) + "…" : line)
   }
 
   /// The clock's seconds and whether it is on screen, from the last of the query's objects
@@ -138,24 +143,24 @@ final class BarGuard {
       limits.gaveUp = now
       save()
       world.log("bar: \(miss), after 5 restarts this hour; no more until the hour is up")
-      world.notify("The bar is still down", "I restarted the bar five times this hour, so I'm leaving it until the hour is up. The moon is in the menu bar meanwhile.")
+      world.notify("The bar is still down", "I restarted it five times this hour, so I'm leaving it until the hour is up. Why is in ~/Library/Logs/noahs-mac.log.")
       return
     }
     limits.restarts.append(now)
     save()
     world.log("bar: \(miss), 3 times in a row; restarting SketchyBar")
     let ran = await world.run(["/bin/launchctl", "kickstart", "-k", job], 10)
-    if case .exited(code: 0, _) = ran {
+    if case .exited(code: 0, _, _) = ran {
       world.notify("The bar restarted", "It stopped working, so I restarted it.")
       return
     }
     let why = switch ran {
-    case .exited(let code, _): "exit \(code)"
+    case .exited(let code, _, let error): "exit \(code)\(Self.saying(error))"
     case .timedOut: "no answer in 10 s"
     case .failed(let why): why
     }
     world.log("bar: launchctl kickstart \(job) failed (\(why))")
-    world.notify("The bar didn't restart", "It stopped working and launchctl couldn't restart it; the log says why. The moon is in the menu bar meanwhile.")
+    world.notify("The bar didn't restart", "It stopped working and launchctl couldn't restart it. Why is in ~/Library/Logs/noahs-mac.log.")
   }
 
   private static func load(_ world: BarWorld) -> Limits {
@@ -180,7 +185,8 @@ final class BarGuard {
 extension BarWorld {
   static var live: BarWorld {
     BarWorld(
-      run: { await run($0, timeout: $1) },
+      sketchybar: { Bar.sketchybar },
+      run: { await Child.run($0, timeout: $1) },
       now: { .now },
       away: away,
       notify: notify,
@@ -188,16 +194,6 @@ extension BarWorld {
       limits: FileManager.default.homeDirectoryForCurrentUser
         .appending(path: "Library/Application Support/Noah's Mac/bar-guard.json")
     )
-  }
-
-  static func run(_ args: [String], timeout: TimeInterval) async -> Ran {
-    let child = Child(URL(fileURLWithPath: args[0]), Array(args.dropFirst()), onLine: nil)
-    do { try child.start() } catch { return .failed(error.localizedDescription) }
-    let timer = DispatchWorkItem { child.terminate() }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
-    let end = await child.finished()
-    timer.cancel()
-    return end.killed ? .timedOut : .exited(code: end.code, output: String(decoding: end.stdout, as: UTF8.self))
   }
 
   static func away() -> Bool {

@@ -21,22 +21,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var statusItem: NSStatusItem!
   private let portal = Portal()
   private let room = RoomFeed(cli: RoomCLI.configured())
+  private let menuFile = MenuFile()
   private var barGuard: BarGuard?
   private var roomScenes: RoomScenes?
   private var scenesTriedAt: Date?
   private var hotkeysRegistered = false
-  private var roomModel: RoomMenu?
-  private var roomItems: [NSMenuItem] = []
   private var iconKey = ""
-  private var portalLine: NSMenuItem?
-  private var openPortalItem: NSMenuItem?
-  private var copyLinkItem: NSMenuItem?
-  private var thumbnails: [Int: NSImage] = [:]
+  /// The native menu's items above Quit while it's open, and what they show.
+  private var menuItems: [NSMenuItem] = []
+  private var shown: Shown?
+
+  /// Everything the menu shows, so the open native menu is rebuilt only when it changed.
+  private struct Shown: Equatable {
+    var room: RoomMenu
+    var dots: [String: [String]]?
+    var others: [MenuRow]
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    // The bar draws the moon and the menu; this item would only sit under it, so with the bar
-    // installed it shows only while the guard finds the bar down.
+    // The bar draws the moon and the menu; this item would only sit under it, so it shows only
+    // while the guard finds the bar down or missing.
     statusItem.isVisible = Bar.sketchybar == nil
     let menu = NSMenu()
     menu.delegate = self
@@ -44,21 +49,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     statusItem.menu = menu
     updateIcon()
 
-    if let sketchybar = Bar.sketchybar {
-      let barGuard = BarGuard(sketchybar: sketchybar, job: "gui/\(getuid())/org.nix-community.home.sketchybar", world: .live)
-      barGuard.onDown = { [weak self] down in self?.statusItem.isVisible = down }
-      self.barGuard = barGuard
-      let timer = Timer.scheduledTimer(withTimeInterval: BarGuard.interval, repeats: true) { _ in
-        Task { @MainActor in await AppDelegate.shared?.barGuard?.check() }
-      }
-      timer.tolerance = 1
-    }
+    let barGuard = BarGuard(job: "gui/\(getuid())/org.nix-community.home.sketchybar", world: .live)
+    barGuard.onDown = { [weak self] down in self?.statusItem.isVisible = down }
+    self.barGuard = barGuard
+    repeating(BarGuard.interval, tolerance: 1) { Task { await AppDelegate.shared?.barGuard?.check() } }
 
-    portal.onChange = { [weak self] in
-      self?.updatePortalLines()
-      self?.refreshRoomItems()
-      self?.publishMenu()
-    }
+    portal.onChange = { [weak self] in self?.menuChanged() }
     portal.refresh()
 
     room.onChange = { [weak self] in
@@ -66,70 +62,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       if roomScenes == nil { loadScenes() }
       registerHotkeys()
       updateIcon()
-      refreshRoomItems()
-      publishMenu()
+      menuChanged()
     }
     room.start()
     Termination.onSignal { AppDelegate.shared?.room.stop() }
 
-    // The icon follows AirDrop's real state, which can change without this app (the guard
-    // job closing a window when it ends).
-    Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
-      MainActor.assumeIsolated {
-        AppDelegate.shared?.updateIcon()
-        AppDelegate.shared?.publishMenu()
-      }
+    // The icon and the menu follow AirDrop's real state and the wallpaper, which can change
+    // without this app (the guard job closing a window when it ends).
+    repeating(3, tolerance: 1) {
+      AppDelegate.shared?.updateIcon()
+      AppDelegate.shared?.menuChanged()
     }
-    Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
-      MainActor.assumeIsolated { AppDelegate.shared?.portal.refresh() }
-    }
-    DispatchQueue.main.async { [weak self] in
-      self?.thumbnails = Wallpaper.thumbnails(height: 36)
-    }
+    repeating(60, tolerance: 10) { AppDelegate.shared?.portal.refresh() }
+  }
+
+  /// A timer on the main run loop; `tolerance` lets macOS fire it with others to save wakeups.
+  private func repeating(_ interval: TimeInterval, tolerance: TimeInterval, _ body: @escaping @MainActor @Sendable () -> Void) {
+    let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { _ in MainActor.assumeIsolated(body) }
+    timer.tolerance = tolerance
   }
 
   func applicationWillTerminate(_ notification: Notification) {
     room.stop()
   }
 
-  /// noahsmac:// links from the bar (Bar.swift).
+  // MARK: Links
+
+  /// noahsmac:// links from the bar (Bar.swift) and the native menu's own items.
   func application(_ application: NSApplication, open urls: [URL]) {
-    for url in urls where url.scheme == "noahsmac" {
-      switch url.host {
-      case "menu":
-        NSApp.activate()
-        statusItem.menu?.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-      case "portal":
-        openPortal()
-      case "copy-link":
-        copyPortalLink()
-      case "moon":
-        barGuard?.hello()
-        updateIcon(force: true)
-        publishMenu(force: true)
-      case "room":
-        if let value = query(url, "do"), let action = RoomAction(value: value), room.state.cliExists { run(action) }
-      case "airdrop":
-        if let minutes = query(url, "minutes").flatMap(Int.init) {
-          report(minutes > 0 ? AirDrop.turnOn(minutes: minutes) : AirDrop.turnOff())
-          DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.updateIcon()
-            self?.publishMenu()
-          }
-        }
-      case "wallpaper":
-        if let frame = query(url, "frame") {
-          if frame == "sun" {
-            report(Wallpaper.followSun())
-          } else if let i = Int(frame), Wallpaper.frames.indices.contains(i) {
-            report(Wallpaper.hold(frame: i))
-          }
-          DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.publishMenu() }
-        }
-      default:
-        break
+    for url in urls where url.scheme == "noahsmac" { handle(url) }
+  }
+
+  @objc private func openLink(_ sender: NSMenuItem) {
+    if let link = sender.representedObject as? String, let url = URL(string: link) { handle(url) }
+  }
+
+  private func handle(_ url: URL) {
+    switch url.host {
+    case "menu":
+      freshen()
+    case "portal":
+      if let url = portal.status.url { NSWorkspace.shared.open(url) }
+    case "copy-link":
+      guard let url = portal.status.url else { return }
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    case "moon":
+      barGuard?.hello()
+      updateIcon(force: true)
+      menuChanged(force: true)
+    case "room":
+      if let value = query(url, "do"), let action = RoomAction(value: value) { run(action) }
+    case "airdrop":
+      guard let minutes = query(url, "minutes").flatMap(Int.init) else { return }
+      // Only the times the menu offers, so no link can keep the radio up for days.
+      guard MenuExport.airDropMinutes.contains(minutes) else {
+        logLine("airdrop: a link asked for \(minutes) minutes, which the menu doesn't offer; ignored")
+        return
       }
+      report(minutes > 0 ? AirDrop.turnOn(minutes: minutes) : AirDrop.turnOff())
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        self?.updateIcon()
+        self?.menuChanged()
+      }
+    case "wallpaper":
+      guard let frame = query(url, "frame") else { return }
+      if frame == "sun" {
+        report(Wallpaper.followSun())
+      } else if let i = Int(frame), Wallpaper.frames.indices.contains(i) {
+        report(Wallpaper.hold(frame: i))
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.menuChanged() }
+    default:
+      break
     }
+  }
+
+  private func query(_ url: URL, _ name: String) -> String? {
+    URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
   }
 
   /// The moon, unless AirDrop is on (radio waves). The moon takes the bars' color while they're
@@ -154,91 +164,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     statusItem.button?.image = image
   }
 
-  // MARK: The menu, rebuilt each time it opens
+  // MARK: The menu
 
-  func menuWillOpen(_ menu: NSMenu) {
+  /// What the menu shows now.
+  private func current() -> Shown {
+    let others = MenuExport.Others(portal: portal.status, airDropUntil: AirDrop.openUntil(), airDropUp: AirDrop.isUp,
+                                   wallpaper: Wallpaper.current(), frames: Wallpaper.frames)
+    return Shown(room: RoomMenu.build(room.state, now: .now, pageAvailable: roomPage != nil), dots: roomScenes?.dots,
+                 others: MenuExport.otherRows(others, now: .now))
+  }
+
+  /// Something the menu shows may have changed: the bar's copy is written when it did (always
+  /// when `force`), and the native menu, while open, rebuilt.
+  private func menuChanged(force: Bool = false) {
+    let now = current()
+    if Bar.sketchybar != nil {
+      menuFile.publish(MenuExport.roomRows(now.room, dots: now.dots) + now.others, force: force)
+    }
+    guard now != shown, let menu = statusItem.menu, let first = menuItems.first,
+          let start = menu.items.firstIndex(of: first) else { return }
+    menuItems.forEach(menu.removeItem)
+    menuItems = items(now)
+    shown = now
+    for (offset, item) in menuItems.enumerated() { menu.insertItem(item, at: start + offset) }
+  }
+
+  /// The menu is opening (the native one, or the bar's, which opens noahsmac://menu): the portal
+  /// is checked again, the room asked again if it isn't live and the scene colors read again, so
+  /// it shows what's true now. Each answer publishes the menu again as it lands.
+  private func freshen() {
     portal.refresh()
     room.poke()
     loadScenes()
   }
 
+  func menuWillOpen(_ menu: NSMenu) {
+    freshen()
+  }
+
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
-
-    roomModel = nil
-    roomItems = makeRoomItems()
-    roomItems.forEach(menu.addItem)
-
+    let now = current()
+    menuItems = items(now)
+    shown = now
+    menuItems.forEach(menu.addItem)
     menu.addItem(.separator())
-    menu.addItem(.sectionHeader(title: "Portal"))
-    let line = info("")
-    portalLine = line
-    menu.addItem(line)
-    let open = action("Open Portal", #selector(openPortal), key: "o")
-    openPortalItem = open
-    menu.addItem(open)
-    let copy = action("Copy Link", #selector(copyPortalLink), key: "c")
-    copyLinkItem = copy
-    menu.addItem(copy)
-    updatePortalLines()
-
-    menu.addItem(.separator())
-    menu.addItem(.sectionHeader(title: "AirDrop"))
-    if let until = AirDrop.openUntil() {
-      menu.addItem(info("On until \(until.formatted(date: .omitted, time: .shortened))"))
-      menu.addItem(action("Turn Off", #selector(airDropOff)))
-      menu.addItem(action("Keep On for 30 Minutes", #selector(airDropOn(_:)), tag: 30))
-    } else {
-      menu.addItem(info(AirDrop.isUp ? "Turning off" : "Off, so calls stay smooth"))
-      menu.addItem(action("Turn On for 10 Minutes", #selector(airDropOn(_:)), tag: 10))
-      menu.addItem(action("Turn On for 30 Minutes", #selector(airDropOn(_:)), tag: 30))
-      menu.addItem(action("Turn On for an Hour", #selector(airDropOn(_:)), tag: 60))
-    }
-
-    menu.addItem(.separator())
-    menu.addItem(.sectionHeader(title: "Wallpaper"))
-    let current = Wallpaper.current()
-    let sun = action("Follow the Sun", #selector(followSun))
-    sun.state = current == .sun ? .on : .off
-    menu.addItem(sun)
-    let times = NSMenuItem(title: "Hold One Time of Day", action: nil, keyEquivalent: "")
-    let sub = NSMenu()
-    sub.autoenablesItems = false
-    for (i, frame) in Wallpaper.frames.enumerated() {
-      let item = action(frame.name, #selector(pinFrame(_:)), tag: i)
-      item.subtitle = frame.clockTime
-      item.image = thumbnails[i]
-      item.state = current == .frame(i) ? .on : .off
-      sub.addItem(item)
-    }
-    times.submenu = sub
-    if case .frame(let i) = current, Wallpaper.frames.indices.contains(i) {
-      times.title = "Holding \(Wallpaper.frames[i].name)"
-    }
-    times.isEnabled = !Wallpaper.frames.isEmpty
-    menu.addItem(times)
-
-    menu.addItem(.separator())
-    menu.addItem(action("Quit Noah's Mac", #selector(quit), key: "q"))
+    let quit = NSMenuItem(title: "Quit Noah's Mac", action: #selector(quit), keyEquivalent: "q")
+    quit.target = self
+    menu.addItem(quit)
   }
 
-  private func query(_ url: URL, _ name: String) -> String? {
-    URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
+  func menuDidClose(_ menu: NSMenu) {
+    menuItems = []
+    shown = nil
   }
 
-  /// The menu for the bar (MenuExport.swift), written only when it changed unless `force`.
-  fileprivate func publishMenu(force: Bool = false) {
-    guard Bar.sketchybar != nil else { return }
-    let model = RoomMenu.build(room.state, now: .now, pageAvailable: roomPage != nil)
-    let rows = MenuExport.roomRows(model, dots: roomScenes?.dots) + MenuExport.otherRows(portal: portal.status)
-    MenuExport.publish(rows, force: force)
-  }
-
-  private func updatePortalLines() {
-    let s = portal.status
-    portalLine?.title = s.summary
-    openPortalItem?.isEnabled = s.url != nil
-    copyLinkItem?.isEnabled = s.url != nil
+  private func items(_ s: Shown) -> [NSMenuItem] {
+    RoomMenuItems.make(s.room, dots: s.dots, target: self, selector: #selector(roomAction(_:)))
+      + RoomMenuItems.items(s.others, target: self, selector: #selector(openLink(_:)))
   }
 
   // MARK: The room
@@ -247,32 +230,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     portal.status.url?.appending(path: "portal/room/")
   }
 
-  private func makeRoomItems() -> [NSMenuItem] {
-    let model = RoomMenu.build(room.state, now: .now, pageAvailable: roomPage != nil)
-    roomModel = model
-    return RoomMenuItems.make(model, dots: roomScenes?.dots, target: self, selector: #selector(roomAction(_:)))
-  }
-
-  /// Rebuilds the Room items in place while the menu is open, when what they say changed.
-  private func refreshRoomItems() {
-    guard let menu = statusItem.menu, let first = roomItems.first,
-          let start = menu.items.firstIndex(of: first) else { return }
-    let model = RoomMenu.build(room.state, now: .now, pageAvailable: roomPage != nil)
-    guard model != roomModel else { return }
-    roomItems.forEach(menu.removeItem)
-    roomItems = makeRoomItems()
-    for (offset, item) in roomItems.enumerated() { menu.insertItem(item, at: start + offset) }
-  }
-
   /// The scenes' colors from `noah room export --public`: when the room first answers, and again
-  /// when the menu opens (at most every 5 minutes), so a room.yaml change shows up without a
+  /// each time the menu opens (at most once a minute), so a room.yaml change shows up without a
   /// restart.
   private func loadScenes() {
-    guard room.state.cliExists, scenesTriedAt.map({ Date.now.timeIntervalSince($0) > 300 }) ?? true else { return }
+    guard room.state.cliExists, scenesTriedAt.map({ Date.now.timeIntervalSince($0) > 60 }) ?? true else { return }
     scenesTriedAt = .now
     Task {
       if case .ok(let data) = await room.cli.export(), let scenes = RoomScenes.decode(data) { roomScenes = scenes }
       updateIcon()
+      menuChanged()
     }
   }
 
@@ -281,71 +248,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard !hotkeysRegistered, room.state.cliExists else { return }
     hotkeysRegistered = true
     for (key, hotkey) in RoomMenu.hotkeys {
-      Hotkeys.register(hotkey) { AppDelegate.shared?.hotkey(.scene(key)) }
+      Hotkeys.register(hotkey) { AppDelegate.shared?.run(.scene(key)) }
     }
-  }
-
-  /// A hotkey runs its scene; with no `noah room` to run it, it does nothing, without an alert.
-  fileprivate func hotkey(_ action: RoomAction) {
-    if room.state.cliExists { run(action) }
   }
 
   @objc private func roomAction(_ sender: NSMenuItem) {
     if let action = RoomMenuItems.action(of: sender) { run(action) }
   }
 
-  fileprivate func run(_ action: RoomAction) {
+  /// A room action from a menu, a link or a hotkey. The room page needs only the portal; the
+  /// rest need `noah room`, and without it do nothing, without an alert.
+  private func run(_ action: RoomAction) {
     if action == .openPage {
       if let url = roomPage { NSWorkspace.shared.open(url) }
       return
     }
-    Task {
-      let problems = await room.perform(action)
-      report(problems)
-    }
-  }
-
-  private func info(_ title: String) -> NSMenuItem {
-    let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-    item.isEnabled = false
-    return item
-  }
-
-  private func action(_ title: String, _ selector: Selector, key: String = "", tag: Int = 0) -> NSMenuItem {
-    let item = NSMenuItem(title: title, action: selector, keyEquivalent: key)
-    item.target = self
-    item.tag = tag
-    return item
-  }
-
-  // MARK: Actions
-
-  @objc private func openPortal() {
-    if let url = portal.status.url { NSWorkspace.shared.open(url) }
-  }
-
-  @objc private func copyPortalLink() {
-    guard let url = portal.status.url else { return }
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(url.absoluteString, forType: .string)
-  }
-
-  @objc private func airDropOn(_ sender: NSMenuItem) {
-    report(AirDrop.turnOn(minutes: sender.tag))
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.updateIcon() }
-  }
-
-  @objc private func airDropOff() {
-    report(AirDrop.turnOff())
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.updateIcon() }
-  }
-
-  @objc private func followSun() {
-    report(Wallpaper.followSun())
-  }
-
-  @objc private func pinFrame(_ sender: NSMenuItem) {
-    report(Wallpaper.hold(frame: sender.tag))
+    guard room.state.cliExists else { return }
+    Task { report(await room.perform(action)) }
   }
 
   @objc private func quit() {
