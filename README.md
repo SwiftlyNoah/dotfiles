@@ -140,6 +140,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-tidy` | clear what builds, browsers and agents left behind (below); `--dry-run` lists it |
 | `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
 | `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
+| `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
@@ -317,6 +318,29 @@ idle for two weeks, and `node_modules` in projects idle for two months. It never
 `~/coding/.swarm`, `~/coding/.worktrees`, `~/me`, Appier's repos or the live checkouts, nor on
 anything unmerged, uncommitted, open in a process or named by a launch agent.
 
+A daily job, `mac-disk --sample`, records where the rest goes: the free space on `/`, the size
+of `~/.claude/projects`, each folder in `~/coding` and `~/.local/state`, the caches, `~/me`
+(its total only) and the Trash, and the count of local Time Machine snapshots, one line a day
+in `~/.local/state/mac-disk`, kept 120 days. It fails in job health when free space fell more
+than 50 GB in a day or is under 100 GB, naming the folders that grew most. `mac-disk` shows
+the week; when free space fell by more than the folders grew, the rest went somewhere it
+doesn't measure (another account, `/nix/store`, an app's container):
+
+```text
+$ mac-disk
+GB                     12-04   12-05   12-06  change
+free on /                618     590     522     -96
+all folders measured     312     331     394     +82
+local snapshots           20      21      23
+~/coding/.worktrees      150     171     230     +80
+~/me                      70      70      70       0
+~/Library/Developer       42      42      42       0
+~/Library/Caches          31      28      29      -2
+~/.claude/projects        19      20      23      +4
+
+grew most since 2026-12-04: ~/coding/.worktrees +80 GB, ~/.claude/projects +4 GB
+```
+
 ## Security
 
 My Mac does company work, so it gets the device rules a security review expects from any
@@ -342,11 +366,11 @@ The last line is made to be pasted as evidence. It runs every night, and stays q
 something fails. Notifications fail too when macOS has muted terminal-notifier, since every
 job here alerts through it.
 
-Every scheduled job (`mac-check`, `mac-tidy`, `mac-update`, `mac-slop`, `agent-browser-doctor`, `once`) also
-leaves its last result in `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`):
-whether it passed, a one-line summary, since when it has been failing, and how often it
-runs, so anything watching the Mac can tell a failing job, or one that stopped, without
-reading logs.
+Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-update`, `mac-slop`,
+`agent-browser-doctor`, `once`) also leaves its last result in
+`~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`): whether it passed, a
+one-line summary, since when it has been failing, and how often it runs, so anything watching
+the Mac can tell a failing job, or one that stopped, without reading logs.
 
 Three of Objective-See's tools watch what the checks can't: LuLu asks before an app
 connects somewhere new, BlockBlock speaks up when something installs itself to run in the
@@ -526,8 +550,8 @@ home/
   .config/wezterm/        WezTerm
   .config/herdr/          herdr's config and chimes (its runtime files aren't tracked)
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
-  bin/                    mac-check, mac-update, mac-tidy, mac-slop, github-setup, claude-setup, mac-system-owner,
-                          agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
+  bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, github-setup, claude-setup,
+                          mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
                           agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, once
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
   lib/local-config.zsh    reads your own settings
