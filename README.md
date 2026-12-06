@@ -63,8 +63,8 @@ to the chimes.
   corners, so the desktop sits inside it, with pills on the band. The moon (Noah's Mac's, with
   its menu on a click) and any Focus, the Spaces as colored chips once there are two or more, and
   the app in front; in the middle, what's on now or next from my day (tomorrow's first thing once
-  it's done), an exam this week and the count of concerns, quieter and saying how old when
-  noah-os's data is (hover for the rest); then the alerts that ask me to act, headphones, the VPN,
+  it's done), an exam this week and the count of concerns, quieter, and saying how old, when
+  noah-os's data is old (hover for the rest); then the alerts that ask me to act, headphones, the VPN,
   Time Machine and anything else only while it has something to say, the account pool (Noah's
   Pool's panel on a click), the Studio's CPU and memory pressure, Controls (volume, sound output,
   Bluetooth) and the clock with seconds. It shows names and titles only while

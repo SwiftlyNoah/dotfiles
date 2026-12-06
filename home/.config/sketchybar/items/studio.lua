@@ -70,8 +70,9 @@ local cpu = sbar.add("graph", "studio.cpu", 36, {
   -- trace shows.
   background = { height = 14, drawing = true, color = 0x00000000 },
   icon = { string = L.glyph.chip, color = L.c("subtle") },
-  -- A fixed width, room for "99%" and the inset, so the pills beside it don't shift as it changes.
-  label = { string = "…", width = L.join + 24 + L.inset, align = "left" },
+  -- A fixed width, room for "100%" (four 7.8 pt characters of the mono font) and the inset, so the
+  -- pills beside it don't shift as it changes.
+  label = { string = "…", width = L.join + 32 + L.inset, align = "left" },
   popup = { align = "right" },
 })
 
