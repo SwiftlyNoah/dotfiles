@@ -56,7 +56,7 @@ to the chimes.
   `swiftc` on every rebuild that changes it, and started at login. On a Mac without noah-os
   (my laptop), the Room section runs the same `noah room` commands on the Mac named by
   `roomHost` in my settings, over ssh. `test.sh` builds it without installing it and runs the
-  room's tests against a fake `noah` (and a fake `ssh`), the menu's and the bar guard's.
+  room's tests against a fake `noah` (and a fake `ssh`), then the menu's and the bar guard's.
 - **A bar of my own in place of the menu bar** ([`home/.config/sketchybar`](home/.config/sketchybar),
   [SketchyBar](https://github.com/FelixKratz/SketchyBar) in Lua): a translucent, blurred Lilac
   Moon band across the top that runs on around the screen as a thin frame with rounded inner
