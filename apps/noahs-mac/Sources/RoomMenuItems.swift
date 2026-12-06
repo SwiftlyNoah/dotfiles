@@ -14,6 +14,9 @@ enum RoomMenuItems {
     (item.representedObject as? Box)?.action
   }
 
+  /// The native menu's own shortcuts, which work while it's open; the bar's popup has no keys.
+  private static let shortcuts = ["noahsmac://portal": "o", "noahsmac://copy-link": "c"]
+
   /// Items from the bar's rows (MenuExport.otherRows), so both menus say the same thing. Each
   /// row with a link sends `selector` to `target` with the link as its representedObject; a
   /// group's rows go in its submenu, and each section starts after a separator.
@@ -41,6 +44,7 @@ enum RoomMenuItems {
           item.action = selector
           item.target = target
           item.representedObject = link
+          item.keyEquivalent = shortcuts[link] ?? ""
           item.isEnabled = row.enabled
         }
       }

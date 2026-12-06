@@ -1,7 +1,7 @@
 // The menu's tests: the rows the bar draws (MenuExport.swift) from the room fixtures and invented
-// portal, AirDrop and wallpaper states, how menu.json is written, the moon's event and the portal
-// line. Nothing here reads this Mac's real AirDrop, wallpaper or portal.
-import Foundation
+// portal, AirDrop and wallpaper states, how menu.json is written, the native menu's shortcuts, the
+// moon's event and the portal line. Nothing here reads this Mac's real AirDrop, wallpaper or portal.
+import AppKit
 
 extension Tester {
   func menuExportTests() async {
@@ -61,28 +61,31 @@ extension Tester {
       }
     }
 
-    await test("the portal, AirDrop and wallpaper rows, off and on") {
-      equal(others().map(\.text), [
-        "Portal", "Running at example-host", "Open portal", "Copy link",
-        "AirDrop", "Off, so calls stay smooth", "Turn on for 10 minutes", "Turn on for 30 minutes", "Turn on for an hour",
-        "Wallpaper", "Follow the sun", "Hold one time of day", "Dawn", "Golden hour",
+    await test("the portal's rows, then AirDrop and the wallpaper as groups that say what they're doing, off and on") {
+      func line(_ r: MenuRow) -> String { [r.text, r.subtitle].compactMap { $0 }.joined(separator: " · ") }
+      let off = others()
+      equal(off.filter { $0.group == nil }.map(line), [
+        "Portal", "Running at example-host", "Open portal", "Copy link", "",
+        "AirDrop · Off, so calls stay smooth", "Wallpaper · Following the sun",
       ])
-      equal(others(up: true)[5].text, "Turning off")
+      equal(off.filter { $0.group == "airdrop" }.map(\.text), ["Turn on for 10 minutes", "Turn on for 30 minutes", "Turn on for an hour"])
+      equal(off.filter { $0.group == "wallpaper" }.map(line), ["Follow the sun", "", "Dawn · 6:00 am", "Golden hour · 5:45 pm"])
+      equal(off.first { $0.text == "Follow the sun" }?.checked, true)
+      equal(others(up: true).first { $0.id == "airdrop" }?.subtitle, "Turning off")
       let on = others(until: at("2030-01-15T21:10:00-05:00"), wallpaper: .frame(1))
-      equal(on.filter { $0.group == nil }.map(\.text), [
-        "Portal", "Running at example-host", "Open portal", "Copy link",
-        "AirDrop", "On until 9:10 pm", "Turn off", "Keep on for 30 minutes",
-        "Wallpaper", "Follow the sun", "Holding Golden hour",
+      equal(on.filter { $0.group == nil }.map(line), [
+        "Portal", "Running at example-host", "Open portal", "Copy link", "",
+        "AirDrop · On until 9:10 pm", "Wallpaper · Holding Golden hour",
       ])
+      equal(on.filter { $0.group == "airdrop" }.map(\.text), ["Turn off", "Keep on for 30 minutes"])
       equal(on.first { $0.text == "Turn off" }?.link, "noahsmac://airdrop?minutes=0")
-      equal(on.filter { $0.group == "wallpaper" }.map { $0.subtitle ?? "" }, ["6:00 am", "5:45 pm"])
-      equal(on.filter { $0.group == "wallpaper" }.map(\.checked), [false, true])
-      equal(on.first { $0.text == "Follow the sun" }?.checked, false)
-      equal(others(until: at("2030-01-16T00:30:00-05:00"))[5].text, "On until 12:30 am tomorrow")
-      var off = portal
-      off.tailscaleRunning = false
-      let down = MenuExport.otherRows(.init(portal: off), now: now, zone: zone)
-      equal(down.filter { $0.link?.contains("portal") == true || $0.link?.contains("copy-link") == true }.map(\.enabled), [false, false])
+      equal(on.filter { $0.group == "wallpaper" }.map(\.checked), [false, false, false, true])
+      equal(others(wallpaper: .other).first { $0.id == "wallpaper" }?.subtitle, nil)
+      equal(others(until: at("2030-01-16T00:30:00-05:00")).first { $0.id == "airdrop" }?.subtitle, "On until 12:30 am tomorrow")
+      var down = portal
+      down.tailscaleRunning = false
+      let unreachable = MenuExport.otherRows(.init(portal: down), now: now, zone: zone)
+      equal(unreachable.filter { $0.link?.contains("portal") == true || $0.link?.contains("copy-link") == true }.map(\.enabled), [false, false])
     }
 
     await test("every row is in sentence case and writes times one way, with no ellipsis and no CLI words") {
@@ -92,14 +95,14 @@ extension Tester {
           expect(!words.contains("…"), "\(path): no ellipsis in \(words)")
           expect(!words.contains(" AM") && !words.contains(" PM") && !words.contains("\u{202F}"), "\(path): one time format in \(words)")
           expect(!words.contains("noah room"), "\(path): no command in \(words)")
-          guard row.kind == "item" || row.kind == "group", !row.text.hasPrefix("Holding ") else { continue }
+          guard row.kind == "item" || row.kind == "group" else { continue }
           let later = row.text.split(separator: " ").dropFirst().filter { $0.first?.isUppercase == true }
           expect(later.allSatisfy { ["Moon", "I'm"].contains($0) }, "\(path): sentence case in \(row.text)")
         }
       }
     }
 
-    await test("with one group open at a time, as the bar opens them, the menu fits a 1,440 px screen under the band") {
+    await test("with any group open, one at each level as the bar opens them, the menu is under 900 px, so it fits a laptop") {
       // moon.lua's row heights; a separator draws 1 px.
       func height(_ r: MenuRow) -> Int {
         switch r.kind {
@@ -109,19 +112,25 @@ extension Tester {
         default: 26
         }
       }
+      // As many times of day as the wallpaper has (wallpaper/frames.py), and AirDrop off and on.
+      let twelve = (0..<12).map { Frame(name: "Frame \($0 + 1)", time: String(format: "%02d:00", $0 * 2)) }
+      let airDrop: [(String, Date?)] = [("AirDrop off", nil), ("AirDrop on", now + 600)]
       for path in fixtures {
-        let r = rows(path)
-        let parents = Dictionary(r.compactMap { row in row.id.map { ($0, row.group) } }, uniquingKeysWith: { a, _ in a })
-        func chain(_ id: String?) -> Set<String> {
-          var open = Set<String>(), g = id
-          while let id = g { open.insert(id); g = parents[id] ?? nil }
-          return open
+        for (state, until) in airDrop {
+          let r = MenuExport.roomRows(menu(.live(room(path))), dots: scenes.dots) + MenuExport.otherRows(
+            .init(portal: portal, airDropUntil: until, wallpaper: .frame(3), frames: twelve), now: now, zone: zone)
+          let parents = Dictionary(r.compactMap { row in row.id.map { ($0, row.group) } }, uniquingKeysWith: { a, _ in a })
+          func chain(_ id: String?) -> Set<String> {
+            var open = Set<String>(), g = id
+            while let id = g { open.insert(id); g = parents[id] ?? nil }
+            return open
+          }
+          let tallest = ([nil] + r.compactMap(\.id)).map { id -> Int in
+            let open = chain(id)
+            return r.filter { $0.group.map(open.contains) ?? true }.map(height).reduce(0, +)
+          }.max() ?? 0
+          expect(tallest < 900, "\(path), \(state): \(tallest) px tall with its tallest group open")
         }
-        let tallest = ([nil] + r.compactMap(\.id)).map { id -> Int in
-          let open = chain(id)
-          return r.filter { $0.group.map(open.contains) ?? true }.map(height).reduce(0, +)
-        }.max() ?? 0
-        expect(tallest <= 1_100, "\(path): \(tallest) px tall with its tallest group open")
       }
     }
 
@@ -147,6 +156,19 @@ extension Tester {
       let nowhere = MenuFile(url: URL(fileURLWithPath: "/dev/null/menu.json")) { told += 1 }
       nowhere.publish(first)
       equal(told, 3)
+    }
+
+    await test("the native menu opens the portal with ⌘O and copies its link with ⌘C, and no other row has a key") {
+      let items = RoomMenuItems.items(others(), target: NSObject(), selector: Selector(("openLink:")))
+      let open = items.first { $0.title == "Open portal" }, copy = items.first { $0.title == "Copy link" }
+      equal(open?.keyEquivalent, "o")
+      equal(copy?.keyEquivalent, "c")
+      equal(open?.keyEquivalentModifierMask, .command)
+      equal(copy?.keyEquivalentModifierMask, .command)
+      equal(open?.representedObject as? String, "noahsmac://portal")
+      equal(copy?.representedObject as? String, "noahsmac://copy-link")
+      let all = items + items.compactMap(\.submenu).flatMap(\.items)
+      equal(all.filter { !$0.keyEquivalent.isEmpty }.map(\.title), ["Open portal", "Copy link"])
     }
 
     await test("the moon's event and the portal line") {
