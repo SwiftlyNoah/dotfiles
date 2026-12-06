@@ -138,6 +138,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-check` | my Mac's security checklist (below) |
 | `mac-update` | update everything (below) |
 | `mac-tidy` | clear what builds, browsers and agents left behind (below); `--dry-run` lists it |
+| `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
@@ -293,6 +294,21 @@ It also brings each of your `copies` up to date whenever its external disk is co
 deleting nothing on either side, and moves Claude Code transcripts idle for two weeks to your
 `archive` disk (under `Claude transcripts`), from where moving one back restores it.
 
+`mac-tidy` removes a fixed list. A weekly job, `mac-slop`, looks wider and changes nothing:
+launch agents that can't run, that nothing declares or that keep crashing; logs over 50 MB or
+growing fast; worktrees and branches merged into main, old stashes, uncommitted work left alone
+and repos with no remote; `node_modules`, Pods and virtual environments in idle projects;
+caches over their cap; old Claude Code versions and job temp folders; old DerivedData and
+unavailable simulators; an old Trash and Downloads; and Homebrew packages, npm globals and apps
+the dotfiles don't declare. Each finding gets a size and a one line recommendation in one HTML
+page, `~/Documents/Claude/Mac/<date time> Mac slop report/mac-slop.html` (the newest four
+stay). `mac-slop --fix` then does only what the page marks `--fix`: each cache cleaned by its
+own tool, Claude Code versions beyond the newest two, finished jobs' temp folders, old
+DerivedData, unavailable simulators, expired `once` jobs, clean merged worktrees and branches
+idle for two weeks, and `node_modules` in projects idle for two months. It never acts in
+`~/coding/.swarm`, `~/coding/.worktrees`, `~/me`, Appier's repos or the live checkouts, nor on
+anything unmerged, uncommitted, open in a process or named by a launch agent.
+
 ## Security
 
 My Mac does company work, so it gets the device rules a security review expects from any
@@ -318,7 +334,7 @@ The last line is made to be pasted as evidence. It runs every night, and stays q
 something fails. Notifications fail too when macOS has muted terminal-notifier, since every
 job here alerts through it.
 
-Every scheduled job (`mac-check`, `mac-tidy`, `mac-update`, `agent-browser-doctor`) also
+Every scheduled job (`mac-check`, `mac-tidy`, `mac-update`, `mac-slop`, `agent-browser-doctor`) also
 leaves its last result in `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`):
 whether it passed, a one-line summary, since when it has been failing, and how often it
 runs, so anything watching the Mac can tell a failing job, or one that stopped, without
@@ -500,7 +516,7 @@ home/
   .config/wezterm/        WezTerm
   .config/herdr/          herdr's config and chimes (its runtime files aren't tracked)
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
-  bin/                    mac-check, mac-update, github-setup, claude-setup, mac-system-owner,
+  bin/                    mac-check, mac-update, mac-tidy, mac-slop, github-setup, claude-setup, mac-system-owner,
                           agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
                           agent-browser-doctor, work-bootstrap, vpn, herdr-workspace
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
