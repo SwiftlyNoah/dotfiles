@@ -41,6 +41,7 @@ esac
 export PATH=${MAC_SLOP_PATH:-$HOME/.npm-global/bin:/etc/profiles/per-user/${USER:-}/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/opt/homebrew/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin}
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1
 source "${0:A:h:h}/lib/job-health.zsh"
+source "${0:A:h:h}/lib/log-rotate.zsh"
 job_health_start mac-slop 10080 "$HOME/Library/Logs/mac-slop.log" # weekly, Sundays at 09:30 (home.nix)
 
 readonly LOG_BIG_MB=50 LOG_GROWTH_MB_PER_DAY=10 LOG_IDLE_DAYS=60 GIT_IDLE_DAYS=14 STASH_DAYS=30
@@ -247,11 +248,14 @@ declared() { # label, program paths...
 }
 
 # Logs: over 50 MB, growing over 10 MB a day since the last run, untouched for 60 days, and
-# studio-migrate's leftovers.
+# studio-migrate's leftovers. mac-tidy already rotates the logs of the dotfiles' own jobs
+# (home/lib/log-rotate.zsh), so one of those over 50 MB means that rotation is failing.
 check_logs() {
   local sizes=$state/log-sizes.tsv f kb at prev_kb prev_at rate dir
-  local -A previous idle_kb idle_n stat_
+  local -A previous idle_kb idle_n stat_ rotated
   local -a lines
+  job_logs
+  for f in $reply; rotated[$f]=1
   [[ -r $sizes ]] && while IFS=$'\t' read -r f kb at; do previous[$f]="$kb $at"; done <$sizes
   for f in $HOME/Library/Logs/**/*.(log|out|err)(N.) $HOME/.local/state/**/*.(log|out|err)(N.) $HOME/.config/gcloud/logs/**/*.log(N.); do
     zstat -H stat_ -- $f 2>/dev/null || continue
@@ -262,12 +266,19 @@ check_logs() {
       prev_kb=${previous[$f]% *} prev_at=${previous[$f]#* }
       (( now - prev_at >= 3600 )) && rate=$(( (kb - prev_kb) * day / (now - prev_at) ))
     fi
-    if (( kb > LOG_BIG_MB * 1024 )); then
+    if (( kb > LOG_BIG_MB * 1024 && ${+rotated[$f]} )); then
+      finding logs noah $kb "A job log over $LOG_BIG_MB MB, though mac-tidy rotates it" $f \
+        "mac-tidy gzips this log every hour once it passes 10 MB, so that is failing: read mac-tidy's job health and the end of ~/Library/Logs/mac-tidy.log."
+    elif (( kb > LOG_BIG_MB * 1024 )); then
       finding logs noah $kb "A log over $LOG_BIG_MB MB" $f \
         "Read its last lines (a log this size usually repeats one error), fix what writes it, then empty the file."
     elif (( rate > LOG_GROWTH_MB_PER_DAY * 1024 )); then
       human $rate
-      finding logs noah $kb "A log growing $REPLY a day" $f "Find what writes it so fast and quiet it, or rotate the log."
+      if (( ${+rotated[$f]} )); then
+        finding logs noah $kb "A job log growing $REPLY a day" $f "Find what writes it so fast and quiet it; mac-tidy already rotates it."
+      else
+        finding logs noah $kb "A log growing $REPLY a day" $f "Find what writes it so fast and quiet it, or rotate the log."
+      fi
     elif older $stat_[mtime] $LOG_IDLE_DAYS; then
       idle_kb[${f:h}]=$(( ${idle_kb[${f:h}]:-0} + kb )) idle_n[${f:h}]=$(( ${idle_n[${f:h}]:-0} + 1 ))
     fi

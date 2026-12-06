@@ -133,7 +133,8 @@ if [[ -n $plutil ]]; then
   print -r -- 'true' >$H/dev/tools/run.sh && git -C $H/dev/tools add run.sh && git -C $H/dev/tools commit -q -m run
   agent com.example.tracked "\"ProgramArguments\": [\"/bin/sh\", \"$H/dev/tools/run.sh\"]"
   agent org.nix-community.home.old '"ProgramArguments": ["/bin/sh"]'
-  agent org.nix-community.home.current '"ProgramArguments": ["/bin/sh"]'
+  # A current job whose log mac-tidy rotates (home/lib/log-rotate.zsh), yet it is over 50 MB.
+  agent org.nix-community.home.current "\"ProgramArguments\": [\"/bin/sh\"], \"StandardOutPath\": \"$H/Library/Logs/job.log\""
   cp $A/org.nix-community.home.current.plist $tmp/hm/
   # once's jobs: one a day past its window, one still ahead (next year to launchd's Month and Day).
   agent com.noahbrauner.once.expired '"ProgramArguments": ["/bin/sh"], "StartCalendarInterval": {"Month": 1, "Day": 1}'
@@ -155,13 +156,14 @@ L=$H/Library/Logs
 mkdir -p $L/old $H/.local/state/studio-migrate $tmp/state
 dd if=/dev/zero of=$L/big.log bs=1048576 count=0 seek=60 2>/dev/null
 dd if=/dev/zero of=$L/growing.log bs=1048576 count=0 seek=20 2>/dev/null
+dd if=/dev/zero of=$L/job.log bs=1048576 count=0 seek=60 2>/dev/null
 print -r -- "$L/growing.log"$'\t'1024$'\t'$(( T - day )) >$tmp/state/log-sizes.tsv
 # An earlier run's age marks, from long ago: each run dates them again from its own clock.
 mkdir -p $tmp/state/.refs && touch -t 200101010000 $tmp/state/.refs/{14,30,60}
 print old >$L/old/a.log; print old >$L/old/b.log
 print fresh >$L/fresh.log
 print migrated >$H/.local/state/studio-migrate/run.log
-recent $L/big.log $L/growing.log $L/fresh.log $H/.local/state/studio-migrate/run.log
+recent $L/big.log $L/growing.log $L/job.log $L/fresh.log $H/.local/state/studio-migrate/run.log
 
 # Git. proj has a remote; its worktrees cover each case.
 git init -q --bare -b main $tmp/remote.git
@@ -271,6 +273,8 @@ if [[ -n $plutil ]]; then
   said "a job loaded from outside LaunchAgents" "local.tmpjob is loaded from $tmp/elsewhere/job.plist, which no repo declares (that plist is gone)"
   not_said "an app's own helper" "com.vendor.helper"
   not_said "an empty placeholder plist" "placeholder"
+  said "a job log mac-tidy rotates, yet over 50 MB" "A job log over 50 MB, though mac-tidy rotates it  $L/job.log"
+  not_said "a job log is not reported as any other log" "A log over 50 MB  $L/job.log"
 else
   print -- "skip  launch agents: plutil is not on this Mac"
 fi
