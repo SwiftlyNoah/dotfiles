@@ -310,8 +310,8 @@ the script's exit status, and refuses anything else with one line. It first make
 script's responsible process, as Terminal is for the commands it runs, so the permission is
 the app's and nothing else's. The rebuild builds it into `~/Applications/Mac Jobs.app` with
 the Xcode command line tools, signed ad hoc, and only when `main.c` or `build.sh` changed:
-macOS ties the permission to the app's code, and the same source always gives the same code
-(`zsh apps/mac-jobs/test.zsh` checks that, and the rest).
+macOS ties the permission to the app's code, and the same source built with the same Xcode
+gives the same code (`zsh apps/mac-jobs/test.zsh` checks that, and the rest).
 
 Giving it the permission, once, after the rebuild that installs it:
 

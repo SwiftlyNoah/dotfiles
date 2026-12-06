@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Checks Mac Jobs (main.c): it runs only the jobs on its list, from the dotfiles' bin folder and
 # never from PATH or a path in its arguments, passes the remaining arguments and the exit status
-# through, and the script it runs keeps its pid and has the app as its responsible process.
+# through, and the script it runs keeps its pid and starts processes the app is responsible for.
 #
 #   zsh apps/mac-jobs/test.zsh   builds the app with build.sh into a temp folder twice, checks the
 #                                second build is skipped and a forced one has the same cdhash,
@@ -79,12 +79,13 @@ ${CC:-clang} -o $tmp/responsible $tmp/responsible.c
 
 bin=$tmp/bin ran=$tmp/ran
 mkdir -p $bin $ran $tmp/home/.dotfiles/home/bin $tmp/path
-stub() { # file, exit status: a job that records its pid, responsible executable, environment and arguments
+stub() { # file, exit status: a job that records its pid, the executable responsible for a
+  # process it starts, its environment and its arguments
   cat >$1 <<STUB
 #!$zsh_bin -f
 {
   print -r -- \$\$
-  $tmp/responsible \$\$
+  /bin/sh -c 'exec "\$0" \$\$' $tmp/responsible
   print -r -- "\${MAC_JOBS_DISCLAIMED-unset}"
   print -rl -- "\$@"
 } >$ran/\${0:t}
@@ -114,7 +115,7 @@ check "mac-tidy runs from MAC_JOBS_BIN and its exit status is the app's" test $r
 check "its arguments pass through exactly, empty ones and spaces included" \
   test "${(j:|:)reply[4,-1]}" = "--dry-run|two words||*|\$(touch x)"
 check "the script keeps the app's pid" test "$reply[1]" = $pid
-check "the app is the script's responsible process" test "$reply[2]" = ${exe:A}
+check "the app is the responsible process of what the script starts" test "$reply[2]" = ${exe:A}
 check "the script does not see the app's marker" test "$reply[3]" = unset
 check "nothing else ran" test ! -e $ran/decoy -a ! -e x -a ! -e $tmp/x
 
