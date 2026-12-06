@@ -21,7 +21,9 @@ return {
   winding = with({ ACCOUNT = "wren", PCT = "91", MOVED = "1", STATE = "winding_down" }),
   full = with({ PCT = "100", STATE = "full" }),
   limited = with({ ACCOUNT = "wren", PCT = "48", MOVED = "1", ALERTS = "2", LIMITED = "1" }),
-  -- From a Noah's Pool too old to send ALERTS and LIMITED, and one whose token is dead.
+  -- From a Noah's Pool too old to send ALERTS and LIMITED, and one that hasn't read the lane yet.
   old = with({ ALERTS = false, LIMITED = false }),
   unread = with({ PCT = "", RESETS = "" }),
+  -- A lane whose token is dead: full, with no window to read.
+  dead = with({ PCT = "", RESETS = "", STATE = "full" }),
 }

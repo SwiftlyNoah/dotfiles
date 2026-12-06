@@ -47,20 +47,19 @@ local LOW_DISK = 10 -- % free, below which the pill shows it
 local level_color = { [0] = "foam", [1] = "gold", [2] = "love" }
 
 -- Right items are added from the screen's edge inward: the disk first, then memory, then CPU,
--- so CPU reads first.
+-- so CPU reads first. Each figure's label ends L.inset before the next figure's icon, or the
+-- pill's end.
 local disk = sbar.add("item", "studio.disk", {
   position = "right",
   drawing = false,
-  icon = { string = "\u{F02CA}", color = L.c("gold"), padding_left = 0, padding_right = 4 },
-  label = { font = L.text(12.5, "Medium"), color = L.c("gold"), padding_left = 0, padding_right = 12 },
-  padding_right = L.gap,
+  icon = { string = L.glyph.disk, color = L.c("gold"), padding_left = 0 },
+  label = { color = L.c("gold") },
 })
 
 local mem = sbar.add("item", "studio.mem", {
   position = "right",
-  icon = { string = L.glyph.gauge, color = L.c("foam"), padding_left = 6, padding_right = 4 },
-  label = { string = "…", font = L.text(12.5, "Medium"), color = L.c("text"), padding_left = 0, padding_right = 12 },
-  padding_right = L.gap,
+  icon = { string = L.glyph.gauge, color = L.c("foam"), padding_left = 0 },
+  label = { string = "…" },
 })
 
 local cpu = sbar.add("graph", "studio.cpu", 36, {
@@ -70,14 +69,14 @@ local cpu = sbar.add("graph", "studio.cpu", 36, {
   -- The background sets the trace's height and centers it on the band; it's clear, so only the
   -- trace shows.
   background = { height = 14, drawing = true, color = 0x00000000 },
-  icon = { string = L.glyph.chip, color = L.c("subtle"), padding_left = 12, padding_right = 4 },
-  label = { string = "…", font = L.text(12.5, "Medium"), color = L.c("text"), padding_left = 6,
-            padding_right = 6, width = 38, align = "left" },
-  padding_left = L.gap,
+  icon = { string = L.glyph.chip, color = L.c("subtle") },
+  -- A fixed width, room for "100%" (four 7.8 pt characters of the mono font) and the inset, so the
+  -- pills beside it don't shift as it changes.
+  label = { string = "…", width = L.join + 32 + L.inset, align = "left" },
   popup = { align = "right" },
 })
 
-sbar.add("bracket", "studio", { disk.name, mem.name, cpu.name }, { background = L.pill })
+L.bracket("studio", { disk.name, mem.name, cpu.name }, "right")
 
 -- The popup: one row per figure and the disk, then who is using the Mac and its busiest
 -- processes.
@@ -87,8 +86,8 @@ for i = 1, ROWS do
   rows[i] = sbar.add("item", "studio.row." .. i, {
     position = "popup." .. cpu.name,
     drawing = false,
-    icon = { font = L.text(12.5, "Medium"), color = L.c("subtle"), width = 140, padding_left = 14, max_chars = 15 },
-    label = { font = L.text(12.5, "Regular"), color = L.c("text"), padding_right = 16, max_chars = 70 },
+    icon = { font = L.fonts.key, color = L.c("subtle"), width = 140, padding_left = 14, max_chars = 15 },
+    label = { font = L.fonts.row, color = L.c("text"), padding_right = 16, max_chars = 70 },
   })
 end
 
@@ -105,9 +104,9 @@ if HAS_FANS then
   local function popup_row(name, opts)
     opts.position = "popup." .. cpu.name
     opts.icon = opts.icon or {}
-    opts.icon.font, opts.icon.width, opts.icon.padding_left = L.text(12.5, "Medium"), 140, 14
+    opts.icon.font, opts.icon.width, opts.icon.padding_left = L.fonts.key, 140, 14
     opts.label = opts.label or {}
-    opts.label.font, opts.label.padding_right = opts.label.font or L.text(12.5, "Regular"), 16
+    opts.label.font, opts.label.padding_right = opts.label.font or L.fonts.row, 16
     return sbar.add("item", "studio.fan." .. name, opts)
   end
   fan_row = popup_row("state", { icon = { string = "Fans", color = L.c("subtle") }, label = { string = "…" } })
@@ -118,7 +117,7 @@ if HAS_FANS then
       background = { height = 6, corner_radius = 3, color = L.c("overlay") },
       knob = { string = "\u{F09DE}", font = L.text(16.0), color = L.c("bright") },
     },
-    icon = { string = "Set speed", font = L.text(12.5, "Medium"), color = L.c("muted"), width = 140, padding_left = 14 },
+    icon = { string = "Set speed", font = L.fonts.key, color = L.c("muted"), width = 140, padding_left = 14 },
     background = { height = 28, color = 0x00000000 },
     padding_right = 16,
   })
@@ -170,7 +169,6 @@ local free -- { kb, of, pct } from the last df
 local function show_disk()
   local low = free ~= nil and free.pct < LOW_DISK
   disk:set({ drawing = low, label = { string = low and (size(free.kb) .. " free") or "" } })
-  mem:set({ padding_right = low and 0 or L.gap })
 end
 
 local last -- the last read, shown again when private mode changes
@@ -186,44 +184,43 @@ local function show(out, sample)
     else figures[#figures + 1] = { key, r[2] or "" } end
   end
   show_fans(fans)
-  if not pill or not tonumber(pill[3]) then
-    cpu:set({ label = { string = "–", color = L.c("muted") } })
-    mem:set({ label = { string = "–", color = L.c("muted") }, icon = { color = L.c("muted") } })
-    for i = 1, ROWS do rows[i]:set({ drawing = false }) end
-    return
+  -- Popup rows: { key, value, key color, value color }.
+  local list = {}
+  if pill and tonumber(pill[3]) then
+    -- An old sample says so in a quieter color, and stays out of the trace.
+    local stale = (os.time() - (U.iso(pill[2]) or 0)) > 60
+    local c, p, lvl = tonumber(pill[3]), tonumber(pill[4]) or 0, tonumber(pill[5]) or 0
+    local text = stale and "subtle" or "text"
+    if sample and not stale then cpu:push({ math.min(1, c / 100) }) end
+    cpu:set({ label = { string = string.format("%d%%", math.floor(c + 0.5)), color = L.c(text) } })
+    mem:set({
+      icon = { color = L.c(stale and "subtle" or level_color[lvl] or "foam") },
+      label = { string = string.format("%d%%", p), color = L.c(text) },
+    })
+    -- Old figures go a step quieter, keys and values both, so each value still reads above its key.
+    for _, r in ipairs(figures) do
+      list[#list + 1] = { r[1], r[2], stale and "muted" or "subtle", stale and "subtle" or "text" }
+    end
+  else
+    -- No sensor read: the figures go, and the disk row (from df) stays.
+    cpu:set({ label = { string = "–", color = L.c("subtle") } })
+    mem:set({ label = { string = "–", color = L.c("subtle") }, icon = { color = L.c("subtle") } })
+    people, busiest = {}, {}
   end
-  -- An old sample says so in gray, and stays out of the trace.
-  local stale = (os.time() - (U.iso(pill[2]) or 0)) > 60
-  local c, p, lvl = tonumber(pill[3]), tonumber(pill[4]) or 0, tonumber(pill[5]) or 0
-  local text = stale and L.c("muted") or L.c("text")
-  if sample and not stale then cpu:push({ math.min(1, c / 100) }) end
-  cpu:set({ label = { string = string.format("%d%%", math.floor(c + 0.5)), color = text } })
-  mem:set({
-    icon = { color = stale and L.c("muted") or L.c(level_color[lvl] or "foam") },
-    label = { string = string.format("%d%%", p), color = text },
-  })
-
   if free then
-    figures[#figures + 1] = { "Disk", string.format("%s free of %s  ·  %d%%", size(free.kb), size(free.of), free.pct) }
+    list[#list + 1] = { "Disk", string.format("%s free of %s  ·  %d%%", size(free.kb), size(free.of), free.pct),
+      "subtle", "text" }
   end
   -- Account names and their processes are people's: private mode says only how many.
   local n = #people
   local summary = n > 0 and { { "Who", n == 1 and "1 account" or (n .. " accounts") } } or {}
-  local list = {}
-  for _, r in ipairs(figures) do list[#list + 1] = { r[1], r[2] } end
-  for _, r in ipairs(P.text(people, summary)) do list[#list + 1] = { r[1], r[2], true } end
-  for _, r in ipairs(P.text(busiest, {})) do list[#list + 1] = { r[1], r[2], true } end
+  for _, r in ipairs(P.text(people, summary)) do list[#list + 1] = { r[1], r[2], "muted", "subtle" } end
+  for _, r in ipairs(P.text(busiest, {})) do list[#list + 1] = { r[1], r[2], "muted", "subtle" } end
   for i = 1, ROWS do
     local r = list[i]
-    if r then
-      rows[i]:set({
-        drawing = true,
-        icon = { string = r[1], color = r[3] and L.c("muted") or L.c("subtle") },
-        label = { string = r[2], color = stale and L.c("muted") or r[3] and L.c("subtle") or L.c("text") },
-      })
-    else
-      rows[i]:set({ drawing = false })
-    end
+    rows[i]:set(r and { drawing = true, icon = { string = r[1], color = L.c(r[3]) },
+                        label = { string = r[2], color = L.c(r[4]) } }
+      or { drawing = false })
   end
 end
 

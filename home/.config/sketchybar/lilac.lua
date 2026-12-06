@@ -34,8 +34,24 @@ M.font = "Maple Mono NF"
 M.apps = "sketchybar-app-font"
 
 function M.text(size, style)
-  return { family = M.font, style = style or "Regular", size = size or 13.0 }
+  return { family = M.font, style = style or "Regular", size = size }
 end
+
+-- One text size on the pills and one in the popups. A pill's text is Medium, and SemiBold for
+-- what should stand out (the time, a count); a popup's is Regular, its keys Medium.
+M.fonts = {
+  label = M.text(13.0, "Medium"),
+  strong = M.text(13.0, "SemiBold"),
+  row = M.text(12.5),
+  key = M.text(12.5, "Medium"),
+  head = M.text(12.5, "SemiBold"),
+}
+
+-- Text colors by contrast over a pill (test/render.swift measures them): bright and text, 9:1
+-- and up, for what I read; subtle, 4.47:1, only for what qualifies it (a date, the seconds, how
+-- soon, old data). Muted is 2.8:1 on a pill, too faint for anything there; a popup's darker
+-- ground gives subtle 5.0:1 and muted 3.1:1, enough for a key, a hint or a notice. Pine is
+-- 3.9:1, so text never uses it.
 
 -- Nerd Font glyphs (Material Design), all in Maple Mono NF.
 M.glyph = {
@@ -46,12 +62,10 @@ M.glyph = {
   deadline = "\u{F023B}", -- flag
   event = "\u{F00ED}", -- calendar
   alert = "\u{F0028}",
-  ask = "\u{F02D7}",
   star = "\u{F0AE2}", -- four-pointed star: Claude's sparkle
   chip = "\u{F061A}",
   gauge = "\u{F029A}",
-  bolt = "\u{F140B}",
-  thermo = "\u{F050F}",
+  disk = "\u{F02CA}", -- hard disk
   volume_off = "\u{F0581}",
   volume_low = "\u{F057F}",
   volume_mid = "\u{F0580}",
@@ -73,18 +87,20 @@ M.popup = {
   border_color = M.c("overlay", 1),
   border_width = 1,
   corner_radius = 12,
-  shadow = { drawing = true, color = M.hex("#1f1d30", 0.6), distance = 8, angle = 90 },
+  shadow = { drawing = true, color = M.c("base", 0.6), distance = 8, angle = 90 },
 }
 
--- The gap between two pills, split across their sides.
-M.gap = 4
--- The outer side of the first and last pill: from the screen's edge to where the windows'
--- edges are (Hammerspoon's frame: 10 pt side and 6 pt gap), so the pills line up with them and
--- the corners are filled (items/edges.lua).
+-- The rhythm every pill keeps (bar.lua makes the insets every item's default):
+--   inset  from a pill's left end to its icon, and from its label to its right end
+--   join   either side of the space between an icon and its label
+--   gap    from one pill to the next
+--   edge   from the screen's edge to the first and last pill: where the windows' edges are
+--          (Hammerspoon's frame: 10 pt side and 6 pt gap), so the pills line up with them and
+--          the corners are filled (items/edges.lua)
+M.inset = 12
+M.join = 4
+M.gap = 8
 M.edge = 16
-
--- How far a pill's icon sits in from its left end, and its label from its right.
-M.inset = 11
 
 -- A copy of base with over laid on top, nested tables merged.
 local function merge(base, over)
@@ -96,15 +112,24 @@ local function merge(base, over)
   return out
 end
 
--- A pill item's properties: the shape, the gap to its neighbors, the insets, then props.
+-- A pill keeps its gap on the side away from the screen's edge: the right on the left, the left
+-- on the right, none in the middle, where the now pill is alone.
+local function gap(position)
+  return { padding_left = position == "right" and M.gap or 0, padding_right = position == "left" and M.gap or 0 }
+end
+
+-- A pill of one item: the shape and the gap, then props (which name the position).
 function M.pill_item(props)
-  return merge({
-    background = M.pill,
-    padding_left = M.gap,
-    padding_right = M.gap,
-    icon = { padding_left = M.inset, padding_right = 4 },
-    label = { padding_right = M.inset },
-  }, props)
+  return merge(merge({ background = M.pill }, gap(props.position)), props)
+end
+
+-- A pill of several items, added after them. A bracket can't keep a gap (its background takes in
+-- its members' padding), so a spacer of the gap's width follows it, on the side away from the
+-- edge on either side of the bar. Returns both.
+function M.bracket(name, members, position)
+  return sbar.add("bracket", name, members, { background = M.pill }),
+    sbar.add("item", name .. ".gap", { position = position, width = M.gap,
+      icon = { drawing = false }, label = { drawing = false } })
 end
 
 -- Severity, as the portal colors it: love acts now, gold soon, foam is a heads up.

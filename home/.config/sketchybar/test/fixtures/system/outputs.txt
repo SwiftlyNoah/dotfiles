@@ -4,3 +4,4 @@ outputs
 {"name": "Kestrel Desk Speakers", "type": "output", "id": "73", "uid": "FixtureDeskSpeakers"}
 {"name": "Marlow's AirPods Pro", "type": "output", "id": "81", "uid": "0A-11-22-33-44-04:output"}
 {"name": "Studio \"Loft\" Display", "type": "output", "id": "90", "uid": "FixtureLoftDisplay"}
+{"name": "Kestrel \"Den\", left", "type": "output", "id": "95", "uid": "FixtureDenLeft"}

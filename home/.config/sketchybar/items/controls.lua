@@ -22,15 +22,12 @@ local G = {
 }
 local OUTPUTS = 4
 
-local controls = sbar.add("item", "controls", {
+local controls = sbar.add("item", "controls", L.pill_item({
   position = "right",
-  icon = { string = G.tune, color = L.c("iris"), padding_left = 11, padding_right = 11 },
+  icon = { string = G.tune, color = L.c("iris"), padding_right = L.inset },
   label = { drawing = false },
-  background = L.pill,
-  padding_left = L.gap,
-  padding_right = L.gap,
   popup = { align = "right" },
-})
+}))
 
 local function row(name, opts)
   opts.position = "popup." .. controls.name
@@ -39,7 +36,7 @@ local function row(name, opts)
   opts.icon.padding_left = opts.icon.padding_left or 14
   opts.icon.width = opts.icon.width or 30
   opts.label = opts.label or {}
-  opts.label.font = opts.label.font or L.text(13.0, "Regular")
+  opts.label.font = opts.label.font or L.fonts.row
   opts.label.padding_right = opts.label.padding_right or 16
   return sbar.add("item", "controls." .. name, opts)
 end
@@ -47,7 +44,7 @@ end
 -- Sound: a header with the level, the slider, then the outputs.
 local sound = row("sound", {
   icon = { string = G.volume_mid, color = L.c("iris") },
-  label = { string = "Sound", color = L.c("bright"), font = L.text(13.0, "SemiBold") },
+  label = { string = "Sound", color = L.c("bright"), font = L.fonts.head },
 })
 
 local slider = sbar.add("slider", "controls.volume", 220, {
@@ -136,16 +133,16 @@ local function show_outputs()
 end
 P.watch(show_outputs)
 
--- SwitchAudioSource's JSON, one device a line: {"name": "…", "type": "output", …}. The name ends
--- at a quote before the next field or the end, so an escaped quote inside it doesn't cut it short.
+-- SwitchAudioSource's JSON, one device a line: {"name": "…", "type": "output", …}. Escaped quotes
+-- stand aside as \1 while the name is matched, so one inside it doesn't cut it short.
 local function device(line)
-  local name = line:match('"name":%s*"(.-)"%s*[,}]')
-  return name and (name:gsub('\\(.)', '%1'))
+  local name = line:gsub('\\.', function(e) return e == '\\"' and "\1" or e end):match('"name":%s*"([^"]*)"')
+  return name and (name:gsub("\1", '"'):gsub("\\(.)", "%1"))
 end
 
 -- Bluetooth goes off only on a second click within a few seconds: on a desktop with a Bluetooth
 -- mouse, one stray click could leave no way to click it back on.
-local bt_on, armed = nil, false
+local bt_on, armed, arms = nil, false, 0
 local function show_bluetooth()
   local on = bt_on ~= false
   bluetooth:set({
@@ -197,10 +194,12 @@ end)
 
 bluetooth:subscribe("mouse.clicked", function()
   if bt_on ~= false and not armed then
-    armed = true
+    armed, arms = true, arms + 1
+    local mine = arms
     show_bluetooth()
+    -- Only this arming's own delay disarms it, so a fresh one always gets its full 4 seconds.
     sbar.delay(4, function()
-      if armed then
+      if armed and mine == arms then
         armed = false
         show_bluetooth()
       end

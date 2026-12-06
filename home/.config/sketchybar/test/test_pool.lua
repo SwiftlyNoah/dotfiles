@@ -17,7 +17,7 @@ local function color(W, part) return W.items.pool.props[part].color end
 
 local function rows(W)
   local out = {}
-  for i = 1, 7 do
+  for i = 1, 8 do
     local name = "pool.row." .. i
     if W.drawing(name) then out[#out + 1] = W.icon(name) .. ": " .. W.label(name) end
   end
@@ -66,20 +66,23 @@ test("moving, and a full lane that says when it has room again", function()
   eq(color(W, "icon"), L.c("rose"), "full star")
   W.fire("noah_pool", { ACCOUNT = "otter", PCT = "100", MOVED = "0", STATE = "full", RESETS = "" })
   eq(W.label("pool"), "Mine · full", "full with no reset known")
+  W.fire("noah_pool", E.dead)
+  eq(W.label("pool"), "Mine · full", "a dead token")
+  eq(color(W, "icon"), L.c("rose"), "a dead token's star")
+  assert(rows(W):match("5h window: full\n"), rows(W))
 end)
 
-test("LIMITED puts a rose dot by the star, and ALERTS counts in gold", function()
+test("LIMITED, any lane's, leaves the star to my lane's fill; ALERTS count in gold as the pool's", function()
   local W = load()
   W.fire("noah_pool", E.limited)
-  eq(W.icon("pool"), L.glyph.star .. "•", "dot")
-  eq(color(W, "icon"), L.c("rose"), "star while a lane is limited")
-  eq(W.label("pool"), "wren · 48% of 5h, 2 alerts", "label")
+  eq(W.icon("pool"), L.glyph.star, "no mark of another lane's limit on the star")
+  eq(color(W, "icon"), L.c("foam"), "the star says how full my lane is, 48%")
+  eq(W.label("pool"), "wren · 48% of 5h, 2 pool alerts", "label")
   eq(color(W, "label"), L.c("gold"), "alerts are gold")
   W.fire("noah_pool", E.mine)
-  eq(W.icon("pool"), L.glyph.star, "the dot goes with the limit")
   eq(W.label("pool"), "Mine · 37% of 5h", "no alerts")
   W.fire("noah_pool", { ACCOUNT = "otter", PCT = "37", MOVED = "0", STATE = "normal", ALERTS = "1", LIMITED = "0" })
-  eq(W.label("pool"), "Mine · 37% of 5h, 1 alert", "one alert")
+  eq(W.label("pool"), "Mine · 37% of 5h, 1 pool alert", "one alert")
 end)
 
 test("fields an older Noah's Pool leaves out are unknown and show nothing", function()
@@ -91,8 +94,8 @@ test("fields an older Noah's Pool leaves out are unknown and show nothing", func
   assert(not popup:match("Alerts") and not popup:match("Limits"), popup)
   W.fire("noah_pool", E.unread)
   eq(W.label("pool"), "Mine · ?", "a lane not read yet")
-  eq(color(W, "icon"), L.c("muted"), "star not read yet")
-  eq(color(W, "label"), L.c("muted"), "label not read yet")
+  eq(color(W, "icon"), L.c("subtle"), "star not read yet")
+  eq(color(W, "label"), L.c("subtle"), "label not read yet")
   assert(rows(W):match("5h window: Not read yet"), rows(W))
   W.fire("noah_pool", {})
   eq(W.label("pool"), "Mine · ?", "an empty event")
@@ -106,12 +109,28 @@ test("the popup says the same event in words", function()
   eq(W.items.pool.props.popup.drawing, true, "opens on hover")
   eq(rows(W), table.concat({
     "Lane: wren", "5h window: 62% used, resets 3:30 PM", "Sessions: 4 live, 1 waiting for me", "Alerts: None",
-    "Limits: No lane is limited", ": Click for every lane",
+    "Limits: No lane in the pool is limited", ": Click for every lane",
   }, "\n"), "rows")
   W.fire("noah_pool", E.limited)
-  assert(rows(W):match("Alerts: 2 alerts in Noah's Pool\nLimits: A lane in the pool is limited"), rows(W))
+  assert(rows(W):match("Alerts: 2 alerts in Noah's Pool\nLimits: Some lane in the pool is limited, maybe not mine"),
+    rows(W))
+  eq(W.items["pool.row.5"].props.label.color, L.c("gold"), "a limit is gold in the popup")
   W.fire("noah_pool", E.winding)
   assert(rows(W):match("Now: Winding down"), rows(W))
+end)
+
+test("the popup has a row for everything at once: old, winding down, every field, and the hint", function()
+  local W = load()
+  W.fire("noah_pool", { ACCOUNT = "wren", PCT = "91", MOVED = "1", STATE = "winding_down", SESSIONS = "4",
+    NEEDS = "2", RESETS = "1770755400", ALERTS = "3", LIMITED = "1" })
+  W.advance(1200)
+  W.fire("mouse.entered", nil, "pool")
+  eq(rows(W), table.concat({
+    "Last heard: 2:30 PM", "Lane: wren", "5h window: 91% used, resets 3:30 PM",
+    "Now: Winding down: sessions leave after their turn", "Sessions: 4 live, 2 waiting for me",
+    "Alerts: 3 alerts in Noah's Pool", "Limits: Some lane in the pool is limited, maybe not mine",
+    ": Click for every lane",
+  }, "\n"), "rows")
 end)
 
 test("private mode keeps every account name off the pill and its popup", function()
@@ -141,7 +160,9 @@ test("private mode keeps every account name off the pill and its popup", functio
   assert(rows(W):match("Lane: Teammate"), rows(W))
   W.fire("noah_privacy", { ON = "0" })
   assert(rows(W):match("Lane: wren"), rows(W))
-  eq(W.label("pool"):match("otter"), nil, "my own account's name never shows")
+  W.fire("noah_pool", E.mine)
+  eq(W.label("pool"), "Mine · 37% of 5h", "my own lane, by no name even while nothing is private")
+  eq(rows(W):match("otter"), nil, "nor in the popup")
 end)
 
 test("hovering runs nothing, a click opens Noah's Pool's panel, and claude-pool never runs", function()
@@ -185,9 +206,9 @@ test("while Noah's Pool is quiet the bar asks every 5 minutes, then shows what i
   W.advance(599)
   eq(color(W, "label"), L.c("text"), "fresh for 10 minutes")
   W.advance(301)
-  eq(color(W, "label"), L.c("muted"), "old after 10 minutes without an answer")
-  eq(color(W, "icon"), L.c("muted"), "old star")
-  assert(rows(W):match("^Heard: Last at 3:30 PM"), rows(W))
+  eq(color(W, "label"), L.c("subtle"), "old after 10 minutes without an answer")
+  eq(color(W, "icon"), L.c("subtle"), "old star")
+  assert(rows(W):match("^Last heard: 3:30 PM"), rows(W))
 end)
 
 test("an app that answers is asked at most once in 5 minutes, and one that talks is never asked", function()

@@ -4,7 +4,9 @@
 # and writes what it drew to a folder: bar.json and items.json (`--query` of the bar and of every
 # item, for render.swift), side-effects.log (what it would have run outside itself), and its logs.
 #
-#   test/bar.sh [<out folder>] [--private]
+#   test/bar.sh [<out folder>] [--private] [--popup=<item>]...
+#
+# --popup opens that item's popup before the dump, for `render.swift <out> <png> <item>`.
 #
 # The test bar has a name of its own (SketchyBar's mach port follows its name), so it only ever
 # talks to itself; BAR_TEST=1 logs every hs, open and SketchyBar command instead of running it,
@@ -15,9 +17,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 config=$(dirname "$here")
 out=
 private=0
+popups=
 for a in "$@"; do
   case $a in
     --private) private=1 ;;
+    --popup=*) popups="$popups ${a#--popup=}" ;;
     *) out=$a ;;
   esac
 done
@@ -71,6 +75,8 @@ bar --trigger noah_moon STATE=tinted COLOR=#c4a7e7
 bar --trigger noah_pool ACCOUNT=login PCT=37 MOVED=0 STATE=ok SESSIONS=3 NEEDS=0 RESETS=
 bar --trigger front_app_switched INFO=Finder
 sleep 2 # for the jq runs that fill the pills
+for p in $popups; do bar --set "$p" popup.drawing=on; done
+[ -z "$popups" ] || sleep 1
 
 bar --query bar > "$out/bar.json"
 jq -r '.items[]' "$out/bar.json" | while read -r item; do bar --query "$item"; done > "$out/items.raw"

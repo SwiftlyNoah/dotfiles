@@ -142,11 +142,20 @@ function S.load(opts)
     end
   end
 
+  -- Whether an item hears an event: SketchyBar passes only `forced` to an item whose updates are
+  -- off, or that is hidden while they are when_shown (the bar's default).
+  local function hears(item, event)
+    local updates = item.props.updates
+    if updates == nil then updates = W.default.updates end
+    if event == "forced" or updates == nil or updates == true or updates == "on" then return true end
+    return updates == "when_shown" and W.drawing(item.name)
+  end
+
   -- Sends an event to every item that listens (or only to the one named), as SketchyBar does.
   function W.fire(event, vars, only)
     for _, name in ipairs(W.order) do
       local item = W.items[name]
-      if item and (not only or only == name) then
+      if item and (not only or only == name) and hears(item, event) then
         for _, fn in ipairs(item.subs[event] or {}) do
           fn(merge({ NAME = name, SENDER = event }, vars or {}))
         end

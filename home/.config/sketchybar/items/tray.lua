@@ -18,17 +18,13 @@ local G = {
 }
 
 local function pill(name, icon, color, click)
-  return sbar.add("item", "tray." .. name, {
+  return sbar.add("item", "tray." .. name, L.pill_item({
     position = "right",
     drawing = false,
     updates = true,
-    icon = { string = icon, color = L.c(color), padding_left = L.inset, padding_right = 4 },
-    label = { font = L.text(12.5, "Medium"), color = L.c("text"), padding_right = L.inset },
-    background = L.pill,
-    padding_left = L.gap,
-    padding_right = L.gap,
+    icon = { string = icon, color = L.c(color) },
     click_script = click,
-  })
+  }))
 end
 
 -- Shows a pill with text, or with its icon alone and centered when the text is empty.
@@ -36,14 +32,14 @@ local function say(item, text, props)
   props = props or {}
   props.drawing = true
   props.icon = props.icon or {}
-  props.icon.padding_right = text ~= "" and 4 or L.inset
+  props.icon.padding_right = text ~= "" and L.join or L.inset
   props.label = { drawing = text ~= "", string = text }
   item:set(props)
 end
 
 -- Headphones: the models named here, else any connected device that says it's audio. They
 -- change a few times a day, so a look every 2 minutes is the backstop; a wake looks at once, and
--- a new output (SketchyBar sends volume_change when the output device changes) or a switch in
+-- a volume_change (which a new output often brings, when its level differs) or a switch in
 -- Controls (noah_controls) looks 2 seconds later, once for a burst of them.
 local MODELS = [[
   def model:
@@ -65,7 +61,7 @@ local heard = { power = nil, names = "" }
 -- A device's own name can be a person's ("Wren's Beats"), so private mode says only what it is.
 local function show_headphones()
   if heard.power == "0" then
-    say(headphones, "", { icon = { string = G.bluetooth_off, color = L.c("muted") } })
+    say(headphones, "", { icon = { string = G.bluetooth_off, color = L.c("subtle") } })
   elseif heard.names ~= "" then
     say(headphones, P.text(heard.names, "Headphones"), { icon = { string = G.headphones, color = L.c("foam") } })
   else

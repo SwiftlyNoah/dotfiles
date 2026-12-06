@@ -51,8 +51,12 @@ local icon_for = {
 -- What the pill says while private, for the kinds worth naming; anything else is just now or next.
 local PRIVATE_NOW = { class = "In class", section = "In class", exam = "In an exam" }
 local PRIVATE_NEXT = { class = "Next class", section = "Next class", exam = "Next exam" }
--- How much of an exam's title fits beside its countdown: noah-os starts it with the course code.
-local EXAM_TITLE = 18
+-- How much of an exam's title fits beside its countdown. noah-os starts it with the course code
+-- (two words, like OCEAN 205), and beside a notch only that fits.
+local function exam_title(s)
+  if U.notch then s = s:match("^%S+%s+%S+") or s end
+  return U.cut(s, U.notch and 13 or 18)
+end
 -- What the portal calls each severity.
 local SEVERITY = { high = "act now", medium = "soon", low = "heads up" }
 
@@ -63,26 +67,28 @@ local function pill_part(name, props)
   return sbar.add("item", name, props)
 end
 
+-- Each part's label ends L.inset from what follows, the next part or the pill's end, so the
+-- parts sit apart as groups whichever of them draw. Only the title is closer to its time.
 local now = pill_part("now", {
   update_freq = 30,
-  icon = { string = L.glyph.next, color = L.c("foam"), padding_left = 12, padding_right = 6 },
-  label = { font = L.text(13.0, "Medium"), color = L.c("bright"), padding_right = 4 },
+  icon = { string = L.glyph.next, color = L.c("foam") },
+  label = { color = L.c("bright") },
   popup = { align = "center" },
 })
 
 local when = pill_part("now.when", {
   icon = { drawing = false },
-  label = { font = L.text(13.0, "Regular"), color = L.c("subtle"), padding_left = 2, padding_right = 12 },
+  label = { color = L.c("subtle") },
 })
 
 local exam = pill_part("now.exam", {
-  icon = { string = EXAM, color = L.c("gold"), padding_left = 4, padding_right = 5 },
-  label = { font = L.text(12.5, "SemiBold"), color = L.c("gold"), padding_left = 0, padding_right = 12 },
+  icon = { string = EXAM, color = L.c("gold"), padding_left = L.join },
+  label = { font = L.fonts.strong, color = L.c("gold") },
 })
 
 local concern = pill_part("now.concern", {
-  icon = { string = L.glyph.alert, color = L.c("love"), padding_left = 4, padding_right = 4 },
-  label = { font = L.text(12.5, "SemiBold"), color = L.c("love"), padding_left = 0, padding_right = 12 },
+  icon = { string = L.glyph.alert, color = L.c("love"), padding_left = L.join },
+  label = { font = L.fonts.strong, color = L.c("love") },
 })
 
 sbar.add("bracket", "now.pill", { now.name, when.name, exam.name, concern.name }, { background = L.pill })
@@ -92,8 +98,8 @@ for i = 1, ROWS do
   rows[i] = sbar.add("item", "now.row." .. i, {
     position = "popup." .. now.name,
     drawing = false,
-    icon = { font = L.text(12.5, "Regular"), color = L.c("subtle"), width = 92, padding_left = 14, padding_right = 6 },
-    label = { font = L.text(13.0, "Regular"), color = L.c("text"), padding_right = 16, max_chars = 64 },
+    icon = { font = L.fonts.key, color = L.c("subtle"), width = 100, padding_left = 14 },
+    label = { font = L.fonts.row, color = L.c("text"), padding_right = 16, max_chars = 64 },
     background = { height = 26 },
   })
 end
@@ -169,8 +175,8 @@ end
 local function render()
   if state.broken then
     hide_all()
-    now:set({ drawing = true, icon = { string = L.glyph.alert, color = L.c("muted") },
-              label = { string = "Can't read today.json", color = L.c("subtle") } })
+    now:set({ drawing = true, icon = { string = L.glyph.alert, color = L.c("subtle") },
+              label = { string = "Can't read today.json", color = L.c("subtle"), padding_right = L.inset } })
     return
   end
   if not state.loaded then return hide_all() end
@@ -203,16 +209,16 @@ local function render()
       or (today and "at " or "") .. on_day(next_.start, t)
     if next_.kind == "deadline" then sub = "due " .. on_day(next_.start, t) end
   else
-    icon, color, title, sub = L.glyph.moon, L.c("muted"), "Done for today", ""
+    icon, color, title, sub = L.glyph.moon, L.c("subtle"), "Done for today", ""
   end
   if stale_age then sub = (sub == "" and "" or sub .. " · ") .. "stale " .. U.ago(stale_age) end
   -- Private mode shows on the pill itself: its icon becomes a closed eye.
-  if private then icon, color = L.glyph.hidden, L.c("muted") end
-  -- Stale, the whole pill goes muted.
-  local function tone(c) return stale_age and L.c("muted") or c end
+  if private then icon, color = L.glyph.hidden, L.c("iris") end
+  -- Stale, the pill goes quiet but for its time, which says how old in gold.
+  local function tone(c) return stale_age and L.c("subtle") or c end
   now:set({ drawing = true, icon = { string = icon, color = tone(color) },
-            label = { string = title, color = stale_age and L.c("subtle") or L.c("bright") } })
-  when:set({ drawing = sub ~= "", label = { string = sub, color = tone(L.c("subtle")) } })
+            label = { string = title, color = tone(L.c("bright")), padding_right = sub ~= "" and L.join or L.inset } })
+  when:set({ drawing = sub ~= "", label = { string = sub, color = stale_age and L.c("gold") or L.c("subtle") } })
 
   -- The nearest exam within a week (state.exams is in due order), named by its title only while
   -- not private.
@@ -224,7 +230,7 @@ local function render()
   exam:set(soonest and {
     drawing = true,
     icon = { color = tone(L.c("gold")) },
-    label = { string = ((not private and soonest.title ~= "") and U.cut(soonest.title, EXAM_TITLE) or "exam")
+    label = { string = ((not private and soonest.title ~= "") and exam_title(soonest.title) or "exam")
       .. " " .. exam_when(soonest_d), color = tone(L.c("gold")) },
   } or { drawing = false })
 
@@ -271,7 +277,7 @@ local function render()
   if #lines > ROWS then
     local more = #lines - ROWS + 1
     for i = #lines, ROWS, -1 do lines[i] = nil end
-    add("", "+" .. more .. " more", L.c("subtle"))
+    add("", "+" .. more .. " more in the portal", L.c("subtle"))
   end
   show_rows(lines)
 end
