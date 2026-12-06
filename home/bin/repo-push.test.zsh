@@ -109,6 +109,8 @@ commits $HOME/coding/declined 1
 print -l '#!/bin/sh' 'echo "protected branch hook declined" >&2' 'exit 1' >$github/declined.git/hooks/pre-receive
 chmod +x $github/declined.git/hooks/pre-receive
 repo coding/elsewhere https://github.com/someone-else/elsewhere.git
+remote mirrored; repo coding/mirrored https://github.com/SwiftlyNoah/mirrored.git # pushes go elsewhere
+git -C $HOME/coding/mirrored remote set-url --push origin https://github.com/someone-else/mirrored.git
 repo coding/local-only
 git init -q -b trunk $HOME/coding/no-main; commits $HOME/coding/no-main 1
 git -C $HOME/coding/no-main remote add origin https://github.com/SwiftlyNoah/no-main.git
@@ -169,13 +171,14 @@ check "GitHub without a main: has the repo's" '[[ $(github_main fresh) == $(main
 has "a protected main is skipped" 'skip    ~/github/SwiftlyNoah/guarded  guarded takes pull requests only (repoPush.skip)'
 has "a rejected push" 'FAIL    ~/coding/declined  GitHub rejected the push (pre-receive hook declined)'
 has "another owner's repo is skipped" 'skip    ~/coding/elsewhere  origin is not github.com/SwiftlyNoah'
+has "a push URL elsewhere is skipped" 'skip    ~/coding/mirrored  origin pushes somewhere other than its URL'
 has "a repo with no origin is skipped" 'skip    ~/coding/local-only  no origin'
 has "a repo with no main is skipped" 'skip    ~/coding/no-main  no main branch'
 has "~/me: a GitHub remote is a failure" \
   'FAIL    ~/me/secret  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
 has "~/me: counted, never pushed" 'never   ~/me  2 repos, checked for GitHub remotes only'
 check "~/me: a link to it from ~/coding is ~/me too" '[[ $out != *secret-link* ]]'
-unchanged behind diverged guarded declined secret
+unchanged behind diverged guarded declined mirrored secret
 check "the run exits 1" '(( run_status == 1 ))'
 check "job health: the failures by name" \
   'jq -e ".label == \"repo-push\" and .ok == false and .every_minutes == 1440
