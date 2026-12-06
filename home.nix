@@ -468,6 +468,15 @@ in
               Minute = 0;
             };
           };
+          # Nightly: main, and the annotated tags on it, of every repo here whose main is
+          # ahead of its GitHub repo (`repoPush` in local/config.json).
+          repo-push = {
+            args = [ ];
+            at = {
+              Hour = 3;
+              Minute = 0;
+            };
+          };
         }
         # Always: each shared browser's Chrome, restarted whenever it exits. main's job keeps
         # the unsuffixed name it had before there were others (home/lib/agent-browser.zsh).

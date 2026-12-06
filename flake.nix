@@ -144,11 +144,13 @@
             '';
 
         # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh).
-        # Each stubs the tools it calls and writes only to temp folders.
+        # Each stubs the tools it calls (repo-push's pushes to bare repos it makes) and writes
+        # only to temp folders.
         tests =
           pkgs.runCommand "tests"
             {
               nativeBuildInputs = with pkgs; [
+                git
                 jq
                 zsh
               ];

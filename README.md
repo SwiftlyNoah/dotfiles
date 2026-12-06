@@ -218,7 +218,9 @@ fine way to start.
   are mine), the dates `mac-update` leaves
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
-  expected to be used again (`archive`), and the folders whose data must never leave this Mac,
+  expected to be used again (`archive`), the repos `repo-push` keeps pushed (`repoPush`: the
+  GitHub `owner` whose repos it pushes, the repo names to `skip` because their main takes pull
+  requests only, and `repos` outside `~/coding` and `~/github`), and the folders whose data must never leave this Mac,
   where `claude-deepseek` refuses to start (`privateFolders`), and the folders Finder's sidebar
   lists under Favorites, in order (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
   the theme (`theme`: Lilac Moon is mine, so another account names another palette in
@@ -293,6 +295,17 @@ It also brings each of your `copies` up to date whenever its external disk is co
 deleting nothing on either side, and moves Claude Code transcripts idle for two weeks to your
 `archive` disk (under `Claude transcripts`), from where moving one back restores it.
 
+## Repos on GitHub
+
+Every night `repo-push` keeps GitHub as up to date as this Mac: in each repo in `~/coding`
+and `~/github` (two levels down) whose origin is one of your GitHub repos (`repoPush.owner`),
+it fetches GitHub's main and, where the local main is ahead, pushes main and the annotated
+tags on it. It never forces, never pushes another branch or uncommitted work, and never
+creates a remote. A main that has diverged from GitHub's is a failure, left for you to sort
+out, and repos named in `repoPush.skip` (main by pull request only) are left alone. Nothing in
+`~/me` is pushed, and a repo there with a GitHub remote is a failure. `repo-push --dry-run`
+shows what it would push.
+
 ## Security
 
 My Mac does company work, so it gets the device rules a security review expects from any
@@ -318,7 +331,7 @@ The last line is made to be pasted as evidence. It runs every night, and stays q
 something fails. Notifications fail too when macOS has muted terminal-notifier, since every
 job here alerts through it.
 
-Every scheduled job (`mac-check`, `mac-tidy`, `mac-update`, `agent-browser-doctor`) also
+Every scheduled job (`mac-check`, `mac-tidy`, `mac-update`, `repo-push`, `agent-browser-doctor`) also
 leaves its last result in `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`):
 whether it passed, a one-line summary, since when it has been failing, and how often it
 runs, so anything watching the Mac can tell a failing job, or one that stopped, without
@@ -502,7 +515,7 @@ home/
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
   bin/                    mac-check, mac-update, github-setup, claude-setup, mac-system-owner,
                           agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
-                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace
+                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, repo-push
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
   lib/local-config.zsh    reads your own settings
   lib/job-health.zsh      each scheduled job's last result, in ~/.local/state/job-health
