@@ -342,8 +342,11 @@ stay). `mac-slop --fix` then does only what the page marks `--fix`: each cache c
 own tool, Claude Code versions beyond the newest two, finished jobs' temp folders, old
 DerivedData, unavailable simulators, expired `once` jobs, clean merged worktrees and branches
 idle for two weeks, and `node_modules` in projects idle for two months. It never acts in
-`~/coding/.swarm`, `~/coding/.worktrees`, `~/me`, Appier's repos or the live checkouts, nor on
-anything unmerged, uncommitted, open in a process or named by a launch agent.
+`~/coding/.swarm` (or any `~/coding/.swarm*`), `~/coding/.worktrees`, `~/me`, Appier's repos or
+the live checkouts, nor on anything unmerged, uncommitted, open in a process or named by a
+launch agent. When `lsof` or `plutil` can't say what is open or what launch agents name, it
+touches no file or folder, and the run fails in job health and exits 1, as it does when a fix
+fails.
 
 A daily job, `mac-disk --sample`, records where the rest goes: the free space on `/`, the size
 of `~/.claude/projects`, each folder in `~/coding` and `~/.local/state`, the caches, `~/me`
