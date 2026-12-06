@@ -276,14 +276,23 @@ test("the Spaces pill draws only while there are two Spaces or more", function()
   for _, name in ipairs({ "space.1", "spaces", "spaces.end", "spaces.gap" }) do
     assert(not W.drawing(name), name .. " draws with one Space")
   end
+  -- A second Space, switched to while the pill is hidden: its chip is lit when the pill comes back.
   space(2, 2)
+  W.fire("space_change", { SELECTED = "false" }, "space.1")
+  W.fire("space_change", { SELECTED = "true" }, "space.2")
   W.fire("space_change", nil, "spaces.end")
   for _, name in ipairs({ "space.1", "space.2", "spaces", "spaces.end", "spaces.gap" }) do
     assert(W.drawing(name), name .. " hidden with two Spaces")
   end
+  local L = package.loaded.lilac
+  eq(W.items["space.2"].props.label.color, L.c("base"), "the Space in front")
+  eq(W.items["space.1"].props.label.color, L.c("subtle"), "the Space behind")
   space(2, 1 << 30)
   W.fire("display_change", nil, "spaces.end")
   assert(not W.drawing("spaces"), "one Space again")
+  space(2, 2)
+  W.fire("space_change", nil, "spaces.end")
+  assert(W.drawing("spaces"), "back to two Spaces")
 end)
 
 S.done()

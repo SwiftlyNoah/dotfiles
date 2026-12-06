@@ -16,6 +16,9 @@ for i = 1, 10 do
   local space = sbar.add("space", "space." .. i, {
     position = "left",
     space = i,
+    -- The chips and spaces.end hear events while hidden, so the pill comes back with a second
+    -- Space and its chip already lit.
+    updates = true,
     icon = { drawing = false },
     label = {
       string = tostring(i),
@@ -42,8 +45,8 @@ for i = 1, 10 do
   chips[i], names[i] = space, space.name
 end
 
-local last = sbar.add("item", "spaces.end", { position = "left", width = L.join / 2, icon = { drawing = false },
-  label = { drawing = false } })
+local last = sbar.add("item", "spaces.end", { position = "left", width = L.join / 2, updates = true,
+  icon = { drawing = false }, label = { drawing = false } })
 names[#names + 1] = last.name
 local pill, gap = L.bracket("spaces", names, "left")
 
