@@ -10,7 +10,9 @@
 //
 // Hammerspoon's watchdog (home/.hammerspoon/init.lua) is the other half: it reloads a SketchyBar
 // that runs and answers but lost its windows, and leaves a stopped one alone. This guard owns
-// the rest: not running, not answering, half loaded, and the Lua loop dead.
+// the rest: not running, not answering, half loaded, and the Lua loop dead. Each holds off for
+// a minute after the other brings the bar back, so they never both restart it in the same
+// minute: the watchdog reads this guard's restarts, and this guard reads the watchdog's reloads.
 import CoreGraphics
 import Foundation
 
@@ -27,6 +29,8 @@ struct BarWorld {
   var log: @MainActor (String) -> Void
   /// A copy of the last hour's restarts, read at launch.
   var limits: URL
+  /// Hammerspoon's watchdog's reloads, {"reloads": [Unix times]}, read before each restart.
+  var watchdog: URL
 }
 
 @MainActor
@@ -138,6 +142,10 @@ final class BarGuard {
       world.log("bar: \(miss), but SketchyBar was restarted less than a minute ago; holding off")
       return
     }
+    if let reload = lastReload(), (0..<60).contains(now.timeIntervalSince(reload)) {
+      world.log("bar: \(miss), but Hammerspoon reloaded SketchyBar less than a minute ago; holding off")
+      return
+    }
     if limits.restarts.count >= 5 {
       guard limits.gaveUp == nil else { return }
       limits.gaveUp = now
@@ -161,6 +169,15 @@ final class BarGuard {
     }
     world.log("bar: launchctl kickstart \(job) failed (\(why))")
     world.notify("The bar didn't restart", "It stopped working and launchctl couldn't restart it. Why is in ~/Library/Logs/noahs-mac.log.")
+  }
+
+  /// When Hammerspoon's watchdog last reloaded SketchyBar, or nil when its file is missing or
+  /// doesn't read, which holds nothing off.
+  private func lastReload() -> Date? {
+    struct Reloads: Decodable { var reloads: [Double] }
+    guard let data = try? Data(contentsOf: world.watchdog),
+          let latest = (try? JSONDecoder().decode(Reloads.self, from: data))?.reloads.max() else { return nil }
+    return Date(timeIntervalSince1970: latest)
   }
 
   private static func load(_ world: BarWorld) -> Limits {
@@ -192,7 +209,8 @@ extension BarWorld {
       notify: notify,
       log: logLine,
       limits: FileManager.default.homeDirectoryForCurrentUser
-        .appending(path: "Library/Application Support/Noah's Mac/bar-guard.json")
+        .appending(path: "Library/Application Support/Noah's Mac/bar-guard.json"),
+      watchdog: FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/state/bar-watchdog.json")
     )
   }
 

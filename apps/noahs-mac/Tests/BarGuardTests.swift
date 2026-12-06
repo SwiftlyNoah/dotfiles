@@ -27,9 +27,20 @@ final class FakeBar {
   var hold = false
   var held: CheckedContinuation<Void, Never>?
   let limits: URL
+  /// Hammerspoon's watchdog's reloads; nothing there unless a test writes it.
+  let watchdog: URL
   private var tick = 0
 
-  init(limits: URL) { self.limits = limits }
+  init(limits: URL) {
+    self.limits = limits
+    watchdog = limits.deletingPathExtension().appendingPathExtension("watchdog.json")
+  }
+
+  /// Hammerspoon's watchdog's file as it writes it, with reloads `ago` seconds before now.
+  func reloaded(_ ago: TimeInterval...) throws {
+    let times = ago.map { Int(now.timeIntervalSince1970 - $0) }
+    try Data("{\n  \"reloads\": \(times)\n}\n".utf8).write(to: watchdog)
+  }
 
   var world: BarWorld {
     BarWorld(
@@ -42,7 +53,8 @@ final class FakeBar {
         self.messages.append(message)
       },
       log: { [unowned self] in self.logs.append($0) },
-      limits: limits
+      limits: limits,
+      watchdog: watchdog
     )
   }
 
@@ -190,6 +202,39 @@ extension Tester {
       equal(f.notes.filter { $0 == "The bar is still down" }.count, 2)
       expect(f.logs.contains { $0.contains("less than a minute ago; holding off") }, "the minute's hold is logged")
       expect(f.logs.contains { $0.contains("after 5 restarts this hour") }, "giving up is logged")
+    }
+
+    await test("a restart waits until a minute after Hammerspoon's watchdog last reloaded the bar") {
+      let f = fake()
+      let g = f.makeGuard()
+      let start = f.now
+      try f.reloaded(3000, 20)
+      f.bar = .stopped
+      await f.check(g, 3) // the third miss comes 50 s after the reload
+      equal(f.kickstarts, [])
+      equal(f.shown, [true])
+      expect(f.logs.contains { $0.contains("Hammerspoon reloaded SketchyBar less than a minute ago; holding off") }, "the hold is logged: \(f.logs)")
+      await f.check(g, 3)
+      equal(f.kickstarts, [start + 75])
+    }
+
+    await test("a watchdog file that is missing, doesn't read, or holds no reload in the last minute holds nothing off") {
+      let cases: [(String, @MainActor (FakeBar) throws -> Void)] = [
+        ("missing", { _ in }),
+        ("not JSON", { try Data("not json".utf8).write(to: $0.watchdog) }),
+        ("no list", { try Data("{\"reloads\": {}}".utf8).write(to: $0.watchdog) }),
+        ("a folder", { try FileManager.default.createDirectory(at: $0.watchdog, withIntermediateDirectories: true) }),
+        ("two minutes old", { try $0.reloaded(120) }),
+        ("from the future", { try $0.reloaded(-120) }),
+      ]
+      for (name, setUp) in cases {
+        let f = fake()
+        try setUp(f)
+        let g = f.makeGuard()
+        f.bar = .stopped
+        await f.check(g, 3)
+        expect(f.kickstarts.count == 1, "\(name): restarted on the third miss, saw \(f.kickstarts.count)")
+      }
     }
 
     await test("the restart limits outlive a restart of the app") {
