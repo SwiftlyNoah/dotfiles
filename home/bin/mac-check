@@ -1,13 +1,16 @@
 #!/bin/zsh
 # Checks this Mac against the device rules a security review sets for every laptop that
 # touches company data (FileVault, a screen lock within 5 minutes, automatic updates, a
-# firewall), plus backups, disk space, Touch ID for sudo and commit signing.
+# firewall), plus backups, disk space, Touch ID for sudo, commit signing, and notifications.
 #
 # Prints one line per check, then a summary line to paste as evidence. With --notify (the
-# nightly launchd job in home.nix) it also posts a notification when anything fails.
+# nightly launchd job in home.nix) it also posts a notification when anything fails. Every
+# run leaves its result in job health (home/lib/job-health.zsh).
 emulate -L zsh
 setopt no_unset pipe_fail
 export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+source "${0:A:h:h}/lib/job-health.zsh"
+job_health_start mac-check 1440 "$HOME/Library/Logs/mac-check.log" # nightly at 21:00 (home.nix)
 
 readonly MAX_LOCK_MINUTES=5
 readonly MAX_BACKUP_AGE_DAYS=3
@@ -97,12 +100,40 @@ chrome_ok=$(profiles list 2>/dev/null | grep -q "profileIdentifier: local.dotfil
 check "Chrome extensions" $chrome_ok \
   "$( (( chrome_ok )) && echo "profile installed" || echo "profile not installed (open ~/.dotfiles/home/chrome/extensions.mobileconfig, then System Settings > General > Device Management)")"
 
+# Notifications: the jobs here alert through terminal-notifier, so when macOS mutes it, every
+# other FAIL goes unheard. Its -diagnose reads the permission without posting anything.
+typeset -A notify
+notify_ok=0
+if ! command -v terminal-notifier >/dev/null; then
+  notifications="terminal-notifier is not installed, so nothing can alert"
+else
+  for line in ${(f)"$(terminal-notifier -diagnose 2>&1)"}; do
+    [[ $line =~ '^  (authorization|alerts|alert style) +(.+)$' ]] && notify[$match[1]]=$match[2]
+  done
+  settings="System Settings > Notifications > terminal-notifier"
+  if [[ ${notify[authorization]:-} == "not requested yet" ]]; then
+    notifications="terminal-notifier never asked to notify, so no failure alerts anyone (run terminal-notifier -message test and allow it)"
+  elif [[ ${notify[authorization]:-} != authorized ]]; then
+    notifications="off for terminal-notifier (authorization ${notify[authorization]:-unknown}), so no failure alerts anyone (turn on Allow notifications in $settings)"
+  elif [[ ${notify[alerts]:-} != enabled || ${notify[alert style]:-none} == none ]]; then
+    notifications="terminal-notifier shows nothing on screen (alert style ${notify[alert style]:-none}; pick Banners in $settings)"
+  else
+    notify_ok=1 notifications="terminal-notifier may alert (${notify[alert style]})"
+  fi
+fi
+check "Notifications" $notify_ok $notifications
+
 print -l -- $lines
 total=${#lines}
 passed=$(( total - ${#failed} ))
 summary="mac-check $(date '+%Y-%m-%d %H:%M') on $(scutil --get ComputerName): $passed/$total pass"
 (( ${#failed} )) && summary+=", FAIL: ${(j:, :)failed}"
 print -- "\n$summary"
+if (( ${#failed} )); then
+  job_health_fail "$passed/$total pass, FAIL: ${(j:, :)failed}"
+else
+  job_health_note "$passed/$total pass"
+fi
 
 if [[ ${1:-} == --notify ]] && (( ${#failed} )) && command -v terminal-notifier >/dev/null; then
   terminal-notifier -title "mac-check" -group mac-check \

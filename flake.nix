@@ -10,8 +10,8 @@
     nix-homebrew.url = "github:zhaofengli/nix-homebrew";
     # Homebrew itself. nix-homebrew pins it too but bumps it only now and then, and an old
     # Homebrew can't upgrade formulae that use newer install steps. The daily update
-    # workflow moves this to Homebrew's latest release. (Its store path still says 7.0.4:
-    # nix-homebrew names the build after its own pin, whatever source it gets.)
+    # workflow moves this to Homebrew's latest release. (The store path names nix-homebrew's
+    # own pin, such as brew-7.0.15-patched, whatever source it gets.)
     brew-src = {
       url = "github:Homebrew/brew/7.0.19";
       flake = false;
@@ -140,6 +140,28 @@
               python3 palette.py --check
               # sshd's phone-keys command (configuration.nix, phoneKeys) against forged lines and hostile files.
               python3 -I ssh/test_phone_keys.py
+              touch $out
+            '';
+
+        # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh),
+        # and the guard hook's (home/.claude/hooks/guard.test.mjs); node also lets once.test.zsh
+        # run its guard cross checks. Each stubs the tools it calls and writes only to temp folders.
+        # zsh -f, since nix-darwin's /etc/zshenv would otherwise reset PATH to the Mac's, without node.
+        tests =
+          pkgs.runCommand "tests"
+            {
+              nativeBuildInputs = with pkgs; [
+                jq
+                nodejs
+                zsh
+              ];
+            }
+            ''
+              cd ${./.}
+              for t in home/bin/*.test.zsh home/lib/*.test.zsh; do
+                zsh -f "$t"
+              done
+              node --test home/.claude/hooks/guard.test.mjs
               touch $out
             '';
 

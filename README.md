@@ -138,6 +138,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-check` | my Mac's security checklist (below) |
 | `mac-update` | update everything (below) |
 | `mac-tidy` | clear what builds, browsers and agents left behind (below); `--dry-run` lists it |
+| `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
@@ -247,7 +248,8 @@ nix fmt -- *.nix    # format the Nix files
 ```
 
 `nix flake check` runs gitleaks over the whole repo, shellcheck, nixfmt, deadnix and statix,
-plus syntax checks on the zsh scripts, JSON, TOML and Lua. GitHub Actions runs the same
+syntax checks on the zsh scripts, JSON, TOML and Lua, and the zsh tests
+(`home/bin/*.test.zsh`, `home/lib/*.test.zsh`). GitHub Actions runs the same
 thing, plus a dry-run build of the whole Mac, on every push.
 
 ## Staying up to date
@@ -256,7 +258,8 @@ There are attacks on old software every day, so everything here runs the latest 
 and nothing waits on me remembering to update it.
 
 - **Every morning**, a launchd job upgrades Homebrew formulae and casks, the npm CLIs and
-  uv's Pythons, then sends a notification saying what changed.
+  uv's Pythons, then sends a notification saying what changed. One that fails (a cask that
+  asks for my password) holds back only itself, and the notification names it.
 - **Every day**, a GitHub Action moves `flake.lock` forward (Node, Python and every other
   Nix package) and Homebrew itself to its newest release, builds the whole Mac to prove it
   works, and pushes. The morning job tells me when that's waiting.
@@ -286,11 +289,17 @@ job, `mac-tidy`, removes their leftovers once nothing has a file open in them:
 - Xcode DerivedData for projects not built in a week, Xcode's shared module caches unused
   for a week, and packages `npx` hasn't run in a month;
 - simulators for iOS versions no longer installed, and simulator runtimes no simulator uses
-  (each platform's newest stays).
+  (each platform's newest stays);
+- the logs of the launchd jobs in `home.nix`, once one passes 10 MB: it is gzipped beside
+  itself (`mac-tidy.log.1.gz`, three copies kept) and emptied in place, since launchd keeps it
+  open (`home/lib/log-rotate.zsh`). Other logs in `~/Library/Logs` are left alone.
 
 It also brings each of your `copies` up to date whenever its external disk is connected,
 deleting nothing on either side, and moves Claude Code transcripts idle for two weeks to your
-`archive` disk (under `Claude transcripts`), from where moving one back restores it.
+`archive` disk (under `Claude transcripts`), from where moving one back restores it. macOS
+keeps a launchd job off external disks until the job has the removable volume permission;
+until then each such disk gets one line in the log (`/Volumes/T9 not writable by this job`)
+and the run fails in job health.
 
 ## Security
 
@@ -307,12 +316,21 @@ PASS  Time Machine: last backup 2026-10-26 (0 days ago)
 PASS  Disk space: 75% used
 PASS  Touch ID for sudo: on
 PASS  Commit signing: commit.gpgsign=true, key present
+PASS  Chrome extensions: profile installed
+PASS  Notifications: terminal-notifier may alert (banners)
 
-mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 8/8 pass
+mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 10/10 pass
 ```
 
 The last line is made to be pasted as evidence. It runs every night, and stays quiet unless
-something fails.
+something fails. Notifications fail too when macOS has muted terminal-notifier, since every
+job here alerts through it.
+
+Every scheduled job (`mac-check`, `mac-tidy`, `mac-update`, `agent-browser-doctor`, `once`) also
+leaves its last result in `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`):
+whether it passed, a one-line summary, since when it has been failing, and how often it
+runs, so anything watching the Mac can tell a failing job, or one that stopped, without
+reading logs.
 
 Three of Objective-See's tools watch what the checks can't: LuLu asks before an app
 connects somewhere new, BlockBlock speaks up when something installs itself to run in the
@@ -369,6 +387,8 @@ of that:
   whatever the permission mode: sending or forwarding mail, trashing mail, events or Drive
   files, sharing a Drive file, a force push to main, deleting a repo, `rm -r` on my home
   folder or a folder directly in it, erasing a disk. When I asked for it, that's one click.
+  It refuses a launchd plist pinned to a day, which would fire again every month, or to a
+  month, every year: a recurring job belongs in `home.nix`, a one-shot job goes through `once`.
   `auto-accept.sh` approves tool calls while a session is in accept-edits mode.
   `herdr-cc-resume.sh` makes herdr bring Claude panes back through `cc`. herdr installs its
   own hook beside them (`herdr integration install claude`) and owns that entry in
@@ -474,7 +494,7 @@ Fork it, then:
 ## Map
 
 ```
-flake.nix                 inputs, my user and platform, mkMac, lint check, formatter
+flake.nix                 inputs, my user and platform, mkMac, lint and test checks, formatter
 configuration.nix         nix-darwin: the Mac's own settings, security, firewall, Homebrew, the Dock's apps
 home.nix                  home-manager: your macOS settings, packages, shell, git, live links, launchd jobs
 bootstrap.sh              new Mac to done
@@ -492,9 +512,10 @@ home/
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
   bin/                    mac-check, mac-update, github-setup, claude-setup, mac-system-owner,
                           agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
-                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace
+                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, once
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
   lib/local-config.zsh    reads your own settings
+  lib/job-health.zsh      each scheduled job's last result, in ~/.local/state/job-health
   lib/workspace-author.zsh commits as the person a shared account's workspace names
   lib/agent-browser-mcp/  the browser server's npm pin
 docs/                     forwards the old GitHub Pages link to noahbrauner.com/lilac-moon
