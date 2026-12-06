@@ -43,7 +43,7 @@ local MODELS = [[
   map(model) | unique | join(", ")
 ]]
 local headphones = pill("headphones", G.headphones, "foam",
-  "open 'x-apple.systempreferences:com.apple.BluetoothSettings'")
+  U.cmd("open 'x-apple.systempreferences:com.apple.BluetoothSettings'"))
 headphones:set({ update_freq = 15 })
 headphones:subscribe({ "routine", "forced", "system_woke" }, function()
   sbar.exec("blueutil --power 2>/dev/null; blueutil --connected --format json 2>/dev/null | jq -r "
@@ -71,7 +71,7 @@ vpn:subscribe({ "routine", "forced", "system_woke" }, function()
   end)
 end)
 
-local tailnet = pill("tailnet", G.tailnet, "love", "open -a Tailscale")
+local tailnet = pill("tailnet", G.tailnet, "love", U.cmd("open -a Tailscale"))
 tailnet:set({ update_freq = 60, label = { string = "tailnet off" } })
 tailnet:subscribe({ "routine", "forced", "system_woke" }, function()
   sbar.exec("tailscale status --json 2>/dev/null | jq -r .BackendState", function(out)
@@ -81,8 +81,7 @@ tailnet:subscribe({ "routine", "forced", "system_woke" }, function()
 end)
 
 sbar.add("event", "noah_backup")
-local backup = pill("backup", G.backup, "iris",
-  "/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs -q -c 'BarBackupMenu()'")
+local backup = pill("backup", G.backup, "iris", U.hs("BarBackupMenu()"))
 backup:subscribe("noah_backup", function(env)
   local title = env.TITLE or ""
   backup:set({ drawing = title ~= "", label = { string = (title:gsub("^Backup ?", "")) } })

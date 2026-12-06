@@ -2,6 +2,7 @@
 -- Hammerspoon reads macOS's Focus records and sends `noah_focus`; nothing draws without a Focus.
 -- A click opens Focus settings.
 local L = require("lilac")
+local U = require("util")
 
 sbar.add("event", "noah_focus")
 
@@ -29,7 +30,7 @@ local focus = sbar.add("item", "focus", {
   background = L.pill,
   padding_left = L.gap,
   padding_right = L.gap,
-  click_script = "open 'x-apple.systempreferences:com.apple.Focus-Settings.extension'",
+  click_script = U.cmd("open 'x-apple.systempreferences:com.apple.Focus-Settings.extension'"),
 })
 
 focus:subscribe("noah_focus", function(env)
@@ -45,4 +46,4 @@ focus:subscribe("noah_focus", function(env)
   })
 end)
 
-sbar.exec("/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs -q -c 'BarFocus()' 2>/dev/null")
+sbar.exec(U.hs("BarFocus()"))

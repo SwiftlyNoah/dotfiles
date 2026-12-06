@@ -17,7 +17,7 @@ local alerts = sbar.add("item", "alerts", {
   background = L.pill,
   padding_left = L.gap,
   padding_right = L.gap,
-  click_script = "open -g 'noahsmac://portal'",
+  click_script = U.open("noahsmac://portal"),
   popup = { align = "right" },
 })
 

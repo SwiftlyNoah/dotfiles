@@ -1,4 +1,4 @@
--- Small helpers the items share: time, text and the files the bar reads.
+-- Small helpers the items share: time, text, the files the bar reads, and what it runs.
 local M = {}
 
 local HOME = os.getenv("HOME")
@@ -78,6 +78,84 @@ end
 
 function M.quote(s)
   return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+end
+
+-- Seconds since an ISO time; nil if it isn't one.
+function M.age(s, now)
+  local t = M.iso(s)
+  return t and (now or os.time()) - t
+end
+
+-- Everything the bar does outside itself goes through M.cmd: Hammerspoon, `open`, and the bar's
+-- own CLI. SketchyBar names the bar that runs this config (BAR_NAME), so a test bar
+-- (test/bar.sh) only ever talks to itself, and with BAR_TEST=1 a command is written to
+-- $BAR_TEST_LOG instead of run, so it reaches no app the real bar talks to.
+M.bar = os.getenv("BAR_NAME") or "sketchybar"
+M.test = os.getenv("BAR_TEST") == "1"
+local LOG = os.getenv("BAR_TEST_LOG") or "/dev/stderr"
+local HS = "/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs"
+
+-- A shell command with a side effect, for sbar.exec or a click_script.
+function M.cmd(command)
+  if not M.test then return command end
+  return "printf '%s\\n' " .. M.quote(command) .. " >> " .. M.quote(LOG)
+end
+
+-- Lua run in Hammerspoon.
+function M.hs(lua)
+  return M.cmd(HS .. " -q -c " .. M.quote(lua) .. " 2>/dev/null")
+end
+
+-- A link opened in the background, so the app it wakes doesn't take the focus.
+function M.open(link)
+  return M.cmd("open -g " .. M.quote(link))
+end
+
+-- Runs command now, then again after 5 seconds, 10, 20 and so on up to every 2 minutes, until
+-- heard() says the other side has answered: one lost reply must not leave the bar waiting all day.
+function M.until_heard(command, heard, wait)
+  wait = wait or 5
+  sbar.exec(command, function()
+    sbar.delay(wait, function()
+      if not heard() then M.until_heard(command, heard, math.min(wait * 2, 120)) end
+    end)
+  end)
+end
+
+-- One hover for a pill made of several items: moving from one to the next mustn't close and
+-- reopen the popup, so a leave waits a moment for another to claim the pointer. With pin, a
+-- click keeps it open until a click outside the bar. on_open runs on every enter and click, to
+-- refresh what the popup shows.
+function M.hover(owner, items, opts)
+  opts = opts or {}
+  local refresh = opts.on_open or function() end
+  local inside, pinned = 0, false
+  local function show(on) owner:set({ popup = { drawing = on } }) end
+  local function enter()
+    inside = inside + 1
+    refresh()
+    show(true)
+  end
+  local function leave()
+    inside = math.max(0, inside - 1)
+    sbar.delay(0.12, function()
+      if inside == 0 and not pinned then show(false) end
+    end)
+  end
+  local function click()
+    pinned = not pinned
+    refresh()
+    show(pinned or inside > 0)
+  end
+  for _, item in ipairs(items) do
+    item:subscribe("mouse.entered", enter)
+    item:subscribe("mouse.exited", leave)
+    if opts.pin then item:subscribe("mouse.clicked", click) end
+  end
+  owner:subscribe("mouse.exited.global", function()
+    inside, pinned = 0, false
+    show(false)
+  end)
 end
 
 return M
