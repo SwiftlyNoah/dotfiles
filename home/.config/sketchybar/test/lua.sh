@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Sourced by run.sh and bar.sh: sets $lua to the Lua the bar runs. $LUA wins (the flake check
 # passes Nix's lua5_5); else the one SketchyBar's Nix wrapper puts first on its PATH.
 lua=${LUA:-}
