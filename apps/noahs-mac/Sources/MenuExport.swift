@@ -80,31 +80,36 @@ enum MenuExport {
     var frames: [Frame] = []
   }
 
+  /// The Portal section, then AirDrop and the wallpaper as groups that say what they're doing,
+  /// as the room's Keyboard and Wake-up time do. Their choices open in place, so the popup stays
+  /// shorter than a laptop's screen with any group open.
   static func otherRows(_ o: Others, now: Date, zone: TimeZone = .current) -> [MenuRow] {
     var rows = [MenuRow(kind: "section", text: "Portal"), MenuRow(kind: "info", text: o.portal.summary)]
     rows.append(MenuRow(kind: "item", text: "Open portal", enabled: o.portal.url != nil, link: "noahsmac://portal"))
     rows.append(MenuRow(kind: "item", text: "Copy link", enabled: o.portal.url != nil, link: "noahsmac://copy-link"))
+    rows.append(MenuRow(kind: "separator"))
 
-    rows.append(MenuRow(kind: "section", text: "AirDrop"))
     func airDrop(_ text: String, _ minutes: Int) -> MenuRow {
-      MenuRow(kind: "item", text: text, link: "noahsmac://airdrop?minutes=\(minutes)")
+      MenuRow(kind: "item", text: text, link: "noahsmac://airdrop?minutes=\(minutes)", group: "airdrop")
     }
     if let until = o.airDropUntil {
-      rows.append(MenuRow(kind: "info", text: "On until \(Room.clock(until, now: now, zone: zone))"))
+      rows.append(MenuRow(kind: "group", text: "AirDrop", subtitle: "On until \(Room.clock(until, now: now, zone: zone))", id: "airdrop"))
       rows.append(airDrop("Turn off", 0))
       rows.append(airDrop("Keep on for 30 minutes", 30))
     } else {
-      rows.append(MenuRow(kind: "info", text: o.airDropUp ? "Turning off" : "Off, so calls stay smooth"))
+      rows.append(MenuRow(kind: "group", text: "AirDrop", subtitle: o.airDropUp ? "Turning off" : "Off, so calls stay smooth", id: "airdrop"))
       rows.append(airDrop("Turn on for 10 minutes", 10))
       rows.append(airDrop("Turn on for 30 minutes", 30))
       rows.append(airDrop("Turn on for an hour", 60))
     }
 
-    rows.append(MenuRow(kind: "section", text: "Wallpaper"))
-    rows.append(MenuRow(kind: "item", text: "Follow the sun", checked: o.wallpaper == .sun, link: "noahsmac://wallpaper?frame=sun"))
-    var holding: String?
-    if case .frame(let i) = o.wallpaper, o.frames.indices.contains(i) { holding = o.frames[i].name }
-    rows.append(MenuRow(kind: "group", text: holding.map { "Holding \($0)" } ?? "Hold one time of day", id: "wallpaper"))
+    var showing: String?
+    if o.wallpaper == .sun { showing = "Following the sun" }
+    if case .frame(let i) = o.wallpaper, o.frames.indices.contains(i) { showing = "Holding \(o.frames[i].name)" }
+    rows.append(MenuRow(kind: "group", text: "Wallpaper", subtitle: showing, id: "wallpaper"))
+    rows.append(MenuRow(kind: "item", text: "Follow the sun", checked: o.wallpaper == .sun, link: "noahsmac://wallpaper?frame=sun",
+                        group: "wallpaper"))
+    rows.append(MenuRow(kind: "separator", group: "wallpaper"))
     for (i, frame) in o.frames.enumerated() {
       rows.append(MenuRow(kind: "item", text: frame.name, subtitle: Room.clockWords(frame.time) ?? frame.time,
                           checked: o.wallpaper == .frame(i), link: "noahsmac://wallpaper?frame=\(i)", group: "wallpaper"))
