@@ -8,22 +8,25 @@
 #   mac-backup drill                  prove each target restores: check it, restore a sample, compare
 #   mac-backup restic <target> ...    any restic command on a target: snapshots, restore, mount
 #
-# `backup` in local/config.json, for example:
+# `backup` in local/config.json, shaped like this (the README's Backups section has the full
+# list of secrets to leave out of ~/.config):
 #
 #   "backup": {
 #     "targets": [{ "name": "t9", "repository": "/Volumes/T9/mac-backup/restic" }],
-#     "sources": [{ "path": "~/me" }, { "path": "~/.config", "exclude": ["claude-pool", "*token*"] }],
+#     "sources": [{ "path": "~/me" }, { "path": "~/.config", "exclude": ["claude-pool", "*token*", ...] }],
 #     "bundles": ["~/coding"]
 #   }
 #
 # A target's repository is a folder (on an external disk, say) or anything else restic takes
 # (sftp:, rest:). `init` makes a random password for it and keeps it in the login Keychain
 # (service mac-backup-restic, account the target's name), where restic reads it; it never
-# appears in a command line, a file or a log. Keep a copy in 1Password: without one, a lost
-# Mac means a useless backup. A source's `exclude` patterns match names at any depth inside it.
+# appears in a command line, a file or a log. Keep a copy in 1Password (init prints a command
+# that puts it there without the clipboard): without one, a lost Mac means a useless backup.
+# A source's `exclude` patterns match names at any depth inside it, whatever their case.
 # `bundles` are folders whose git repos with no remote go in as git bundles (every branch and
 # tag, not uncommitted work). Rebuildable folders (node_modules, .venv, caches, build output)
 # stay out everywhere, and ~/medical always. Snapshots kept: 7 daily, 5 weekly, 12 monthly.
+# One run at a time: a second one fails at once, saying so.
 #
 # run and drill leave their result in job health (home/lib/job-health.zsh) as mac-backup and
 # mac-backup-drill. A target that is not mounted or not writable fails with one line saying
@@ -33,6 +36,7 @@ emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload zsh/datetime
 zmodload -F zsh/stat b:zstat
+zmodload -F zsh/system b:zsystem
 path+=(/etc/profiles/per-user/${USER:-}/bin $HOME/.nix-profile/bin /opt/homebrew/bin /usr/bin /bin /usr/sbin /sbin)
 source "${0:A:h:h}/lib/local-config.zsh"
 source "${0:A:h:h}/lib/job-health.zsh"
@@ -46,7 +50,9 @@ readonly security=${MAC_BACKUP_SECURITY:-/usr/bin/security}
 readonly state=${MAC_BACKUP_STATE:-$HOME/.local/state/mac-backup}
 host=$(scutil --get LocalHostName 2>/dev/null) || host=${HOST%%.*}
 typeset -ga scratch
-zshexit() { (( ! $#scratch )) || rm -rf -- $scratch; }
+# Restored folders keep their modes, a read-only one included: make them writable to remove them.
+remove() { chmod -R u+w "$@" 2>/dev/null; rm -rf -- "$@"; } # absolute paths
+zshexit() { (( ! $#scratch )) || remove $scratch; }
 
 say() { print -r -- "$(strftime %H:%M:%S $EPOCHSECONDS) $*"; }
 integer failures=0
@@ -89,25 +95,34 @@ load_config() {
     fi
   done
   (( $#targets )) || { fail "backup.targets is empty"; return 1; }
-  # ~/medical never leaves this Mac, whatever the sources say.
-  excludes=(--exclude-caches --exclude $HOME/medical --exclude ${HOME:A}/medical)
+  # ~/medical never leaves this Mac, whatever the sources say. APFS ignores case, so restic
+  # matches it and each source's excludes the same way (--iexclude).
+  excludes=(--exclude-caches --iexclude $HOME/medical --iexclude ${HOME:A}/medical)
   for value in $REBUILDABLE; excludes+=(--exclude $value)
   local_config '.backup.sources[]? | "S\t\(.path)", ("E\t" + (.exclude // [])[])' |
     while IFS=$'\t' read -r kind value; do
       if [[ $kind == S ]]; then
         src=$(local_path $value)
-        if [[ ${src:A} == ${HOME:A}/medical(|/*) || $src != /* ]]; then
+        if is_medical $src || [[ $src != /* ]]; then
           fail "backup.sources: refusing $value"; src=
         else
           paths+=($src)
         fi
       elif [[ -n $src ]]; then
-        excludes+=(--exclude "$src/**/$value")
+        excludes+=(--iexclude "$src/**/$value")
       fi
     done
-  bundle_roots=(${(f)"$(local_config '.backup.bundles[]?')"})
-  bundle_roots=(${bundle_roots/#\~/$HOME})
+  for value in ${(f)"$(local_config '.backup.bundles[]?')"}; do
+    src=$(local_path $value)
+    if is_medical $src || [[ $src != /* ]]; then
+      fail "backup.bundles: refusing $value"
+    else
+      bundle_roots+=($src)
+    fi
+  done
 }
+# Whether a path is ~/medical or inside it, in any case.
+is_medical() { [[ ${(L)1:A} == ${(L)HOME:A}/medical(|/*) ]]; }
 
 # Whether restic can write to a repository now; REPLY says why not.
 target_ready() { # repository
@@ -209,16 +224,24 @@ cmd_init() {
       restic_trouble $st $repo; fail "$name: $REPLY"
     fi
   done
-  print -r -- "Keep a copy of each password in 1Password: security find-generic-password -a <target> -s $SERVICE -w | pbcopy"
+  # Straight from the Keychain into 1Password, through pipes: the password never reaches the
+  # clipboard (and so Maccy's history or another device) or a command line.
+  print -r -- "Keep a copy of each password in 1Password, or a lost Mac means a backup no one can open:"
+  for name repo in $targets; do
+    print -r -- "  security find-generic-password -a $name -s $SERVICE -w | jq -R '{title: \"mac-backup $name (restic)\"," \
+      "category: \"PASSWORD\", fields: [{id: \"password\", type: \"CONCEALED\", purpose: \"PASSWORD\"," \
+      "label: \"password\", value: .}]}' | op item create -"
+  done
 }
 
 # Git bundles of every repo with no remote under `bundles`, in the same folder every night,
 # so each backup's parent snapshot covers them too. The folder is removed when mac-backup ends.
+# The search never goes into ~/medical.
 integer bundled=0
 make_bundles() {
   local stage=$state/bundles root git repo name
-  local -a prune
-  rm -rf -- $stage
+  local -a prune=(-ipath $HOME/medical -o -ipath ${HOME:A}/medical -o)
+  remove $stage
   mkdir -p -m 700 -- $stage || { fail "could not make $stage"; return 1; }
   scratch+=($stage)
   paths+=($stage)
@@ -266,8 +289,10 @@ backup_target() { # name, repository
 }
 
 cmd_run() {
-  local name repo src
+  local name repo src lock
   local -a ready
+  mkdir -p -m 700 -- $state && : >>$state/run.lock || { fail "could not make $state/run.lock"; return; }
+  zsystem flock -t 0 -f lock $state/run.lock 2>/dev/null || { fail "another mac-backup run is under way"; return; }
   for src in $paths; do
     source_ready $src && ready+=($src) || fail $REPLY
   done
@@ -315,7 +340,7 @@ drill_target() { # name, repository
     elif cmp -s -- $tmp/restore$file $file; then same+=1
     else differ+=1; fi
   done
-  rm -rf -- $tmp
+  remove $tmp
   if (( differ || missing )); then
     fail "$name: of $#picked sampled files, $differ restored different from the source and $missing did not restore"
   else

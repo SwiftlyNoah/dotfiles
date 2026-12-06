@@ -306,7 +306,13 @@ in your own settings:
   "targets": [{ "name": "t9", "repository": "/Volumes/T9/mac-backup/restic" }],
   "sources": [
     { "path": "~/me" },
-    { "path": "~/.config", "exclude": ["claude-pool", "op", "gh/hosts.yml", "*token*", "*secret*", "*key*", ".env"] }
+    { "path": "~/Documents/Claude" },
+    {
+      "path": "~/.config",
+      "exclude": ["claude-pool", "op", "gh/hosts.yml", "configstore", "age-identity", "*token*",
+        "*secret*", "*key*", "*credential*", ".env", ".env.*", "*.pem", "*.p8", "gcloud/logs",
+        "gcloud/virtenv"]
+    }
   ],
   "bundles": ["~/coding"]
 }
@@ -316,9 +322,20 @@ in your own settings:
   or anything restic reaches (`sftp:`, `rest:`). `mac-backup init` makes each one's repository
   and a random password for it, which goes straight into the login Keychain (service
   `mac-backup-restic`, account the target's name) without passing through a command line, a
-  file or a log. Copy it into 1Password once (`security find-generic-password -a t9 -s
-  mac-backup-restic -w | pbcopy`): without it, a lost Mac means a backup no one can open.
-- **Sources** are folders, each with `exclude` patterns for names inside it (secrets, here).
+  file or a log. Copy it into 1Password once: without it, a lost Mac means a backup no one can
+  open. This pipes it from the Keychain into a new 1Password item, never through the clipboard
+  (where Maccy would keep it and Universal Clipboard would send it on):
+
+  ```sh
+  security find-generic-password -a t9 -s mac-backup-restic -w |
+    jq -R '{title: "mac-backup t9 (restic)", category: "PASSWORD",
+      fields: [{id: "password", type: "CONCEALED", purpose: "PASSWORD", label: "password", value: .}]}' |
+    op item create -
+  ```
+
+- **Sources** are folders, each with `exclude` patterns for names inside it, matched in any
+  case: here, the secrets in `~/.config` (logins, tokens, keys, gcloud's credentials and
+  `configstore`, where firebase-tools keeps its login) and gcloud's rebuildable logs and Python.
   `bundles` are folders whose git repos with no remote go in as git bundles. Rebuildable
   folders (node_modules, .venv, caches, build output) stay out everywhere, and `~/medical`
   always.

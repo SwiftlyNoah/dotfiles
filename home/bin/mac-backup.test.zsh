@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Checks mac-backup on a made-up home: init with a stand-in Keychain, run (what goes in, what
 # stays out, the git bundles, thinning, job health), drill (a sample restores identical, and a
-# file changed behind restic's back is caught), and targets that are not mounted, not writable
-# or denied by macOS.
+# file changed behind restic's back is caught), one run at a time, ~/medical kept out in any
+# case, and targets that are not mounted, not writable or denied by macOS.
 # Run: zsh home/bin/mac-backup.test.zsh, with restic on PATH (home.nix installs it; before a
 # rebuild, nix shell nixpkgs#restic -c zsh home/bin/mac-backup.test.zsh).
 # restic and git are the real ones, on temp folders. The Keychain is a stub that mac-backup
@@ -48,9 +48,9 @@ health() { # label: its summary, or "(none)", in REPLY; ok or failed in $ok
   [[ -f $file ]] || { REPLY="(none)" ok=; return; }
   REPLY=$(jq -r .summary $file) ok=$(jq -r 'if .ok then "ok" else "failed" end' $file)
 }
-config() { # sources JSON, [repository]
+config() { # sources JSON, [repository], [bundles JSON]
   print -r -- "{\"backup\": {\"targets\": [{\"name\": \"disk\", \"repository\": \"${2:-~/disk/restic}\"}],
-    \"sources\": $1, \"bundles\": [\"~/coding\"]}}" >$DOTFILES_LOCAL_CONFIG
+    \"sources\": $1, \"bundles\": ${3:-[\"~/coding\"]}}}" >$DOTFILES_LOCAL_CONFIG
 }
 mb() { out=$(zsh -f $mac_backup "$@" 2>&1); st=$?; }
 in_snapshot() { zsh -f $mac_backup restic disk ls latest 2>/dev/null | grep -xF -- $HOME/$1 >/dev/null; }
@@ -83,12 +83,14 @@ chmod +x $MAC_BACKUP_SECURITY
 
 # The made-up home.
 mkdir -p $HOME/me/notes/.git $HOME/me/bulk $HOME/me/app/node_modules/dep $HOME/me/tool/__pycache__ \
-  $HOME/me/tagged $HOME/Documents/Claude $HOME/.config/claude-pool $HOME/.config/gh \
-  $HOME/.config/tool $HOME/medical
+  $HOME/me/tagged $HOME/me/read-only $HOME/Documents/Claude $HOME/.config/claude-pool $HOME/.config/gh \
+  $HOME/.config/tool $HOME/.config/configstore $HOME/.config/gcloud/legacy_credentials $HOME/medical
 for i in {1..40}; print -r -- "made-up line $i $RANDOM$RANDOM" >$HOME/me/bulk/file-$i.txt
 print "made-up plan" >$HOME/me/notes/plan.md
 print "made-up keynote" >$HOME/me/notes/keynote.md # *key* is excluded only inside ~/.config
 print "made-up brackets" >"$HOME/me/notes/odd [name]*.txt"
+for i in 1 2; print "made-up kept $i" >$HOME/me/read-only/file-$i.txt
+chmod 555 $HOME/me/read-only # restic restores the mode: the drill still removes what it restored
 print "ref: refs/heads/main" >$HOME/me/notes/.git/HEAD
 print "rebuildable" >$HOME/me/app/node_modules/dep/index.js
 print "rebuildable" >$HOME/me/tool/__pycache__/x.pyc
@@ -100,6 +102,10 @@ print "made-up host" >$HOME/.config/gh/hosts.yml
 print "made-up token" >$HOME/.config/tool/api-token
 print "made-up key" >$HOME/.config/tool/signing.key
 print "made-up env" >$HOME/.config/tool/.env
+secrets=(tool/API_TOKEN tool/GitHubToken tool/Secrets.json tool/DEPLOY.KEY tool/.env.local tool/cert.pem
+  tool/AuthKey_X.p8 tool/age-identity configstore/firebase-tools.json gcloud/credentials.db
+  gcloud/application_default_credentials.json gcloud/legacy_credentials/adc.json)
+for file in $secrets; print "made-up secret" >$HOME/.config/$file
 print "theme = dark" >$HOME/.config/tool/settings.toml
 print "made-up record" >$HOME/medical/record.txt
 for repo in solo shared empty; git init -q $HOME/coding/$repo
@@ -109,8 +115,11 @@ for repo in solo shared; do
   git -C $HOME/coding/$repo -c user.name=Test -c user.email=test@example.com commit -qm "made-up"
 done
 git -C $HOME/coding/shared remote add origin https://example.com/shared.git
+# The README's example.
 sources='[{"path": "~/me"}, {"path": "~/Documents/Claude"},
-  {"path": "~/.config", "exclude": ["claude-pool", "gh/hosts.yml", "*token*", "*key*", ".env"]}]'
+  {"path": "~/.config", "exclude": ["claude-pool", "op", "gh/hosts.yml", "configstore", "age-identity",
+    "*token*", "*secret*", "*key*", "*credential*", ".env", ".env.*", "*.pem", "*.p8", "gcloud/logs",
+    "gcloud/virtenv"]}]'
 config $sources
 
 # Without restic, one line says so, in job health too. Nothing on this PATH holds restic.
@@ -148,17 +157,17 @@ health mac-backup
 like "run: passes with a summary" \
   "0 ok disk: snapshot [0-9a-f](#c8), * in <-> files, * new \(* stored\), <->s; 1 repo with no remote bundled" "$st $ok $REPLY"
 for file in me/bulk/file-1.txt me/notes/plan.md me/notes/keynote.md me/notes/.git/HEAD \
-  "me/notes/odd [name]*.txt" Documents/Claude/report.html .config/tool/settings.toml \
+  "me/notes/odd [name]*.txt" me/read-only/file-1.txt Documents/Claude/report.html .config/tool/settings.toml \
   .local/state/mac-backup/bundles/coding/solo.bundle; do
   yes "run: backs up ~/$file" in_snapshot $file
 done
 for file in me/app/node_modules me/tool/__pycache__ me/tagged/data .config/claude-pool \
   .config/claude-pool/age-identity .config/gh/hosts.yml .config/tool/api-token .config/tool/signing.key \
-  .config/tool/.env .local/state/mac-backup/bundles/coding/shared.bundle \
+  .config/tool/.env ${secrets/#/.config/} .local/state/mac-backup/bundles/coding/shared.bundle \
   .local/state/mac-backup/bundles/coding/empty.bundle; do
   no "run: leaves out ~/$file" in_snapshot $file
 done
-yes "run: removes the bundles afterwards" [ ! -e $HOME/.local/state/mac-backup/bundles ]
+yes "run: removes the bundles afterward" [ ! -e $HOME/.local/state/mac-backup/bundles ]
 zsh -f $mac_backup restic disk dump latest $HOME/.local/state/mac-backup/bundles/coding/solo.bundle >$root/solo.bundle
 yes "run: the bundle restores the repo" git clone -q $root/solo.bundle $root/solo-restored
 yes "run: with its commit" [ "$(<$root/solo-restored/main.txt)" = "made-up code" ]
@@ -174,7 +183,7 @@ like "run twice more: thinning leaves the first snapshot and the newest" "$first
 mb drill
 health mac-backup-drill
 like "drill: every sampled file restores identical" \
-  "0 ok disk: check ok \(data part <1-12>/12\), 47/47 sampled files restore identical" "$st $ok $REPLY"
+  "0 ok disk: check ok \(data part <1-12>/12\), 49/49 sampled files restore identical" "$st $ok $REPLY"
 # One file changed the usual way (left out of the sample), one changed behind restic's back,
 # with its size and time kept (caught).
 print "made-up change" >>$HOME/me/bulk/file-1.txt
@@ -184,8 +193,19 @@ touch -r $root/time $HOME/me/bulk/file-2.txt
 mb drill
 health mac-backup-drill
 same "drill: catches a file that restores different" \
-  "1 failed disk: of 46 sampled files, 1 restored different from the source and 0 did not restore" "$st $ok $REPLY"
+  "1 failed disk: of 48 sampled files, 1 restored different from the source and 0 did not restore" "$st $ok $REPLY"
 yes "drill: leaves no restored files behind" [ -z "$(ls -A $MAC_BACKUP_TMP)" ]
+
+# A second run while one is under way fails at once and leaves the first one's bundles alone.
+zmodload zsh/system
+mkdir -p $HOME/.local/state/mac-backup/bundles
+zsystem flock -f lock $HOME/.local/state/mac-backup/run.lock # made by the runs above
+mb run
+health mac-backup
+same "run: one at a time" "1 failed another mac-backup run is under way" "$st $ok $REPLY"
+yes "and the first one's bundles stay" [ -d $HOME/.local/state/mac-backup/bundles ]
+zsystem flock -u $lock
+rmdir $HOME/.local/state/mac-backup/bundles
 
 mb restic nowhere snapshots
 same "restic: an unknown target" "64 mac-backup: no target named nowhere (the targets: disk)" "$st $out"
@@ -196,11 +216,26 @@ health mac-backup
 same "a missing source fails the run" "1 failed ~/gone is missing" "$st $ok $REPLY"
 yes "and the other sources are still backed up" in_snapshot me/notes/plan.md
 
-config '[{"path": "~/medical"}, {"path": "~/me/../medical"}, {"path": "~/me"}]'
+config '[{"path": "~/medical"}, {"path": "~/me/../medical"}, {"path": "~/MEDICAL/x"}, {"path": "~/me"}]'
 mb run
 health mac-backup
-same "~/medical is refused" "1 failed backup.sources: refusing ~/medical (and 1 more)" "$st $ok $REPLY"
+same "~/medical is refused, in any case" "1 failed backup.sources: refusing ~/medical (and 2 more)" "$st $ok $REPLY"
 no "and never backed up" in_snapshot medical/record.txt
+# Bundling the whole home leaves out a repo in ~/medical, and ~/medical as a bundle root is refused.
+git init -q $HOME/medical/repo
+print "made-up record" >$HOME/medical/repo/main.txt
+git -C $HOME/medical/repo add main.txt
+git -C $HOME/medical/repo -c user.name=Test -c user.email=test@example.com commit -qm "made-up"
+config '[{"path": "~/me"}]' '' '["~"]'
+mb run
+health mac-backup
+like "bundles of the whole home: passes" "0 ok disk: snapshot *; 1 repo with no remote bundled" "$st $ok $REPLY"
+yes "with ~/coding's repo" in_snapshot .local/state/mac-backup/bundles/coding/solo.bundle
+no "but not ~/medical's" in_snapshot .local/state/mac-backup/bundles/medical/repo.bundle
+config '[{"path": "~/me"}]' '' '["~/Medical"]'
+mb run
+health mac-backup
+same "~/medical as a bundle root is refused" "1 failed backup.bundles: refusing ~/Medical" "$st $ok $REPLY"
 
 absent=/Volumes/mac-backup-test-absent-$$
 config $sources $absent/restic
