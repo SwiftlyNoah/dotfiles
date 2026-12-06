@@ -64,7 +64,7 @@ slop() { # runs mac-slop with arguments; sets $st
   env -i HOME=$H MAC_SLOP_PATH=$tmp/bin MAC_SLOP_NOW=$T MAC_SLOP_CAP_MB=1 \
     MAC_SLOP_CODE_ROOTS=$H/coding:$H/dev MAC_SLOP_DOTFILES=$H/.dotfiles MAC_SLOP_STATE=$tmp/state \
     MAC_SLOP_HM_AGENTS=$tmp/hm MAC_SLOP_POOL_PRUNE=$tmp/stubs/prune-check-cache JOB_HEALTH_DIR=$tmp/health \
-    ${MAC_SLOP_REPORTS:+MAC_SLOP_REPORTS=$MAC_SLOP_REPORTS} \
+    ${MAC_SLOP_REPORTS:+MAC_SLOP_REPORTS=$MAC_SLOP_REPORTS} ${TZ:+TZ=$TZ} \
     STUB_CALLS=$tmp/calls STUB_DIR=$tmp/stubs \
     $zsh_bin -f $script "$@" >$tmp/out 2>$tmp/err
   st=$?
