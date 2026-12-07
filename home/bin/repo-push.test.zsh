@@ -3,7 +3,7 @@
 # origins say https://github.com/SwiftlyNoah/<name>.git (or the SSH form), and the test's own
 # git config rewrites them to file:// URLs there (url.<base>.insteadOf), so the owner match
 # applies as it does on a real Mac.
-# Run: zsh home/bin/repo-push.test.zsh
+# Run: zsh -f home/bin/repo-push.test.zsh
 # HOME, git's global config, local/config.json and job health all point into a temp folder,
 # and git reads no system config, so nothing outside it is read or written.
 emulate -L zsh
@@ -36,9 +36,10 @@ print -r -- "[user]
 [url \"slow::x/\"]
   insteadOf = https://github.com/SwiftlyNoah/slow" >$HOME/.gitconfig
 # Remote helpers for GitHub refusing to talk: one that cannot sign in, one that never answers.
-print -l '#!/bin/sh' 'echo "fatal: could not read Username for '"'https://github.com'"': terminal prompts disabled" >&2' \
+zsh_bin=$(whence -p zsh)
+print -rl -- "#!$zsh_bin -f" 'print -u2 -- "fatal: could not read Username for '"'https://github.com'"': terminal prompts disabled"' \
   'exit 128' >$tmp/bin/git-remote-locked
-print -l '#!/bin/sh' 'sleep 30' >$tmp/bin/git-remote-slow
+print -rl -- "#!$zsh_bin -f" 'zmodload zsh/zselect' 'zselect -t 3000' >$tmp/bin/git-remote-slow
 chmod +x $tmp/bin/git-remote-*
 export PATH=$tmp/bin:$PATH
 
@@ -64,8 +65,9 @@ repo() { # dir under HOME, origin URL (none: no origin): a repo with one commit 
 }
 publish() { git -C $HOME/$1 push -q origin main; } # dir: GitHub's main becomes the repo's
 main() { git -C $1 rev-parse -q --verify refs/heads/main; } # repo: its main
+# zsh -f, since nix-darwin's /etc/zshenv would otherwise reset PATH, dropping the stub helpers.
 run() { # arguments: repo-push's output in $out, its exit status in $run_status
-  out=$(zsh $repo_push "$@" 2>&1)
+  out=$($zsh_bin -f $repo_push "$@" 2>&1)
   run_status=$?
 }
 has() { # what, a line repo-push printed
@@ -108,7 +110,7 @@ remote guarded; repo github/SwiftlyNoah/guarded https://github.com/SwiftlyNoah/g
 commits $HOME/github/SwiftlyNoah/guarded 1
 remote declined; repo coding/declined https://github.com/SwiftlyNoah/declined.git; publish coding/declined
 commits $HOME/coding/declined 1
-print -l '#!/bin/sh' 'echo "protected branch hook declined" >&2' 'exit 1' >$github/declined.git/hooks/pre-receive
+print -rl -- "#!$zsh_bin -f" 'print -u2 -- "protected branch hook declined"' 'exit 1' >$github/declined.git/hooks/pre-receive
 chmod +x $github/declined.git/hooks/pre-receive
 repo coding/elsewhere https://github.com/someone-else/elsewhere.git
 remote mirrored; repo coding/mirrored https://github.com/SwiftlyNoah/mirrored.git # pushes go elsewhere
