@@ -4,6 +4,8 @@
   pkgs,
   user,
   localConfig,
+  # This Mac's LocalHostName, or null (flake.nix).
+  hostName,
   # Whether this account manages the Mac's system too (flake.nix): false for an account on a
   # Mac whose system another account manages.
   systemOwner,
@@ -103,6 +105,20 @@ let
   recolor =
     file: "${pkgs.python3}/bin/python3 -I ${./palette.py} --recolor ${theme} ${file} ${./palette.json}";
   wallpaper = localConfig.wallpaper or null;
+  # Whether this Mac runs mac-backup: `backup` is set, and its `host` is this Mac, or it names
+  # none and this Mac serves none of its targets. Every Mac shares one dotfiles-local
+  # (configuration.nix serves its ssh targets).
+  backup = localConfig.backup or null;
+  isThisMac =
+    name: hostName != null && builtins.isString name && lib.toLower name == lib.toLower hostName;
+  backupHere =
+    backup != null
+    && (
+      if (backup.host or null) == null then
+        !builtins.any (target: isThisMac (target.serve.host or null)) (backup.targets or [ ])
+      else
+        isThisMac backup.host
+    );
   trackpad = {
     Clicking = true; # tap to click
     FirstClickThreshold = 0; # a light click
@@ -525,10 +541,13 @@ in
             };
           };
         }
-        # With `backup` in your own settings: nightly, an encrypted backup of its sources to each
-        # of its targets, and monthly, a drill that restores a sample and compares it. Through
-        # Mac Jobs, which holds the permission to write to (and read back from) external disks.
-        // lib.optionalAttrs ((localConfig.backup or null) != null) {
+        # With `backup` in your own settings, on the Mac it names as `host` (backupHere):
+        # nightly, an encrypted backup of its sources to each of its targets; hourly, a catch-up
+        # for the targets with staleAfterDays that missed it (another Mac asleep at night); and
+        # monthly, a drill that restores a sample and compares it. All through Mac Jobs, which
+        # holds the permission to write to (and read back from) external disks: the catch-up
+        # reads the same sources and may write to a disk with staleAfterDays.
+        // lib.optionalAttrs backupHere {
           mac-backup = {
             app = true;
             args = [ "run" ];
@@ -536,6 +555,12 @@ in
               Hour = 3;
               Minute = 30;
             };
+          };
+          mac-backup-catch-up = {
+            app = true;
+            program = "mac-backup";
+            args = [ "catch-up" ];
+            at.Minute = 40;
           };
           mac-backup-drill = {
             app = true;

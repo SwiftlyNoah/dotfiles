@@ -43,17 +43,32 @@
           if builtins.pathExists ./local/config.json then ./local/config.json else ./local.example.json
         )
       );
+      # The Mac being built, by its LocalHostName, which rebuild.sh writes beside the settings;
+      # null in CI and other checkouts. Both Macs share one dotfiles-local, so a setting that
+      # belongs to one of them names it (`backup.host`, a backup target's `serve.host`).
+      hostName =
+        if builtins.pathExists ./local/host-name then
+          lib.removeSuffix "\n" (builtins.readFile ./local/host-name)
+        else
+          null;
 
       # One Mac's whole configuration. `xcode = false` leaves out the few tools that need
-      # the full Xcode app, for a new Mac's first switch (rebuild.sh picks it then).
+      # the full Xcode app, for a new Mac's first switch (rebuild.sh picks it then). `settings`
+      # and `host` stand in for local/config.json and this Mac's name (the checks below).
       mkMac =
         {
           user,
           system,
           xcode ? true,
+          settings ? localConfig,
+          host ? hostName,
         }:
         nix-darwin.lib.darwinSystem {
-          specialArgs = { inherit user xcode localConfig; };
+          specialArgs = {
+            inherit user xcode;
+            localConfig = settings;
+            hostName = host;
+          };
           modules = [
             ./configuration.nix
             nix-homebrew.darwinModules.nix-homebrew
@@ -64,7 +79,9 @@
                 useGlobalPkgs = true;
                 useUserPackages = true;
                 extraSpecialArgs = {
-                  inherit user localConfig;
+                  inherit user;
+                  localConfig = settings;
+                  hostName = host;
                   systemOwner = true;
                 };
                 backupFileExtension = "hm-bak";
@@ -93,7 +110,7 @@
           config.allowUnfree = true;
         };
         extraSpecialArgs = {
-          inherit user localConfig;
+          inherit user localConfig hostName;
           systemOwner = false;
         };
         modules = [ ./home.nix ];
@@ -155,6 +172,8 @@
                 git # mac-slop.test.zsh, mac-backup.test.zsh and repo-push.test.zsh build their repos with it
                 jq
                 nodejs
+                openssh # mac-backup.test.zsh: ssh-keygen makes an ssh target's key
+                rclone # mac-backup.test.zsh: the append-only server an ssh target's Mac runs
                 restic # mac-backup.test.zsh backs up to temp repositories with it
                 zsh
               ];
@@ -210,6 +229,124 @@
             { users.users.someone.openssh.authorizedKeys.keyFiles = [ ./local.example.json ]; }
           ])) "openssh.authorizedKeys.keyFiles is taken with a shared ssh account";
           pkgs.runCommand "shared-ssh" { } "touch $out";
+
+        # One dotfiles-local for two Macs (made-up ones here): the Mac backed up (`backup.host`)
+        # gets mac-backup's jobs and none of the serving side; the Mac a target's `serve.host`
+        # names gets the hidden account, the root-owned key file whose one line forces rclone's
+        # append-only restic server on that target's folder, and sshd's Match block for it, after
+        # the global lines a shared ssh account adds, and no jobs; any other Mac gets neither,
+        # and a warning. Without `backup.host`, every Mac but the serving one gets the jobs. A key
+        # that could carry more than a key is refused, and so are two served targets whose names
+        # differ only in case.
+        backup-serve =
+          let
+            key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMadeUpForTheFlakeCheckOnlyMadeUpForTheCheck mac-backup-mb@Studio";
+            mac = host: serve: macWith host serve { };
+            # `backup` in place of the one below's keys.
+            macWith =
+              host: serve: backup:
+              (mkMac {
+                inherit user system host;
+                settings = localConfig // {
+                  sharedAccounts = [
+                    {
+                      user = "phonetest";
+                      ssh = { };
+                    }
+                  ];
+                  backup = {
+                    host = "Studio";
+                    targets = [
+                      {
+                        name = "t9";
+                        repository = "/Volumes/T9/restic";
+                      }
+                      {
+                        name = "mb";
+                        ssh = "laptop";
+                        serve = {
+                          host = "Laptop";
+                        }
+                        // serve;
+                      }
+                    ];
+                  }
+                  // backup;
+                };
+              }).config;
+            laptop = mac "laptop" { inherit key; };
+            studio = mac "Studio" { inherit key; };
+            other = mac "Other" { inherit key; };
+            jobs = config: builtins.attrNames config.home-manager.users.${user}.launchd.agents;
+            hasJobs =
+              config:
+              builtins.all (job: builtins.elem job (jobs config)) [
+                "mac-backup"
+                "mac-backup-catch-up"
+                "mac-backup-drill"
+              ];
+            anyJob = config: builtins.any (lib.hasPrefix "mac-backup") (jobs config);
+            failing = config: map (a: a.message) (builtins.filter (a: !a.assertion) config.assertions);
+            # Without the store paths' context, which lib.hasInfix's regex refuses.
+            activation =
+              config: builtins.unsafeDiscardStringContext config.system.activationScripts.postActivation.text;
+            line = builtins.unsafeDiscardStringContext ''restrict,command="${pkgs.rclone}/bin/rclone serve restic --stdio --append-only --config /dev/null /var/mac-backup/mb" ${key}'';
+          in
+          assert lib.assertMsg (
+            hasJobs studio && !anyJob laptop && !anyJob other
+          ) "only backup.host gets mac-backup's jobs";
+          assert lib.assertMsg (
+            hasJobs (macWith "Other" { inherit key; } { host = null; })
+            && !anyJob (macWith "laptop" { inherit key; } { host = null; })
+          ) "without backup.host, every Mac but the serving one gets them";
+          assert lib.assertMsg (
+            laptop.users.users ? _macbackup && !(studio.users.users ? _macbackup)
+          ) "only serve.host gets the _macbackup account";
+          assert lib.assertMsg (lib.hasInfix "<<'MAC_BACKUP_KEYS'\n${line}\nMAC_BACKUP_KEYS\n" (
+            activation laptop
+          )) "the serving Mac's key file holds the one forced, append-only line";
+          assert lib.assertMsg (lib.hasInfix "/bin/rm -f /etc/ssh/mac-backup-keys" (
+            activation studio
+          )) "a Mac that serves nothing has no key file";
+          assert lib.assertMsg (lib.hasInfix
+            ''
+              AuthorizedKeysCommandUser _phonekeys
+              Match User _macbackup
+                AuthorizedKeysFile /etc/ssh/mac-backup-keys
+                AuthorizedKeysCommand none
+            ''
+            laptop.services.openssh.extraConfig
+          ) "sshd's Match block for _macbackup follows the global lines";
+          assert lib.assertMsg (
+            !(lib.hasInfix "_macbackup" studio.services.openssh.extraConfig)
+          ) "sshd has no _macbackup block where nothing is served";
+          assert lib.assertMsg (
+            laptop.warnings == [ ] && studio.warnings == [ ] && other.warnings != [ ]
+          ) "a Mac that neither backs up nor serves is warned";
+          assert lib.assertMsg (
+            failing laptop == [ ] && failing (mac "Laptop" { key = "${key}\" x"; }) != [ ]
+          ) "a serve.key that is more than a key is refused";
+          assert lib.assertMsg (
+            failing (
+              macWith "Laptop" { } {
+                targets =
+                  map
+                    (name: {
+                      inherit name;
+                      ssh = "laptop";
+                      serve = {
+                        host = "Laptop";
+                        inherit key;
+                      };
+                    })
+                    [
+                      "mb"
+                      "MB"
+                    ];
+              }
+            ) == [ "backup.targets: two targets this Mac serves have the same name (in any case)" ]
+          ) "two served targets whose names differ only in case are refused";
+          pkgs.runCommand "backup-serve" { } "touch $out";
       };
     };
 }

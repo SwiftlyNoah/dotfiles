@@ -28,15 +28,17 @@ ln -sfn "$DIR" ~/.dotfiles
 # What Nix builds from: the repo's files (tracked, or new and not ignored) and local/config.json,
 # copied to a private folder. Nix copies a flake's source into its store, which every account on
 # the Mac can read, so a `path:` flake of the repo itself would publish all of local/ (your
-# private notes for agents, scripts, tests) to them. config.json is the only part a build reads.
+# private notes for agents, scripts, tests) to them. config.json is the only part a build reads,
+# with this Mac's LocalHostName beside it, for the settings that belong to one Mac (flake.nix).
 SRC="$(mktemp -d -t dotfiles-src)"
 trap 'rm -rf "$SRC"' EXIT
 git -C "$DIR" ls-files -z --cached --others --exclude-standard |
   (cd "$DIR" && rsync -a --from0 --files-from=- ./ "$SRC/")
+mkdir -p "$SRC/local"
 if [ -f "$DIR/local/config.json" ]; then
-  mkdir -p "$SRC/local"
   cp "$DIR/local/config.json" "$SRC/local/config.json"
 fi
+scutil --get LocalHostName >"$SRC/local/host-name" 2>/dev/null || rm -f "$SRC/local/host-name"
 
 # An account on a Mac whose system another account manages (a friend's account on my
 # Studio) applies only its home part, home.nix, as itself: no sudo, and Homebrew, the apps

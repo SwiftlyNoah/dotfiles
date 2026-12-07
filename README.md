@@ -331,9 +331,9 @@ Giving it the permission, once, after the rebuild that installs it:
 It worked when that run prints no `not writable by this job` line, and after the next hourly
 run (at :15) `jq .ok ~/.local/state/job-health/mac-tidy.json` says `true`. A change to
 `main.c` or `build.sh` makes new code, so after the rebuild that brings one, do this again.
-`mac-backup`'s nightly run and monthly drill take `app = true` in `home.nix`, as `mac-tidy`
-has, so the same permission covers them; a job added later that writes to an external disk
-does the same, once its script is on the app's list.
+`mac-backup`'s nightly run, hourly catch-up and monthly drill take `app = true` in
+`home.nix`, as `mac-tidy` has, so the same permission covers them; a job added later that
+writes to an external disk does the same, once its script is on the app's list.
 
 `mac-tidy` removes a fixed list. A weekly job, `mac-slop`, looks wider and changes nothing:
 launch agents that can't run, that nothing declares or that keep crashing; logs over 50 MB or
@@ -403,7 +403,16 @@ in your own settings:
 
 ```json
 "backup": {
-  "targets": [{ "name": "t9", "repository": "/Volumes/T9/mac-backup/restic" }],
+  "host": "Noahs-Mac-Studio",
+  "targets": [
+    { "name": "t9", "repository": "/Volumes/T9/mac-backup/restic" },
+    {
+      "name": "macbook",
+      "ssh": "noahs-macbook",
+      "staleAfterDays": 3,
+      "serve": { "host": "Noahs-MacBook-Pro-3", "key": "ssh-ed25519 AAAA... mac-backup-macbook@Noahs-Mac-Studio" }
+    }
+  ],
   "sources": [
     { "path": "~/me" },
     { "path": "~/Documents/Claude" },
@@ -418,8 +427,14 @@ in your own settings:
 }
 ```
 
-- **Targets** are a list, so an off-site one is one more line: a folder on an external disk,
-  or anything restic reaches (`sftp:`, `rest:`). `mac-backup init` makes each one's repository
+- **`host`** is the Mac these folders are on, by its LocalHostName (`scutil --get LocalHostName`,
+  or System Settings, General, Sharing, Local hostname). My Macs share one `dotfiles-local`, so
+  `./rebuild.sh` adds the jobs on that Mac only (it writes this Mac's name into the build), and
+  `mac-backup` refuses to run on any other. A rebuild on a Mac that neither backs up nor serves
+  a target says so, which is how a renamed Mac shows up. Without `host`, every Mac with these
+  settings backs up.
+- **Targets** are a list: a folder on an external disk, anything restic reaches (`sftp:`,
+  `rest:`), or another of my Macs (`ssh`, below). `mac-backup init` makes each one's repository
   and a random password for it, which goes straight into the login Keychain (service
   `mac-backup-restic`, account the target's name) without passing through a command line, a
   file or a log. Copy it into 1Password once: without it, a lost Mac means a backup no one can
@@ -445,17 +460,110 @@ in your own settings:
   made from the home folder itself, and any other copy of `~/medical` kept at a different path on a
   `/Volumes` disk. A disk in `/Volumes` holds sources only when it is not
   one of macOS's own (hidden, `com.apple.*`, Recovery) and not a Time Machine destination.
-- **Every night** (with `backup` set, `./rebuild.sh` adds the jobs) `mac-backup run` backs up
-  to each target, then keeps 7 daily, 5 weekly and 12 monthly snapshots (a night that missed
-  a source or a file keeps them all, so partial snapshots never push out whole ones). A
-  `backup` that isn't shaped like the one above fails before anything runs. **Every month**
-  `mac-backup drill` checks each repository, reading a different twelfth of its data each
-  month, restores a random sample of files (up to 256 MB each) that haven't changed since the
-  last snapshot and compares them byte for byte with the originals.
+- **Every night** (on `host`, `./rebuild.sh` adds the jobs) `mac-backup run` backs up to each
+  target, then keeps 7 daily, 5 weekly and 12 monthly snapshots (a night that missed a source
+  or a file keeps them all, so partial snapshots never push out whole ones). **Every hour**
+  `mac-backup catch-up` does the same for each target with `staleAfterDays` whose last backup
+  is 20 hours old or more (or that has none), and nothing at all for the others. Two runs never
+  write to one target at once: a target another run is writing to is left to it, noted, and a
+  second catch-up while one is under way does nothing. A `backup` that isn't shaped like the
+  one above, or has a key it doesn't name, fails before anything runs.
+  **Every month** `mac-backup drill` checks each repository, reading a different twelfth of its
+  data each month, restores a random sample of files (up to 256 MB each) that haven't changed
+  since the last snapshot and compares them byte for byte with the originals.
 - A target that isn't mounted, isn't writable or that macOS keeps from the job (launchd jobs
   need the removable volume permission for an external disk) fails the night's job health
-  with one line saying which. `mac-backup restic t9 snapshots` (or `restore`, `mount`) runs
-  any restic command on a target, except `backup`: that goes through `mac-backup run`.
+  with one line saying which. One with `staleAfterDays` may miss nights: while it simply isn't
+  there (a disk not mounted, a Mac asleep or away, even halfway through), the night notes it
+  and passes, and so does the hourly catch-up, until its last successful backup is older than
+  that many days, or while it has none. Then the catch-up's job health
+  (`mac-backup-catch-up`) fails, saying how old, until a catch-up gets through; the night's
+  only notes it, so one job reports it. Anything else fails at once: a key refused, a
+  repository missing, or a Mac that answers and turns this one away (Remote Login off, or an sshd that closes the connection because
+  Remote Login's access list or macOS's login checks don't let `_macbackup` in).
+  `mac-backup restic t9 snapshots` (or `restore`, `mount`) runs any restic command on a
+  target, except `backup`: that goes through `mac-backup run`.
+
+### Off site, on my other Mac
+
+An `ssh` target is another of my Macs on the tailnet (`ssh`, its Tailscale name), which keeps
+an append-only copy: `serve.host` names it by its LocalHostName, so its own `./rebuild.sh`
+sets it up from the same settings. To add one:
+
+1. Add the target without `serve` and run `mac-backup init`. It makes this Mac a key for that
+   target alone (`~/.local/state/mac-backup/keys/<name>`, whose private half it never shows)
+   and prints the `serve` to add. The key has no passphrase, since the nightly job has no one
+   to type it, so Time Machine keeps a copy like any other file there: whoever holds it can
+   only add to the append-only copy.
+2. Add it, push `dotfiles-local`, and on the other Mac pull both repos and run `./rebuild.sh`.
+   Remote Login must be on there (System Settings, General, Sharing).
+3. Run `mac-backup init` here again: it makes the repository through the new channel and its
+   password in the Keychain. Copy the password to 1Password, as above.
+
+The other Mac lets that key in to `_macbackup`, a hidden account with no password, from a
+root-owned file (`/etc/ssh/mac-backup-keys`) whose one line forces
+`rclone serve restic --stdio --append-only` on the target's folder in `/var/mac-backup`, with
+no shell, terminal or forwarding; restic here runs it over ssh as its rclone backend.
+Snapshots go in and are read back (the drill works there too), but deleting or overwriting
+anything is refused, so nights there thin nothing. This Mac, even taken over, can't delete
+or change what that copy holds. It can still add to it: since it holds the password, it can
+add forged snapshots (dated in the future, or later on each past day than the real one) so
+that a thinning policy such as "keep 7 daily, 5 weekly, 12 monthly" keeps the forgeries and
+deletes every real snapshot. That is restic's own caveat for append-only repositories, and
+why the thinning below keeps every snapshot of a period rather than one per day. Only
+`_macbackup` and root can write `/var/mac-backup`, so neither can my own account's SSH keys,
+which this Mac holds too. It could still fill that Mac's disk.
+
+The other Mac only needs to be awake, on any network, for a while each day: the hourly
+catch-up reaches it then. A laptop asleep, lid closed in clamshell mode included, can't be
+reached, so a MacBook that sleeps at night is backed up during the day while I use it, from
+wherever it is. Away from the Studio, Tailscale goes through its relay at about 1.7 MB/s, so
+the first backup, about 70 GB, takes some 12 hours of awake time, spread over days: each
+catch-up goes on until the Mac sleeps or the connection drops, which counts as the Mac away,
+and the next one continues: restic reuses what the earlier ones sent, all but their last
+few minutes, whose index it had not saved yet. No run has a time limit. Until that first
+backup finishes, the catch-up's job health fails, since there is none yet. After it,
+`staleAfterDays` counts from the last backup that finished.
+
+Nothing deletes there by itself, so the copy grows by each backup's new data (the
+`N new (M stored)` in the job health of the run that made it; `sudo du -sh /var/mac-backup` there shows the
+total). Thinning needs the repository's password, which only this Mac's Keychain and
+1Password hold, so it is done by hand on the other Mac, now and then, when no backup is
+running:
+
+```sh
+macbook-restic() {
+  op item get "mac-backup macbook (restic)" --fields password --reveal |
+    sudo -u _macbackup "$(command -v restic)" -r /var/mac-backup/macbook \
+      --password-file /dev/stdin --no-cache "$@"
+}
+macbook-restic snapshots
+macbook-restic forget --keep-within 1y --dry-run
+macbook-restic forget --keep-within 1y --prune
+```
+
+`snapshots` comes first: there should be one or two snapshots a day, from this Mac's host, at
+the nightly job's time or a catch-up's (40 minutes past an hour, at least 20 hours after the
+snapshot before it). One dated after today, from another host, or at another time means this
+Mac was taken over: then thin nothing by policy, and forget only the
+snapshot IDs known to be real and old (`macbook-restic forget <id> ... --prune`).
+`--keep-within 1y` keeps every snapshot from the year before the newest one, forged or not
+(one dated in the future is kept and doesn't count as the newest), so no snapshot added later
+can push a real one of that year out; `--dry-run` shows what would go before anything does.
+
+The same, with `snapshots` or `restore latest --target <a folder _macbackup can write>` in
+place of `forget ...`, reads it there if this Mac is lost.
+
+A Mac that stops serving (no target names it in `serve.host`) drops the key file and the
+`Match` block at its next `./rebuild.sh`, so nothing logs in, but keeps the account and its
+copy. To remove them, once that copy is no longer wanted:
+
+```sh
+sudo dseditgroup -o edit -d _macbackup -t user com.apple.access_ssh
+sudo dscl . -delete /Users/_macbackup
+sudo dscl . -delete /Groups/_macbackup
+sudo rm -rf /var/mac-backup
+```
 
 ## Security
 

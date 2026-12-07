@@ -3,21 +3,28 @@
 # stays out, the git bundles, thinning, job health), drill (a sample restores identical, and a
 # file changed behind restic's back is caught), one run at a time, a config of the wrong shape
 # refused before anything runs, a partial run thinning nothing, ~/medical kept out in any case,
-# and targets that are not mounted, not writable or denied by macOS.
-# Run: zsh home/bin/mac-backup.test.zsh, with restic on PATH (home.nix installs it; before a
-# rebuild, nix shell nixpkgs#restic -c zsh home/bin/mac-backup.test.zsh).
-# restic and git are the real ones, on temp folders. The Keychain is a stub that mac-backup
-# runs by its absolute path (MAC_BACKUP_SECURITY), so the real one is never reached. HOME, job
-# health, restic's cache and the drill's restore folder are all inside one temp folder.
-# mac-backup runs as zsh -f, so nix-darwin's /etc/zshenv leaves the PATH given here alone.
+# and targets that are not mounted, not writable or denied by macOS. Then an ssh target, another
+# Mac serving an append-only repository: init's key and the config it asks for, backups that
+# take and deletes that are refused, the drill, and staleAfterDays (a Mac asleep within the
+# window and past it, and a Mac that answers and turns this one away failing at once), the
+# hourly catch-up (due or not, failing past the window, never two at once, a Mac that falls
+# asleep partway through and a later catch-up that finishes), with the new keys' config checks.
+# Run: zsh home/bin/mac-backup.test.zsh, with restic and rclone on PATH (home.nix installs
+# restic; before a rebuild, nix shell nixpkgs#restic nixpkgs#rclone -c zsh home/bin/mac-backup.test.zsh).
+# restic, rclone and git are the real ones, on temp folders. The Keychain and ssh are stubs that
+# mac-backup runs by their absolute paths (MAC_BACKUP_SECURITY, MAC_BACKUP_SSH), so the real
+# ones are never reached; the ssh stub runs the serving Mac's forced command here. HOME, job
+# health, restic's cache, mac-backup's state and the drill's restore folder are all inside one
+# temp folder. mac-backup runs as zsh -f, so nix-darwin's /etc/zshenv leaves the PATH given
+# here alone.
 emulate -L zsh
 setopt extended_glob
 mac_backup=${0:A:h}/mac-backup
 integer fails=0
 
-missing=(${(f)"$(for tool in restic git jq; (( $+commands[$tool] )) || print $tool)"})
+missing=(${(f)"$(for tool in restic rclone git jq ssh-keygen; (( $+commands[$tool] )) || print $tool)"})
 if (( $#missing )); then
-  print "FAIL  not on PATH: $missing (nix shell nixpkgs#restic -c zsh $0); PATH=$PATH"
+  print "FAIL  not on PATH: $missing (nix shell nixpkgs#restic nixpkgs#rclone -c zsh $0); PATH=$PATH"
   exit 1
 fi
 
@@ -138,7 +145,7 @@ like "without restic: one line" "<->:<->:<-> restic is not installed \(home.nix 
 health mac-backup
 like "without restic: job health fails" "failed restic is not installed*" "$ok $REPLY"
 
-mb; like "no command: usage, status 64" "64 usage: mac-backup init \| run \| drill*" "$st $out"
+mb; like "no command: usage, status 64" "64 usage: mac-backup init \| run \| catch-up \| drill*" "$st $out"
 
 mb run
 health mac-backup
@@ -238,7 +245,7 @@ for what list in \
     same "$command: $what fails" "1 failed $shape $format" "$st $ok $REPLY"
   done
 done
-shape='backup.targets: a list, each with a name (letters, digits, . _ -) and a repository'
+shape='backup.targets: a list, each with a name (letters, digits, . _ -) and either a repository or an ssh host'
 for what json problem in \
   "a bundle that is not text" '{"backup": {"targets": [{"name": "disk", "repository": "~/disk/restic"}], "bundles": [1]}}' \
     'backup.bundles: a list of folders' \
@@ -417,5 +424,321 @@ if [[ -x /usr/bin/chflags ]]; then
     "1 failed disk: macOS denies this job access to $root/denied (Operation not permitted): it needs the Files and Folders permission" \
     "$st $ok $REPLY"
 fi
+
+# An ssh target: another Mac that serves an append-only repository to this Mac's key alone.
+zmodload zsh/datetime
+# The stand-in ssh plays that Mac's sshd: it lets in only _macbackup@serving-mac with a key in
+# its authorized_keys, and runs the command that key's line forces (as configuration.nix writes
+# it), whatever was asked. $STUB_SERVE/asleep makes ssh fail as it would for a Mac that is
+# asleep, or with the line that file holds.
+export MAC_BACKUP_SSH="$root/ssh bin/ssh" STUB_SERVE=$root/serving
+mkdir -p ${MAC_BACKUP_SSH:h} $STUB_SERVE
+: >$STUB_SERVE/authorized_keys
+print -r -- '#!/bin/zsh
+print -r -- "$*" >>$STUB_SERVE/argv
+dest=${@[(r)*@*]}
+# $STUB_SERVE/drop: the Mac falls asleep as soon as restic connects, after mac-backup checked it.
+# $STUB_SERVE/cut: on the second restic connection, the backup (the first is the unlock that
+# mac-backup runs before it), it falls asleep once restic has sent that many bytes.
+[[ ! -e $STUB_SERVE/drop || $* != *" serve restic "* ]] || touch $STUB_SERVE/asleep
+if [[ -e $STUB_SERVE/asleep ]]; then
+  print -u2 -r -- "${$(<$STUB_SERVE/asleep):-ssh: connect to host ${dest#*@} port 22: Operation timed out}"
+  exit 255
+fi
+pub=(${=$(<${@[${@[(i)-i]}+1]}.pub)})
+line=${(M)${(f)"$(<$STUB_SERVE/authorized_keys)"}:#*" $pub[1] $pub[2]"*}
+if [[ $dest != _macbackup@serving-mac || -z $line ]]; then
+  print -u2 "$dest: Permission denied (publickey)."
+  exit 255
+fi
+if [[ -e $STUB_SERVE/cut && $* == *" serve restic "* ]] && ! mkdir $STUB_SERVE/cut.unlock 2>/dev/null; then
+  touch $STUB_SERVE/asleep
+  # As it comes (head would hold it back in its buffer), bytes and not characters.
+  zmodload zsh/system; unsetopt multibyte
+  integer left=$(<$STUB_SERVE/cut)
+  while (( left > 0 )) && sysread -s $(( left < 65536 ? left : 65536 )) chunk; do
+    syswrite -- $chunk; left=left-$#chunk
+  done | /bin/sh -c ${${line#*command=\"}%%\"*}
+  print -u2 "Timeout, server not responding."
+  exit 255
+fi
+exec /bin/sh -c ${${line#*command=\"}%%\"*}' >$MAC_BACKUP_SSH
+chmod +x $MAC_BACKUP_SSH
+this_host=$(scutil --get LocalHostName 2>/dev/null) || this_host=${HOST%%.*}
+offsite() { # [serve JSON], [more of the target's keys]
+  print -r -- "{\"backup\": {\"host\": \"$this_host\", \"targets\": [{\"name\": \"offsite\", \"ssh\": \"serving-mac\"${1:+, \"serve\": $1}${2:-, \"staleAfterDays\": 3}}],
+    \"sources\": [{\"path\": \"~/me\"}], \"bundles\": []}}" >$DOTFILES_LOCAL_CONFIG
+}
+snapshots_offsite() { zsh -f $mac_backup restic offsite snapshots --json | jq -r 'map(.short_id) | join(" ")'; }
+key=$HOME/.local/state/mac-backup/keys/offsite
+last=$HOME/.local/state/mac-backup/last-backup/offsite
+
+offsite
+mb init
+like "init: an ssh target gets a key, and the config the serving Mac needs" \
+  "0 *offsite: new SSH key, \~/.local/state/mac-backup/keys/offsite \(its private half stays on this Mac\)*add this, then run ./rebuild.sh on that Mac and mac-backup init here again:
+  \"serve\": { \"host\": \"\<that Mac's LocalHostName\>\", \"key\": \"ssh-ed25519 * mac-backup-offsite@$this_host\" }*" "$st $out"
+pub=$(ssh-keygen -y -f $key)
+like "init: the key is only this account's" "-rw-------*" "$(ls -l $key)"
+yes "init: prints the public key" [ "${out/$pub}" != "$out" ]
+leaks() { local line; for line in PRIVATE ${(f)"$(grep -v -- ----- $key)"}; [[ $out == *$line* ]] && return; return 1; }
+no "init: and nothing of the private one" leaks
+yes "init: reaches for the serving Mac only once the config has the key" [ ! -e $STUB_SERVE/argv ]
+offsite "{\"host\": \"Serving-Mac\", \"key\": \"$pub\"}"
+mb init
+like "init: a serving Mac that refuses the key fails, saying what to do" \
+  "1 *offsite: serving-mac refuses this Mac's key \(serve.key in local/config.json, then ./rebuild.sh there\)*" "$st $out"
+rclone=${commands[rclone]}
+print -r -- "restrict,command=\"$rclone serve restic --stdio --append-only --config /dev/null $STUB_SERVE/offsite\" $pub" \
+  >$STUB_SERVE/authorized_keys
+mb init
+like "init: then the repository, made through the append-only channel" \
+  "0 *offsite: new password in the login Keychain*offsite: new repository at _macbackup@serving-mac*" "$st $out"
+yes "  on the serving Mac" [ -f $STUB_SERVE/offsite/config ]
+like "  with this Mac's own key, and no other way in" \
+  "-i $key -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes * -T _macbackup@serving-mac*" "$(tail -1 $STUB_SERVE/argv)"
+yes "init: the password is in no command line" [ -z "$(grep -F -- "$(<$STUB_KEYCHAIN/offsite.mac-backup-restic)" $STUB_KEYCHAIN/argv $STUB_SERVE/argv)" ]
+
+mb run
+health mac-backup
+like "run: an ssh target passes" "0 ok offsite: snapshot [0-9a-f](#c8), * in <-> files, * new \(* stored\), <->s" "$st $ok $REPLY"
+like "run: and thins nothing there" "*offsite: snapshot [0-9a-f](#c8), append-only, so nothing is thinned*" "$out"
+yes "run: records when" [ $(( EPOCHSECONDS - $(<$last) )) -lt 600 ]
+mb run
+mb run
+kept=$(snapshots_offsite)
+like "run twice more: every snapshot stays" "[0-9a-f](#c8) [0-9a-f](#c8) [0-9a-f](#c8)" $kept
+mb restic offsite forget ${kept%% *}
+like "a deletion through the channel is refused" "*unexpected HTTP response \(403\): 403 Forbidden*" "$out"
+same "and every snapshot stays" "$kept" "$(snapshots_offsite)"
+mb restic offsite forget --keep-last 1 --prune
+same "and so does thinning, which deletes" "$kept" "$(snapshots_offsite)"
+same "and so does every file of it" "3" "$(ls $STUB_SERVE/offsite/snapshots | wc -l | tr -d ' ')"
+
+mb drill
+health mac-backup-drill
+like "drill: an ssh target checks and restores" \
+  "0 ok offsite: check ok \(data part <1-12>/12\), <->/<-> sampled files restore identical" "$st $ok $REPLY"
+
+# staleAfterDays: a Mac asleep or away is noted while its last backup is that recent, and
+# fails once it is older, or when there is none.
+touch $STUB_SERVE/asleep
+mb run
+health mac-backup
+like "asleep, last backup minutes ago: noted, and the run passes" \
+  "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup <->s ago" "$st $ok $REPLY"
+print -r -- "ssh: connect to host serving-mac port 22: No route to host" >$STUB_SERVE/asleep
+mb run
+health mac-backup
+like "away, last backup minutes ago: noted" \
+  "0 ok offsite: serving-mac is not reachable \(No route to host\), last backup <->s ago" "$st $ok $REPLY"
+# A Mac that answers and turns this one away is in trouble, however recent the last backup.
+print -r -- "Connection closed by 100.64.0.2 port 22" >$STUB_SERVE/asleep
+mb run
+health mac-backup
+same "a Mac that closes the connection fails at once" \
+  "1 failed offsite: serving-mac turns this Mac away (Connection closed by 100.64.0.2 port 22): Remote Login must be on there and let _macbackup in" \
+  "$st $ok $REPLY"
+print -r -- "ssh: connect to host serving-mac port 22: Connection refused" >$STUB_SERVE/asleep
+mb drill
+health mac-backup-drill
+same "and so does one with Remote Login off, in the drill too" \
+  "1 failed offsite: serving-mac turns this Mac away (ssh: connect to host serving-mac port 22: Connection refused): Remote Login must be on there and let _macbackup in" \
+  "$st $ok $REPLY"
+: >$STUB_SERVE/asleep
+print $(( EPOCHSECONDS - 2 * 86400 - 60 )) >$last
+mb run
+health mac-backup
+same "asleep, last backup 2 days ago: noted" \
+  "0 ok offsite: serving-mac is not reachable (Operation timed out), last backup 2d 00h ago" "$st $ok $REPLY"
+mb drill
+health mac-backup-drill
+same "and the drill notes it too" \
+  "0 ok offsite: serving-mac is not reachable (Operation timed out), last backup 2d 00h ago" "$st $ok $REPLY"
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: asleep within the window, noted and passes" \
+  "0 ok offsite: serving-mac is not reachable (Operation timed out), last backup 2d 00h ago" "$st $ok $REPLY"
+print $(( EPOCHSECONDS - 4 * 86400 - 60 )) >$last
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: asleep, last backup 4 days ago: fails, in one line" \
+  "1 failed offsite: serving-mac is not reachable (Operation timed out), and its last backup was 4d 00h ago (staleAfterDays 3)" \
+  "$st $ok $REPLY"
+mb run
+health mac-backup
+same "while the nightly run only notes it, so one job fails for it" \
+  "0 ok offsite: serving-mac is not reachable (Operation timed out), and its last backup was 4d 00h ago (staleAfterDays 3)" \
+  "$st $ok $REPLY"
+mb drill
+health mac-backup-drill
+same "and the drill fails too, since it can't catch up" \
+  "1 failed offsite: serving-mac is not reachable (Operation timed out), and its last backup was 4d 00h ago (staleAfterDays 3)" \
+  "$st $ok $REPLY"
+mv $last $root/last-backup
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: asleep, and no backup there yet: fails" \
+  "1 failed offsite: serving-mac is not reachable (Operation timed out), and it has no backup from this Mac yet" "$st $ok $REPLY"
+print $(( EPOCHSECONDS + 86400 )) >$last
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: a last backup ahead of the clock counts as none" \
+  "1 failed offsite: serving-mac is not reachable (Operation timed out), and it has no backup from this Mac yet" "$st $ok $REPLY"
+rm $last
+mv $root/last-backup $last
+# The Mac wakes: the next catch-up backs up and clears the failure; the one after has nothing to do.
+rm $STUB_SERVE/asleep
+mb catch-up
+health mac-backup-catch-up
+like "catch-up: awake again, backs up and passes" "0 ok offsite: snapshot [0-9a-f](#c8), * in <-> files, *" "$st $ok $REPLY"
+yes "  and the failure is gone" eval '[[ $(jq -r .failing_since $JOB_HEALTH_DIR/mac-backup-catch-up.json) == null ]]'
+yes "  and records when" [ $(( EPOCHSECONDS - $(<$last) )) -lt 600 ]
+kept=$(snapshots_offsite)
+mb catch-up
+health mac-backup-catch-up
+like "catch-up: a backup minutes old is not due" "0 ok nothing due: offsite: last backup <->s ago" "$st $ok $REPLY"
+same "  and takes no snapshot" "$kept" "$(snapshots_offsite)"
+print $(( EPOCHSECONDS - 19 * 3600 )) >$last
+mb catch-up
+health mac-backup-catch-up
+same "  nor one 19 hours old" "0 ok nothing due: offsite: last backup 19h 00m ago" "$st $ok $REPLY"
+print $(( EPOCHSECONDS - 21 * 3600 )) >$last
+mb catch-up
+health mac-backup-catch-up
+like "catch-up: one 21 hours old is due" "0 ok offsite: snapshot [0-9a-f](#c8), *" "$st $ok $REPLY"
+no "  and takes a snapshot" [ "$kept" = "$(snapshots_offsite)" ]
+# Never two at once: a catch-up while another is under way, and a backup to a target another
+# run is writing, are noted and pass, touching nothing.
+print $(( EPOCHSECONDS - 21 * 3600 )) >$last
+kept=$(snapshots_offsite)
+zsystem flock -f lock $HOME/.local/state/mac-backup/catch-up.lock
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: while another is under way, passes quietly" "0 ok another catch-up is under way" "$st $ok $REPLY"
+zsystem flock -u $lock
+zsystem flock -f lock $HOME/.local/state/mac-backup/locks/offsite
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: a target another run is writing is left to it" \
+  "0 ok offsite: another mac-backup run is backing up to it" "$st $ok $REPLY"
+mb run
+health mac-backup
+same "  and the nightly run does the same" "0 ok offsite: another mac-backup run is backing up to it" "$st $ok $REPLY"
+same "  with no snapshot from either" "$kept" "$(snapshots_offsite)"
+zsystem flock -u $lock
+# A catch-up targets only what has staleAfterDays: a config with none has nothing due.
+offsite "{\"host\": \"Serving-Mac\", \"key\": \"$pub\"}" ' '
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: a target without staleAfterDays is never due" "0 ok nothing due" "$st $ok $REPLY"
+touch $STUB_SERVE/asleep
+print $EPOCHSECONDS >$last
+mb run
+health mac-backup
+same "asleep, without staleAfterDays: fails at once" \
+  "1 failed offsite: serving-mac is not reachable (Operation timed out)" "$st $ok $REPLY"
+rm $STUB_SERVE/asleep
+offsite "{\"host\": \"Serving-Mac\", \"key\": \"$pub\"}"
+touch $STUB_SERVE/drop
+mb run
+health mac-backup
+like "asleep halfway through, within staleAfterDays: noted" \
+  "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup <->s ago" "$st $ok $REPLY"
+rm $STUB_SERVE/drop $STUB_SERVE/asleep
+# Asleep partway through a backup bigger than one waking session: the run counts the Mac as
+# away, what it sent stays there, and a later catch-up, awake, finishes.
+head -c 40000000 /dev/urandom >$HOME/me/big.bin
+packs() { find $STUB_SERVE/offsite/data -type f | wc -l | tr -d ' '; }
+before=$(packs)
+print $(( EPOCHSECONDS - 21 * 3600 )) >$last
+print 24000000 >$STUB_SERVE/cut
+mb catch-up
+health mac-backup-catch-up
+like "asleep partway through a backup: noted as not reachable" \
+  "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup 21h 0<->m ago" "$st $ok $REPLY"
+yes "  and what it sent stays there" [ $(packs) -gt $before ]
+rm -r $STUB_SERVE/cut $STUB_SERVE/cut.unlock $STUB_SERVE/asleep
+mb catch-up
+health mac-backup-catch-up
+like "  and the next catch-up finishes" "0 ok offsite: snapshot [0-9a-f](#c8), *" "$st $ok $REPLY"
+yes "  with all of it" eval 'zsh -f $mac_backup restic offsite ls latest 2>/dev/null | grep -qx -- $HOME/me/big.bin'
+rm $HOME/me/big.bin
+# A Mac that is there and still fails is in trouble, not asleep: within staleAfterDays too.
+mv $STUB_KEYCHAIN/offsite.mac-backup-restic $root/password
+print -r -- made-up-wrong-password >$STUB_KEYCHAIN/offsite.mac-backup-restic
+mb run
+health mac-backup
+same "a wrong password fails at once, however recent the last backup" \
+  "1 failed offsite: the Keychain password (mac-backup-restic) does not open the repository" "$st $ok $REPLY"
+mv $root/password $STUB_KEYCHAIN/offsite.mac-backup-restic
+: >$STUB_SERVE/authorized_keys
+mb run
+health mac-backup
+same "a key the serving Mac refuses fails at once, however recent the last backup" \
+  "1 failed offsite: serving-mac refuses this Mac's key (serve.key in local/config.json, then ./rebuild.sh there)" "$st $ok $REPLY"
+# A disk may miss nights too: not mounted is not there.
+mkdir -p $HOME/.local/state/mac-backup/last-backup
+print $EPOCHSECONDS >$HOME/.local/state/mac-backup/last-backup/disk
+print -r -- "{\"backup\": {\"targets\": [{\"name\": \"disk\", \"repository\": \"$absent/restic\", \"staleAfterDays\": 2}],
+  \"sources\": [{\"path\": \"~/me\"}], \"bundles\": []}}" >$DOTFILES_LOCAL_CONFIG
+mb run
+health mac-backup
+like "a disk not mounted, within staleAfterDays: noted" "0 ok disk: $absent is not mounted, last backup <->s ago" "$st $ok $REPLY"
+
+# The config is for one Mac, and every key of it is known and of the right type.
+print -r -- '{"backup": {"host": "Other-Mac", "targets": [{"name": "disk", "repository": "~/disk/restic"}]}}' >$DOTFILES_LOCAL_CONFIG
+mb run
+health mac-backup
+same "run: on a Mac other than backup.host fails" \
+  "1 failed backup.host is Other-Mac, and this Mac is $this_host: mac-backup backs up Other-Mac only" "$st $ok $REPLY"
+t='"name": "x", "ssh": "serving-mac"'
+for what target problem in \
+  "a target key it doesn't know" "{$t, \"appendonly\": true}" 'backup.targets: unknown key appendonly' \
+  "a serve key it doesn't know" "{$t, \"serve\": {\"host\": \"m\", \"keys\": \"\"}}" 'backup.targets: serve: unknown key keys' \
+  "both a repository and ssh" "{$t, \"repository\": \"~/r\"}" $shape \
+  "a repository with ssh false" '{"name": "x", "repository": "~/r", "ssh": false}' $shape \
+  "a repository with ssh a number" '{"name": "x", "repository": "~/r", "ssh": 5}' $shape \
+  "a repository with an ssh host that is an option" '{"name": "x", "repository": "~/r", "ssh": "-oProxyCommand=x"}' $shape \
+  "a repository that is a number, with ssh" '{"name": "x", "repository": 5, "ssh": "serving-mac"}' $shape \
+  "a repository that is a number" '{"name": "x", "repository": 5}' $shape \
+  "ssh false alone" '{"name": "x", "ssh": false}' $shape \
+  "neither a repository nor ssh" '{"name": "x"}' $shape \
+  "an ssh host that is an option" '{"name": "x", "ssh": "-oProxyCommand=x"}' $shape \
+  "appendOnly not true or false" "{$t, \"appendOnly\": \"yes\"}" \
+    'backup.targets: appendOnly is true or false, and an ssh target is always append-only' \
+  "an ssh target not append-only" "{$t, \"appendOnly\": false}" \
+    'backup.targets: appendOnly is true or false, and an ssh target is always append-only' \
+  "staleAfterDays 0" "{$t, \"staleAfterDays\": 0}" 'backup.targets: staleAfterDays is a whole number of days, 1 or more' \
+  "staleAfterDays 1.5" "{$t, \"staleAfterDays\": 1.5}" 'backup.targets: staleAfterDays is a whole number of days, 1 or more' \
+  "staleAfterDays as text" "{$t, \"staleAfterDays\": \"3\"}" 'backup.targets: staleAfterDays is a whole number of days, 1 or more' \
+  "serve on a repository" '{"name": "x", "repository": "~/r", "serve": {"host": "m"}}' \
+    'backup.targets: serve, on an ssh target only, holds the serving Mac (host) and the key init made (key)' \
+  "a serve key of another kind" "{$t, \"serve\": {\"host\": \"m\", \"key\": \"ssh-rsa AAAA\"}}" \
+    'backup.targets: serve, on an ssh target only, holds the serving Mac (host) and the key init made (key)' \
+  "a serve key that adds options" "{$t, \"serve\": {\"host\": \"m\", \"key\": \"ssh-ed25519 AAAA x\\\" y\"}}" \
+    'backup.targets: serve, on an ssh target only, holds the serving Mac (host) and the key init made (key)' \
+  "a serve host with a space" "{$t, \"serve\": {\"host\": \"a b\"}}" \
+    'backup.targets: serve, on an ssh target only, holds the serving Mac (host) and the key init made (key)' \
+  "two targets with one name" "{$t}, {$t}" 'backup.targets: two targets have the same name (in any case)' \
+  "two targets whose names differ in case only" '{"name": "t9", "repository": "~/a"}, {"name": "T9", "repository": "~/b"}' \
+    'backup.targets: two targets have the same name (in any case)'; do
+  print -r -- "{\"backup\": {\"targets\": [$target]}}" >$DOTFILES_LOCAL_CONFIG
+  mb run
+  health mac-backup
+  same "run: $what fails" "1 failed $problem $format" "$st $ok $REPLY"
+done
+for what json problem in \
+  "a backup key it doesn't know" '{"backup": {"targets": [{"name": "x", "repository": "~/r"}], "target": []}}' \
+    'backup: unknown key target' \
+  "a source key it doesn't know" '{"backup": {"targets": [{"name": "x", "repository": "~/r"}], "sources": [{"paths": "~/me"}]}}' \
+    'backup.sources: unknown key paths' \
+  "a host that is not text" '{"backup": {"host": 5, "targets": [{"name": "x", "repository": "~/r"}]}}' \
+    'backup.host: the LocalHostName of the Mac backed up'; do
+  print -r -- $json >$DOTFILES_LOCAL_CONFIG
+  mb run
+  health mac-backup
+  same "run: $what fails" "1 failed $problem $format" "$st $ok $REPLY"
+done
 
 (( fails == 0 ))
