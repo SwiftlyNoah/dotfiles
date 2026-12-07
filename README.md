@@ -222,10 +222,13 @@ fine way to start.
   are mine), the dates `mac-update` leaves
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
-  expected to be used again (`archive`), what `mac-backup` backs up and where (`backup`, below;
-  `null` for no backups), and the folders whose data must never leave this Mac,
-  where `claude-deepseek` refuses to start (`privateFolders`), and the folders Finder's sidebar
-  lists under Favorites, in order (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
+  expected to be used again (`archive`), the repos `repo-push` keeps pushed (`repoPush`: the
+  GitHub `owner` whose repos it pushes, the `repos` it pushes, by path, and the repo names to
+  `skip` because their main takes pull requests only; `null` pushes nothing), what `mac-backup`
+  backs up and where (`backup`, below; `null` for no backups), and
+  the folders whose data must never leave this Mac, where `claude-deepseek` refuses to start
+  (`privateFolders`), and the folders Finder's sidebar lists under Favorites, in order
+  (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
   the theme (`theme`: Lilac Moon is mine, so another account names another palette in
   `palette.json`, such as `"arcus"`, and its WezTerm, herdr and status line are recolored into it
   and no Lilac Moon wallpaper is built), one picture for every display (`wallpaper`, a path,
@@ -373,6 +376,25 @@ local snapshots           20      21      23
 grew most since 2026-12-04: ~/coding/.worktrees +80 GB, ~/.claude/projects +4 GB
 ```
 
+## Repos on GitHub
+
+On an account whose settings name a `repoPush.owner`, `repo-push` keeps GitHub as up to date
+as this Mac every night, for the repos `repoPush.repos` lists and no others: in each one whose
+origin is one of that owner's GitHub repos and nothing else (with git's own URL rewrites
+applied), it fetches GitHub's main and, where the local main is ahead, pushes main and the
+annotated tags on it. It never forces, never pushes another branch or uncommitted work, and
+never creates a remote. A main that has diverged from GitHub's is a failure, left for you to
+sort out. Repos named in `repoPush.skip` (main by pull request only, or a push to main that
+deploys) are left alone, and so are dotfiles and claude-pool whatever the settings say. A repo
+of the owner's in `~/coding` or `~/github` (two levels down) that the list leaves out gets a
+note in the log and in job health, and is not pushed.
+
+Nothing in `~/me` is pushed. A listed repo is refused, as a failure, when anything it has is in
+`~/me`: its folder, its work tree, its git dirs, a worktree, an object store it borrows from,
+a remote, or a git dir one of `~/me`'s repos uses. That is judged by device and inode, so no
+spelling of the path gets past. A repo anywhere in `~/me` with a GitHub remote is a failure.
+`repo-push --dry-run` shows what it would push.
+
 ## Backups
 
 Some folders exist only on this Mac (my notes, the repos with no remote) and must never go
@@ -461,7 +483,7 @@ something fails. Notifications fail too when macOS has muted terminal-notifier, 
 job here alerts through it.
 
 Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-update`, `mac-slop`,
-`mac-backup`, `agent-browser-doctor`, `once`) also leaves its last result in
+`repo-push`, `mac-backup`, `agent-browser-doctor`, `once`) also leaves its last result in
 `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`): whether it passed, a
 one-line summary, since when it has been failing, and how often it runs, so anything watching
 the Mac can tell a failing job, or one that stopped, without reading logs.
@@ -647,7 +669,7 @@ home/
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
   bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, github-setup, claude-setup,
                           mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
-                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, once
+                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, once, repo-push
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
   lib/local-config.zsh    reads your own settings
   lib/job-health.zsh      each scheduled job's last result, in ~/.local/state/job-health

@@ -514,6 +514,17 @@ in
             };
           };
         }
+        # Nightly, for an account whose local/config.json names a `repoPush.owner`: main, and
+        # the annotated tags on it, of every repo here whose main is ahead of its GitHub repo.
+        // lib.optionalAttrs ((localConfig.repoPush.owner or null) != null) {
+          repo-push = {
+            args = [ ];
+            at = {
+              Hour = 3;
+              Minute = 0;
+            };
+          };
+        }
         # With `backup` in your own settings: nightly, an encrypted backup of its sources to each
         # of its targets, and monthly, a drill that restores a sample and compares it. Through
         # Mac Jobs, which holds the permission to write to (and read back from) external disks.

@@ -145,13 +145,14 @@
 
         # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh),
         # and the guard hook's (home/.claude/hooks/guard.test.mjs); node also lets once.test.zsh
-        # run its guard cross checks. Each stubs the tools it calls and writes only to temp folders.
+        # run its guard cross checks. Each stubs the tools it calls (repo-push's pushes go to bare
+        # repos it makes) and writes only to temp folders.
         # zsh -f, since nix-darwin's /etc/zshenv would otherwise reset PATH to the Mac's, without node.
         tests =
           pkgs.runCommand "tests"
             {
               nativeBuildInputs = with pkgs; [
-                git # mac-slop.test.zsh and mac-backup.test.zsh build their repos with it
+                git # mac-slop.test.zsh, mac-backup.test.zsh and repo-push.test.zsh build their repos with it
                 jq
                 nodejs
                 restic # mac-backup.test.zsh backs up to temp repositories with it
