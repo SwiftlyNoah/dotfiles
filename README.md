@@ -222,8 +222,8 @@ fine way to start.
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), the repos `repo-push` keeps pushed (`repoPush`: the
-  GitHub `owner` whose repos it pushes, the repo names to `skip` because their main takes pull
-  requests only, and `repos` outside `~/coding` and `~/github`; `null` pushes nothing), and
+  GitHub `owner` whose repos it pushes, the `repos` it pushes, by path, and the repo names to
+  `skip` because their main takes pull requests only; `null` pushes nothing), and
   the folders whose data must never leave this Mac, where `claude-deepseek` refuses to start
   (`privateFolders`), and the folders Finder's sidebar lists under Favorites, in order
   (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
@@ -377,14 +377,20 @@ grew most since 2026-12-04: ~/coding/.worktrees +80 GB, ~/.claude/projects +4 GB
 ## Repos on GitHub
 
 On an account whose settings name a `repoPush.owner`, `repo-push` keeps GitHub as up to date
-as this Mac every night: in each repo in `~/coding` and `~/github` (two levels down) whose
-origin is one of that owner's GitHub repos and nothing else, it fetches GitHub's main and,
-where the local main is ahead, pushes main and the annotated tags on it. It never forces,
-never pushes another branch or uncommitted work, and never creates a remote. A main that has
-diverged from GitHub's is a failure, left for you to sort out, and repos named in
-`repoPush.skip` (main by pull request only, or a push to main that deploys) are left alone.
-Nothing in `~/me` is pushed, nor a repo elsewhere whose `.git` leads into `~/me`, and a repo
-anywhere in `~/me` with a GitHub remote is a failure.
+as this Mac every night, for the repos `repoPush.repos` lists and no others: in each one whose
+origin is one of that owner's GitHub repos and nothing else (with git's own URL rewrites
+applied), it fetches GitHub's main and, where the local main is ahead, pushes main and the
+annotated tags on it. It never forces, never pushes another branch or uncommitted work, and
+never creates a remote. A main that has diverged from GitHub's is a failure, left for you to
+sort out. Repos named in `repoPush.skip` (main by pull request only, or a push to main that
+deploys) are left alone, and so are dotfiles and claude-pool whatever the settings say. A repo
+of the owner's in `~/coding` or `~/github` (two levels down) that the list leaves out gets a
+note in the log and in job health, and is not pushed.
+
+Nothing in `~/me` is pushed. A listed repo is refused, as a failure, when anything it has is in
+`~/me`: its folder, its work tree, its git dirs, a worktree, an object store it borrows from,
+a remote, or a git dir one of `~/me`'s repos uses. That is judged by device and inode, so no
+spelling of the path gets past. A repo anywhere in `~/me` with a GitHub remote is a failure.
 `repo-push --dry-run` shows what it would push.
 
 ## Security

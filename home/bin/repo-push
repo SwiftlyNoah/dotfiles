@@ -1,27 +1,35 @@
 #!/bin/zsh
-# Keeps GitHub up to date with this Mac's repos: each night, every repo whose origin is one of
-# your GitHub repos and whose main is ahead of GitHub's gets main pushed, with the annotated
-# tags on it. The nightly launchd job in home.nix runs it.
+# Keeps GitHub up to date with this Mac's repos: each night, every repo repoPush.repos lists
+# whose origin is one of your GitHub repos and whose main is ahead of GitHub's gets main
+# pushed, with the annotated tags on it. The nightly launchd job in home.nix runs it.
 #
 #   repo-push             fetch each repo's main from GitHub, then push where main is ahead
 #   repo-push --dry-run   fetch, then print what a push would send, sending nothing
 #
-# Repos: every git repo (not a linked worktree) in ~/coding and ~/github, two levels deep,
-# and the `repos` in local/config.json's `repoPush`. Pushed: a repo whose origin has one URL,
-# github.com/<owner>/<name> over HTTPS or SSH, unless `skip` names it (a repo whose main
-# takes pull requests only). Only main is pushed, never forced, and only once GitHub's main
-# is part of it: a main that has diverged from GitHub's is a failure, left as it is.
-# Uncommitted work stays where it is, and no remote or GitHub repo is ever created.
+# Pushed: only the repos local/config.json's `repoPush.repos` lists, each with an origin that
+# has one URL, github.com/<owner>/<name> over HTTPS or SSH once git's own URL rewrites
+# (insteadOf, pushInsteadOf) are applied, and that pushes nowhere else. Never one that `skip`
+# names (main by pull request only), nor dotfiles or claude-pool, whose main takes pull
+# requests only whatever the settings say. Only main is pushed, never forced, and only once
+# GitHub's main is part of it: a main that has diverged from GitHub's is a failure, left as it
+# is. Uncommitted work stays where it is, and no remote or GitHub repo is ever created. A repo
+# of the owner's in ~/coding or ~/github (two levels down) that the list leaves out gets a
+# note, and is not pushed.
 #
-# Nothing in ~/me reaches GitHub: its repos, at any depth, are never pushed, and one with a
-# GitHub remote (also through an SSH Host alias) is a failure. A repo counts as ~/me's when its
-# folder or the git dir git really uses is there, so a .git link or gitdir file elsewhere that
-# leads into ~/me is never pushed either. Git signs in to GitHub as it does in a terminal (osxkeychain, on this Mac) with
+# Nothing in ~/me reaches GitHub. Its repos, at any depth, are never pushed, and one with a
+# GitHub remote (also through an SSH Host alias) is a failure. A listed repo is refused, as a
+# failure, when anything it has is in ~/me: its folder, its work tree, its git dirs, any of its
+# worktrees, an object store it borrows from (alternates), a remote URL, or a git dir one of
+# ~/me's repos uses. In ~/me means ~/me itself or any folder inside it, judged by device and
+# inode, so no spelling of the path (a link, other capitals, /System/Volumes/Data) gets past;
+# a path git or a file gives that starts with /. (/.nofollow, /.vol) is refused outright.
+# Git signs in to GitHub as it does in a terminal (osxkeychain, on this Mac) with
 # prompts off, each fetch or push limited to REPO_PUSH_TIMEOUT seconds (300): a run that
 # cannot reach or sign in to GitHub stops with one line saying what is missing. Every run
 # but a dry run leaves its result in job health (home/lib/job-health.zsh).
 emulate -L zsh
 setopt no_unset pipe_fail null_glob extended_glob
+zmodload -F zsh/stat b:zstat
 export PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 # Git's messages in English, which the failures below are read from, and never a prompt. Run
 # from a git hook or alias, git's own settings for that one repo are dropped.
@@ -44,11 +52,33 @@ failed=() stopped=
 row() { print -r -- "${(r:6:)1}  $2${3:+  $3}"; } # what happens, repo, details
 fail() { row FAIL $1 $2; failed+=($1); }       # repo, why
 plural() { REPLY="$1 $2"; (( $1 == 1 )) || REPLY+=s; } # count, noun
-# The GitHub repo name an origin URL points to, lowercased, in $REPLY.
+# The GitHub repo name an origin URL points to, lowercased, in $REPLY. REPO_PUSH_TEST_GITHUB
+# (tests only) lists URL prefixes that stand in for https://github.com/.
 github_name() { # url
-  [[ ${(L)1} =~ '^(https://([^/@]+@)?github\.com/|(ssh://)?git@github\.com[:/])([^/]+)/([a-z0-9._-]+)/?$' &&
+  local url=$1 prefix
+  for prefix in ${=REPO_PUSH_TEST_GITHUB:-}; do
+    [[ ${url[1,$#prefix]} == "$prefix" ]] && { url=https://github.com/${url[$#prefix+1,-1]}; break; }
+  done
+  [[ ${(L)url} =~ '^(https://([^/@]+@)?github\.com/|(ssh://)?git@github\.com[:/])([^/]+)/([a-z0-9._-]+)/?$' &&
     $match[4] == "${(L)owner}" ]] || return 1
   REPLY=${match[5]%.git}
+}
+# origin's GitHub repo name in $REPLY, from the URLs git really uses (its URL rewrites
+# applied). Status 1: no origin; 2: more than one URL to fetch from; 3: not on GitHub under
+# the owner; 4: it pushes somewhere else.
+origin_github() { # repo
+  local urls url github
+  urls=(${(f)"$(git -C $1 remote get-url --all origin 2>/dev/null)"})
+  (( $#urls )) || return 1
+  (( $#urls == 1 )) || return 2
+  github_name $urls[1] || return 3
+  github=$REPLY
+  urls=(${(f)"$(git -C $1 remote get-url --push --all origin 2>/dev/null)"})
+  (( $#urls )) || return 4
+  for url in $urls; do
+    github_name $url && [[ $REPLY == $github ]] || return 4
+  done
+  REPLY=$github
 }
 # A problem that would stop every repo the same way, in $REPLY.
 blocker() { # repo, git's exit status, git's output
@@ -83,14 +113,81 @@ on_github() { # repo
   done
   return 1
 }
-# Whether a repo is ~/me's: its folder, or the git dir git uses for it (a .git link or gitdir
-# file can lead into ~/me from anywhere), is in ~/me, also as /System/Volumes/Data spells it.
-# Status 2 when git cannot read the repo.
-in_me() { # repo
-  local dirs dir
-  dirs=$(git -C $1 rev-parse --path-format=absolute --git-common-dir --absolute-git-dir 2>/dev/null) || return 2
-  for dir in $1 ${(f)dirs}; do
-    [[ ${(L)dir:A} == (${(L)me}|/system/volumes/data${(L)me})(/*|) ]] && return 0
+# A path's device and inode in $REPLY, following links; status 1 when it does not exist.
+file_id() { # path
+  local -A st
+  zstat -H st -- $1 2>/dev/null || return 1
+  REPLY=$st[device]:$st[inode]
+}
+# Whether a path is in ~/me: it, or a folder above it, is ~/me itself by device and inode, so
+# every spelling of ~/me counts. A path that starts with /. (/.nofollow, /.vol, /.resolve)
+# names a file some other way than by its folders, so it counts too.
+me_path() { # absolute path
+  local dir=$1
+  [[ $dir == /.* ]] && return 0
+  dir=${dir:A}
+  [[ $dir == /.* ]] && return 0
+  while true; do
+    file_id $dir && [[ $REPLY == $me_id ]] && return 0
+    [[ $dir == / ]] && return 1
+    dir=${dir:h}
+  done
+}
+# The folder on this Mac a remote URL names, in $REPLY; status 1 for a URL elsewhere.
+local_url() { # url, repo it is relative to
+  local url=$1
+  case $url in
+    ([Ff][Ii][Ll][Ee]://*) url=${url#????://}; url=${url#localhost} ;;
+    (*://* | *::*) return 1 ;;  # another machine, or a remote helper
+    ([^/]#:*) return 1 ;;       # scp style: host:path
+  esac
+  [[ $url == \~/* ]] && url=$HOME/${url#\~/}
+  [[ $url == /* ]] || url=$2/$url
+  REPLY=$url
+}
+# Whether anything a repo has is in ~/me: its folder, its work tree, its git dirs, any of its
+# worktrees, any object store it borrows from (alternates, followed down), any remote URL on
+# this Mac (as written and as git rewrites it), or a git dir that one of ~/me's repos uses.
+# Status 2 when git cannot say, which refuses the repo too.
+shares_me() { # repo
+  local out dirs dir line url seen=() stores=()
+  out=$(git -C $1 rev-parse --path-format=absolute --git-common-dir --absolute-git-dir --show-toplevel 2>/dev/null) ||
+    return 2
+  dirs=(${(f)out})
+  (( $#dirs == 3 )) || return 2
+  for dir in $1 $dirs; do
+    me_path $dir && return 0
+  done
+  for dir in $dirs[1,2]; do
+    file_id $dir && (( ${me_git_dirs[(Ie)$REPLY]} )) && return 0
+  done
+  out=$(git -C $1 worktree list --porcelain 2>/dev/null) || return 2
+  for line in ${(M)${(f)out}:#worktree *}; do
+    me_path ${line#worktree } && return 0
+  done
+  stores=($dirs[1]/objects)
+  while (( $#stores )); do
+    dir=${stores[1]:A}
+    shift stores
+    (( ${seen[(Ie)$dir]} )) && continue
+    seen+=($dir)
+    me_path $dir && return 0
+    [[ -e $dir/info/alternates ]] || continue
+    [[ -r $dir/info/alternates ]] || return 2
+    for line in ${(f)"$(<$dir/info/alternates)"}; do
+      [[ -z $line || $line == \#* ]] && continue
+      [[ $line == \"* ]] && return 2 # a quoted path: not read here, so refused
+      [[ $line == /* ]] || line=$dir/$line
+      stores+=($line)
+    done
+  done
+  out=$(git -C $1 config --get-regexp '^remote\..*\.(url|pushurl)$' 2>/dev/null)
+  local urls=(${${(f)out}#* })
+  for line in ${(f)"$(git -C $1 remote 2>/dev/null)"}; do
+    urls+=(${(f)"$(git -C $1 remote get-url --all $line 2>/dev/null; git -C $1 remote get-url --push --all $line 2>/dev/null)"})
+  done
+  for url in $urls; do
+    local_url $url $1 && me_path $REPLY && return 0
   done
   return 1
 }
@@ -107,55 +204,59 @@ if [[ -z $owner ]]; then
   exit 1
 fi
 skip=(${(L)${(f)"$(local_config '.repoPush.skip[]?')"}})
+always=(dotfiles claude-pool) # main by pull request only, which GitHub does not enforce for every one
 
 print -- "repo-push $(date '+%Y-%m-%d %H:%M')${push_flags:+, dry run}"
 
-# Repos: a .git folder (a linked worktree or submodule has a .git file), each once, by the
-# path it really has; repoPush.repos may also name one whose .git is a link or gitdir file.
-repos=($HOME/(coding|github)/*/.git(/) $HOME/(coding|github)/*/*/.git(/))
-repos=(${repos:h})
-for repo in ${(f)"$(local_config '.repoPush.repos[]?')"}; do
-  repo=$(local_path $repo)
-  [[ -e $repo/.git ]] && repos+=($repo) || fail ${repo/#$HOME/\~} "is in repoPush.repos but is not a git repo"
-done
-repos=(${(ou)repos:A})
 home=${HOME:A}
 # ~/me's repos at any depth (a .git folder, or a submodule's or worktree's .git file), never
-# looking inside a .git or node_modules folder, and every repo above that is really ~/me's,
-# are only checked for GitHub remotes.
-me=${${:-$HOME/me}:A}
-private=(${(f)"$(find $me \( -name .git -o -name node_modules \) -prune -name .git -print 2>/dev/null)"})
-private=(${private:h})
-others=()
-for repo in $repos; do
-  in_me $repo
-  case $? in
-    0) private+=($repo) ;;
-    1) others+=($repo) ;;
-    *) fail ${repo/#$home/\~} "git cannot read it, nothing pushed from it" ;;
-  esac
-done
-repos=($others)
-private=(${(ou)private})
+# looking inside a .git or node_modules folder, are only checked for GitHub remotes. The git
+# dirs they use are kept, so a repo elsewhere that uses one of them is refused.
+me_id=
+file_id $HOME/me && me_id=$REPLY
+private=(${(f)"$(find ${${:-$HOME/me}:A} \( -name .git -o -name node_modules \) -prune -name .git -print 2>/dev/null)"})
+private=(${(ou)private:h})
+me_git_dirs=()
 for repo in $private; do
+  for dir in ${(f)"$(git -C $repo rev-parse --path-format=absolute --git-common-dir --absolute-git-dir 2>/dev/null)"}; do
+    file_id $dir && me_git_dirs+=($REPLY)
+  done
   on_github $repo &&
     fail ${repo/#$home/\~} "has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it"
 done
 plural $#private repo
 (( $#private )) && row never "~/me" "$REPLY, checked for GitHub remotes only"
 
+# The repos to push: those repoPush.repos lists, each once by the path it really has, unless
+# anything they have is in ~/me.
+listed=()
+for repo in ${(f)"$(local_config '.repoPush.repos[]?')"}; do
+  repo=$(local_path $repo)
+  [[ -e $repo/.git ]] && listed+=(${repo:A}) || fail ${repo/#$HOME/\~} "is in repoPush.repos but is not a git repo"
+done
+listed=(${(ou)listed})
+repos=()
+for repo in $listed; do
+  shares_me $repo
+  case $? in
+    0) fail ${repo/#$home/\~} "has git data in ~/me (its folder, work tree, git dir, a worktree, alternates or a remote); nothing pushed from it" ;;
+    1) repos+=($repo) ;;
+    *) fail ${repo/#$home/\~} "git cannot say where its data is, nothing pushed from it" ;;
+  esac
+done
+
 for repo in $repos; do
   name=${repo/#$home/\~}
   # Git fetches from origin's first URL and pushes to all of them: exactly one, on GitHub.
-  urls=(${(f)"$(git -C $repo config --get-all remote.origin.url)"})
-  (( $#urls )) || { row skip $name "no origin"; continue; }
-  (( $#urls == 1 )) || { row skip $name "origin has more than one URL"; continue; }
-  github_name $urls[1] || { row skip $name "origin is not github.com/$owner"; continue; }
+  origin_github $repo
+  case $? in
+    1) row skip $name "no origin"; continue ;;
+    2) row skip $name "origin has more than one URL"; continue ;;
+    3) row skip $name "origin is not github.com/$owner"; continue ;;
+    4) row skip $name "origin pushes somewhere other than its URL"; continue ;;
+  esac
   github=$REPLY
-  for push_url in ${(f)"$(git -C $repo config --get-all remote.origin.pushurl)"}; do
-    github_name $push_url && [[ $REPLY == $github ]] || { github=; break; }
-  done
-  [[ -n $github ]] || { row skip $name "origin pushes somewhere other than its URL"; continue; }
+  (( ${always[(Ie)$github]} )) && { row skip $name "$github takes pull requests only (always)"; continue; }
   (( ${skip[(Ie)$github]} )) && { row skip $name "$github takes pull requests only (repoPush.skip)"; continue; }
   main=$(git -C $repo rev-parse --verify -q 'refs/heads/main^{commit}') || { row skip $name "no main branch"; continue; }
 
@@ -214,10 +315,28 @@ for repo in $repos; do
   fi
 done
 
+# The owner's repos in ~/coding and ~/github that repoPush.repos leaves out: a note each.
+unlisted=()
+if [[ -z $stopped ]]; then
+  found=($HOME/(coding|github)/*/.git(/) $HOME/(coding|github)/*/*/.git(/))
+  for repo in ${(ou)${found:h}:A}; do
+    (( ${listed[(Ie)$repo]} )) && continue
+    shares_me $repo; (( $? == 1 )) || continue
+    origin_github $repo || continue
+    (( ${always[(Ie)$REPLY]} || ${skip[(Ie)$REPLY]} )) && continue
+    row note ${repo/#$home/\~} "origin is $owner/$REPLY, but repoPush.repos does not list it; not pushed"
+    unlisted+=(${repo/#$home/\~})
+  done
+fi
+
 plural $pushed repo
 summary="${${dry_run:#0}:+would have }pushed $REPLY"
 plural $#failed failure
 summary+=", $REPLY${failed:+ (${(j:, :)failed})}"
+if (( $#unlisted )); then
+  plural $#unlisted "unlisted repo"
+  summary+=", $REPLY (${(j:, :)unlisted})"
+fi
 [[ -n $stopped ]] && summary="$stopped; stopped there, $summary"
 print -r -- $summary
 (( dry_run )) && { (( ! $#failed )); exit; }

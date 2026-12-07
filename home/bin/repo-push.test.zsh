@@ -1,8 +1,9 @@
 #!/bin/zsh
 # Checks repo-push against bare repos in a temp folder standing in for GitHub: the repos'
 # origins say https://github.com/SwiftlyNoah/<name>.git (or the SSH form), and the test's own
-# git config rewrites them to file:// URLs there (url.<base>.insteadOf), so the owner match
-# applies as it does on a real Mac.
+# git config rewrites them to file:// URLs there (url.<base>.insteadOf). repo-push matches the
+# URLs git really uses, so REPO_PUSH_TEST_GITHUB tells it those file:// URLs stand in for
+# https://github.com/.
 # Run: zsh -f home/bin/repo-push.test.zsh
 # HOME, git's global config, local/config.json and job health all point into a temp folder,
 # and git reads no system config, so nothing outside it is read or written.
@@ -14,7 +15,8 @@ integer fails=0 run_status
 export HOME=$tmp/home USER=${USER:-test} XDG_CONFIG_HOME=$tmp/xdg JOB_HEALTH_DIR=$tmp/health
 export DOTFILES_LOCAL_CONFIG=$tmp/config.json GIT_CONFIG_NOSYSTEM=1 REPO_PUSH_TIMEOUT=30
 unset GIT_CONFIG_GLOBAL GIT_DIR GIT_WORK_TREE GIT_ASKPASS SSH_ASKPASS
-github=$tmp/github
+gh=$tmp/github github=$tmp/github/SwiftlyNoah # GitHub, and the owner's repos on it
+export REPO_PUSH_TEST_GITHUB="file://$gh/ locked::$gh/ slow::$gh/"
 health=$JOB_HEALTH_DIR/repo-push.json
 mkdir -p $HOME $github $tmp/bin
 print -r -- "[user]
@@ -31,9 +33,9 @@ print -r -- "[user]
 [url \"file://$github/\"]
   insteadOf = https://github.com/SwiftlyNoah/
   insteadOf = git@github.com:SwiftlyNoah/
-[url \"locked::x/\"]
+[url \"locked::$github/locked\"]
   insteadOf = https://github.com/SwiftlyNoah/locked
-[url \"slow::x/\"]
+[url \"slow::$github/slow\"]
   insteadOf = https://github.com/SwiftlyNoah/slow" >$HOME/.gitconfig
 # Remote helpers for GitHub refusing to talk: one that cannot sign in, one that never answers.
 zsh_bin=$(whence -p zsh)
@@ -80,7 +82,14 @@ repos() { # repoPush.repos becomes these
   jq '.repoPush.repos = $ARGS.positional' --args "$@" <$DOTFILES_LOCAL_CONFIG >$tmp/config.next &&
     mv $tmp/config.next $DOTFILES_LOCAL_CONFIG
 }
-repos '~/projects/extra' '~/projects/later' '~/projects/linked' '~/projects/gitfile'
+# repo-push pushes only the repos repoPush.repos lists: the cases below, each listed.
+clean=('~/coding/ahead' '~/coding/equal' '~/coding/tagged' '~/coding/behind' '~/projects/extra'
+  '~/projects/later' '~/github/SwiftlyNoah/diverged' '~/coding/fresh' '~/github/SwiftlyNoah/guarded'
+  '~/coding/elsewhere' '~/coding/mirrored' '~/coding/twourl' '~/coding/local-only' '~/coding/no-main'
+  '~/coding/rewritten' '~/coding/dots')
+into_me=('~/projects/linked' '~/projects/gitfile' '~/projects/nofollow' '~/coding/cwt' '~/coding/wtmain'
+  '~/coding/sep' '~/coding/borrow' '~/coding/borrow2' '~/coding/mirror')
+repos $clean '~/coding/declined' $into_me
 remote ahead; repo coding/ahead https://github.com/SwiftlyNoah/ahead.git; publish coding/ahead
 commits $HOME/coding/ahead 2
 git -C $HOME/coding/ahead tag -a v1 -m v1 # annotated, on main: goes along
@@ -121,6 +130,18 @@ commits $HOME/coding/twourl 1
 repo coding/local-only
 git init -q -b trunk $HOME/coding/no-main; commits $HOME/coding/no-main 1
 git -C $HOME/coding/no-main remote add origin https://github.com/SwiftlyNoah/no-main.git
+# Git's own URL rewrites count: origin says rewritten, but pushInsteadOf sends pushes to
+# victim, an empty repo on GitHub.
+remote rewritten; repo coding/rewritten https://github.com/SwiftlyNoah/rewritten.git; publish coding/rewritten
+commits $HOME/coding/rewritten 1
+remote victim
+git -C $HOME/coding/rewritten config url.file://$github/victim.git.pushInsteadOf https://github.com/SwiftlyNoah/rewritten.git
+# dotfiles takes pull requests only, even when listed and not in repoPush.skip.
+remote dotfiles; repo coding/dots https://github.com/SwiftlyNoah/dotfiles.git; publish coding/dots
+commits $HOME/coding/dots 1
+# One of the owner's repos that repoPush.repos leaves out: a note, never pushed.
+remote unlisted; repo coding/unlisted https://github.com/SwiftlyNoah/unlisted.git; publish coding/unlisted
+commits $HOME/coding/unlisted 1
 # ~/me: a module that somehow has a GitHub remote, one whose remote is GitHub under an SSH
 # Host alias, one whose SSH remote is elsewhere, and a link to the first from ~/coding, which
 # must count as ~/me too.
@@ -155,18 +176,59 @@ ln -s $store/linked.git $HOME/projects/linked/.git
 data=/System/Volumes/Data${store:A}
 [[ -d $data ]] || data=$store
 print -r -- "gitdir: $data/gitfile.git" >$HOME/projects/gitfile/.git
+# Listed repos with git data in ~/me some other way, each ahead of an empty GitHub repo or
+# one it published to:
+# a gitdir file spelling ~/me as /.nofollow does,
+remote nofollow
+git init -q --separate-git-dir $store/nofollow.git $HOME/projects/nofollow
+git -C $HOME/projects/nofollow remote add origin https://github.com/SwiftlyNoah/nofollow.git
+commits $HOME/projects/nofollow 2
+data=/.nofollow${store:A}
+[[ -d $data ]] || data=$store
+print -r -- "gitdir: $data/nofollow.git" >$HOME/projects/nofollow/.git
+# a work tree in ~/me (core.worktree),
+remote cwt; repo coding/cwt https://github.com/SwiftlyNoah/cwt.git
+mkdir -p $HOME/me/cwt-tree
+git -C $HOME/coding/cwt config core.worktree $HOME/me/cwt-tree
+commits $HOME/coding/cwt 1
+# a linked worktree in ~/me where main is checked out and committed to,
+remote wtmain; repo coding/wtmain https://github.com/SwiftlyNoah/wtmain.git; publish coding/wtmain
+git -C $HOME/coding/wtmain switch -q -c side
+git -C $HOME/coding/wtmain worktree add -q $HOME/me/wt main
+commits $HOME/me/wt 1
+# a ~/me repo whose git dir is the listed repo's (git init --separate-git-dir from ~/me),
+remote sep; mkdir -p $HOME/coding/sep
+git init -q --separate-git-dir $HOME/coding/sep/.git $HOME/me/sep
+git -C $HOME/me/sep remote add origin https://github.com/SwiftlyNoah/sep.git
+commits $HOME/me/sep 2
+# objects borrowed from a ~/me repo (git clone --shared), directly and through another
+# clone that borrows them in turn,
+remote borrow; remote borrow2
+repo me/vault; commits $HOME/me/vault 1
+git clone -q --shared $HOME/me/vault $HOME/coding/borrow
+git -C $HOME/coding/borrow remote set-url origin https://github.com/SwiftlyNoah/borrow.git
+git clone -q --shared $HOME/me/vault $HOME/coding/mid
+git clone -q --shared $HOME/coding/mid $HOME/coding/borrow2
+git -C $HOME/coding/borrow2 remote set-url origin https://github.com/SwiftlyNoah/borrow2.git
+# and another remote, given relative to the repo, in ~/me.
+remote mirror; repo coding/mirror https://github.com/SwiftlyNoah/mirror.git; publish coding/mirror
+commits $HOME/coding/mirror 1
+git -C $HOME/coding/mirror remote add backup ../../me/backup.git
 
 typeset -A before # each GitHub repo's main before any run
 for bare in $github/*.git; before[${bare:t:r}]=$(git -C $bare rev-parse -q --verify refs/heads/main)
 github_main() { git -C $github/$1.git rev-parse -q --verify refs/heads/main; }
 github_tags() { git -C $github/$1.git tag --list | sort | tr '\n' ' '; }
 unchanged() { # GitHub repos that no run may change
-  local name
+  local name moved=()
   for name; do
-    [[ $(github_main $name) == ${before[$name]} ]] || { fail "$name on GitHub unchanged" "main moved"; return; }
+    [[ $(github_main $name) == ${before[$name]} ]] || moved+=($name)
   done
-  pass "on GitHub unchanged: $*"
+  if (( $#moved )); then fail "on GitHub unchanged: $*" "main moved: $moved"; else pass "on GitHub unchanged: $*"; fi
 }
+
+into="has git data in ~/me (its folder, work tree, git dir, a worktree, alternates or a remote); nothing pushed from it"
+moved=(nofollow cwt wtmain sep borrow borrow2 mirror rewritten dotfiles unlisted) # ahead of GitHub, never pushed
 
 # A dry run says what a push would send, and sends nothing.
 run --dry-run
@@ -174,9 +236,10 @@ has "dry run: ahead" 'push    ~/coding/ahead  would push 2 commits, 1 tag'
 has "dry run: GitHub without a main" 'push    ~/coding/fresh  would push 2 commits'
 has "dry run: a new tag on a main GitHub has" 'push    ~/coding/tagged  would push 1 tag'
 has "dry run: a repo from repoPush.repos" 'push    ~/projects/extra  would push 2 commits'
+summary='pushed 4 repos, 17 failures (~/me/academics/2026/fall/deep, ~/me/aliased, ~/me/secret, ~/me/sep, ~/me/wt, ~/projects/later, ~/coding/borrow, ~/coding/borrow2, ~/coding/cwt, ~/coding/mirror, ~/coding/sep, ~/coding/wtmain, ~/projects/gitfile, ~/projects/linked, ~/projects/nofollow, ~/coding/declined, ~/github/SwiftlyNoah/diverged), 1 unlisted repo (~/coding/unlisted)'
 has "dry run: summary" \
-  'would have pushed 5 repos, 7 failures (~/projects/later, ~/me/academics/2026/fall/deep, ~/me/aliased, ~/me/secret, ~/projects/gitfile, ~/projects/linked, ~/github/SwiftlyNoah/diverged)'
-unchanged ahead declined extra fresh Tagged deep linked gitfile
+  'would have pushed 5 repos, 16 failures (~/me/academics/2026/fall/deep, ~/me/aliased, ~/me/secret, ~/me/sep, ~/me/wt, ~/projects/later, ~/coding/borrow, ~/coding/borrow2, ~/coding/cwt, ~/coding/mirror, ~/coding/sep, ~/coding/wtmain, ~/projects/gitfile, ~/projects/linked, ~/projects/nofollow, ~/github/SwiftlyNoah/diverged), 1 unlisted repo (~/coding/unlisted)'
+unchanged ahead declined extra fresh Tagged deep linked gitfile $moved
 check "dry run: no new tags on GitHub" '[[ -z $(github_tags ahead)$(github_tags Tagged) ]]'
 check "dry run: no job health file" '[[ ! -e $health ]]'
 check "dry run: exits 1 when something would fail" '(( run_status == 1 ))'
@@ -215,27 +278,42 @@ has "~/me: a GitHub remote is a failure" \
 has "~/me: GitHub under an SSH Host alias is a failure" \
   'FAIL    ~/me/aliased  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
 check "~/me: an SSH remote elsewhere is not GitHub" '[[ $out != *"~/me/notes"* ]]'
-has "~/me: counted, never pushed" 'never   ~/me  7 repos, checked for GitHub remotes only'
+has "~/me: counted, never pushed" 'never   ~/me  8 repos, checked for GitHub remotes only'
 check "~/me: a link to it from ~/coding is ~/me too" '[[ $out != *secret-link* ]]'
 has "~/me: a repo four folders down with a GitHub remote is a failure" \
   'FAIL    ~/me/academics/2026/fall/deep  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
 check "~/me: nothing inside node_modules is looked at" '[[ $out != *node_modules* ]]'
 check "~/me: a .git git cannot read prints nothing" '[[ $out != *"not a git repository"* ]]'
 has "~/me: a .git link into it is ~/me's" \
-  'FAIL    ~/projects/linked  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
-has "~/me: a gitdir file into it is ~/me's" \
-  'FAIL    ~/projects/gitfile  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
-unchanged behind diverged guarded declined mirrored twourl secret deep linked gitfile
+  "FAIL    ~/projects/linked  $into"
+has "~/me: a gitdir file into it is ~/me's" "FAIL    ~/projects/gitfile  $into"
+for case in "nofollow:a gitdir file spelling ~/me with /.nofollow" "coding/cwt:a work tree in ~/me" \
+  "coding/wtmain:a linked worktree in ~/me" "coding/sep:a ~/me repo's git dir" \
+  "coding/borrow:objects borrowed from ~/me" "coding/borrow2:objects borrowed from ~/me through another clone" \
+  "coding/mirror:a remote in ~/me"; do
+  [[ ${case%%:*} == */* ]] && dir=${case%%:*} || dir=projects/${case%%:*}
+  has "~/me: ${case#*:}" "FAIL    ~/$dir  $into"
+done
+has "~/me: a ~/me repo with its git dir elsewhere still counts" \
+  'FAIL    ~/me/sep  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
+has "git's pushInsteadOf counts" 'skip    ~/coding/rewritten  origin pushes somewhere other than its URL'
+check "git's pushInsteadOf: nothing reaches where it points" '[[ -z $(github_main victim) ]]'
+has "dotfiles is never pushed, even when listed" 'skip    ~/coding/dots  dotfiles takes pull requests only (always)'
+has "an unlisted repo: a note" \
+  'note    ~/coding/unlisted  origin is SwiftlyNoah/unlisted, but repoPush.repos does not list it; not pushed'
+check "a link into ~/me from ~/coding gets no note" '[[ $out != *secret-link* ]]'
+unchanged behind diverged guarded declined mirrored twourl secret deep linked gitfile $moved
 check "the run exits 1" '(( run_status == 1 ))'
+has "the run's summary" $summary
 check "job health: the failures by name" \
   'jq -e ".label == \"repo-push\" and .ok == false and .every_minutes == 1440
-    and .summary == \"pushed 4 repos, 8 failures (~/projects/later, ~/me/academics/2026/fall/deep, ~/me/aliased, ~/me/secret, ~/projects/gitfile, ~/projects/linked, ~/coding/declined, ~/github/SwiftlyNoah/diverged)\"
+    and (.summary | startswith(\"pushed 4 repos, 17 failures (~/me/academics/2026/fall/deep, ~/me/aliased, \"))
     and (.log | endswith(\"/Library/Logs/repo-push.log\"))" $health >/dev/null'
 
 # Once the failures are gone, a second run finds everything up to date and passes.
-rm -rf $HOME/github/SwiftlyNoah/diverged $HOME/coding/declined $HOME/me/secret $HOME/me/aliased \
-  $HOME/me/academics $store $HOME/projects/linked $HOME/projects/gitfile
-repos '~/projects/extra' '~/projects/later'
+rm -rf $HOME/github/SwiftlyNoah/diverged $HOME/coding/declined $HOME/me $HOME/projects/linked \
+  $HOME/projects/gitfile $HOME/projects/nofollow $HOME/coding/(cwt|wtmain|sep|borrow|borrow2|mid|mirror|unlisted)
+repos ${clean:#\~/github/SwiftlyNoah/diverged}
 git init -q $HOME/projects/later
 # Run as from a git hook or alias, with git's settings for one repo: they are dropped.
 GIT_DIR=$tmp/nowhere GIT_CONFIG_PARAMETERS="'remote.origin.pushurl'='https://github.com/someone-else/x.git'" run
@@ -250,6 +328,7 @@ run
 check "no repoPush.owner: a failure, nothing pushed" \
   '(( run_status == 1 )) && jq -e ".ok == false and (.summary | startswith(\"repoPush.owner is not set\"))" $health >/dev/null'
 config SwiftlyNoah
+repos '~/coding/locked' '~/coding/next'
 rm -rf $HOME/coding $HOME/github $HOME/projects $HOME/me
 repo coding/locked https://github.com/SwiftlyNoah/locked.git
 repo coding/next https://github.com/SwiftlyNoah/next.git
@@ -262,6 +341,7 @@ check "no sign-in: job health" \
   'jq -e ".ok == false and (.summary | startswith(\"git has no GitHub sign-in here\"))" $health >/dev/null'
 rm -rf $HOME/coding/locked $HOME/coding/next
 repo coding/slow https://github.com/SwiftlyNoah/slow.git
+repos '~/coding/slow'
 REPO_PUSH_TIMEOUT=1 run
 check "no answer: a time limit" \
   '[[ $out == *"git took over 1 s talking to GitHub (a keychain prompt waiting for an answer?); stopped there"* ]]'
