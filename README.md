@@ -420,7 +420,8 @@ in your own settings:
   is `~/medical`, is inside it or holds it (`~`, `/`), under any name (`/System/Volumes/Data`,
   `/.nofollow`, a link), fails the run instead. Hard links and git alternates that point into
   `~/medical` from elsewhere are out of scope: nothing here looks for them. So is a disk image
-  made from the home folder itself. A disk in `/Volumes` holds sources only when it is not
+  made from the home folder itself, and any other copy of `~/medical` kept at a different path on a
+  `/Volumes` disk. A disk in `/Volumes` holds sources only when it is not
   one of macOS's own (hidden, `com.apple.*`, Recovery) and not a Time Machine destination.
 - **Every night** (with `backup` set, `./rebuild.sh` adds the jobs) `mac-backup run` backs up
   to each target, then keeps 7 daily, 5 weekly and 12 monthly snapshots (a night that missed

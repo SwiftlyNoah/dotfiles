@@ -405,7 +405,7 @@ cmd_run() {
   partial=failures
   for name repo in $targets; backup_target $name $repo
   (( bundled )) && notes+=("$bundled repo${${bundled:#1}:+s} with no remote bundled")
-  job_health_note ${(j:; :)notes}
+  job_health_note "${(j:; :)notes}"
 }
 
 # Prove a target restores: restic checks the repository and reads a twelfth of its data (a
@@ -458,7 +458,7 @@ drill_target() { # name, repository
 cmd_drill() {
   local name repo
   for name repo in $targets; drill_target $name $repo
-  job_health_note ${(j:; :)notes}
+  job_health_note "${(j:; :)notes}"
 }
 
 case ${1:-} in
