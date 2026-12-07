@@ -297,6 +297,38 @@ config '[{"path": "~/me"}]' $absent/restic '["/", "/System/Volumes/Data"]'
 mb run
 health mac-backup
 same "/ as a bundle root is refused, under either name" "1 failed backup.bundles: refusing / (and 2 more)" "$st $ok $REPLY"
+# macOS's own prefixes name the same folders (/.nofollow, /.resolve/1), and a link leads to
+# ~/medical: refused by identity, whatever the text says.
+H=${HOME:A}
+ln -s $HOME/medical $HOME/to-medical
+config "[{\"path\": \"/.nofollow$H/medical\"}, {\"path\": \"/.nofollow$H\"}, {\"path\": \"/.resolve/1$H/medical\"},
+  {\"path\": \"/.resolve/1$H\"}, {\"path\": \"~/to-medical/\"}, {\"path\": \"~/me\"}]"
+mb run
+health mac-backup
+same "~/medical and the home under /.nofollow and /.resolve, and a link, are refused as sources" \
+  "1 failed backup.sources: refusing /.nofollow$H/medical (and 4 more)" "$st $ok $REPLY"
+like "the other sources are backed up" "*disk: snapshot * files*" "$out"
+no "and nothing of ~/medical is" medical_in_snapshot
+config '[{"path": "~/me"}]' '' "[\"/.nofollow$H\", \"/.resolve/1$H\", \"/.nofollow$H/medical/repo\", \"~/to-medical\", \"~/coding\"]"
+mb run
+health mac-backup
+same "and as bundle roots" "1 failed backup.bundles: refusing /.nofollow$H (and 3 more)" "$st $ok $REPLY"
+yes "~/coding's repo is bundled" in_snapshot .local/state/mac-backup/bundles/coding/solo.bundle
+no "but nothing of ~/medical" medical_in_snapshot
+# Only folders in the home or on a disk in /Volumes.
+mkdir -p $root/elsewhere
+config "[{\"path\": \"$root/elsewhere\"}]" $absent/restic "[\"$root/elsewhere\"]"
+mb run
+health mac-backup
+same "a folder outside the home and /Volumes is refused" \
+  "1 failed backup.sources: refusing $root/elsewhere (and 2 more)" "$st $ok $REPLY"
+like "as a source and as a bundle root" "*backup.bundles: refusing $root/elsewhere"$'\n'"*not mounted*" "$out"
+# The restic passthrough runs no backup of its own, and its output is restic's alone.
+config '[{"path": "~/medical"}, {"path": "~/me"}]'
+mb restic disk backup $HOME/medical
+same "restic's backup is not passed through" \
+  "64 mac-backup: restic's backup skips mac-backup's guards (~/medical among them): use mac-backup run" "$st $out"
+yes "a passthrough's output is restic's alone" eval 'zsh -f $mac_backup restic disk snapshots --json 2>/dev/null | jq -e "length > 0" >/dev/null'
 
 # A source's path is matched literally in its excludes: [dir] is not a pattern.
 mkdir -p "$HOME/odd [dir]"

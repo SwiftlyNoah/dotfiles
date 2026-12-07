@@ -416,8 +416,10 @@ in your own settings:
   `configstore`, where firebase-tools keeps its login) and gcloud's rebuildable logs and Python.
   `bundles` are folders whose git repos with no remote go in as git bundles. Rebuildable
   folders (node_modules, .venv, caches, build output) stay out everywhere, and `~/medical`
-  always: a source or bundle folder that is `~/medical`, is inside it or holds it (`~`, `/`,
-  or the same folder under `/System/Volumes/Data`) fails the run instead.
+  always. Sources and bundle folders must be in the home or on a disk in `/Volumes`; one that
+  is `~/medical`, is inside it or holds it (`~`, `/`), under any name (`/System/Volumes/Data`,
+  `/.nofollow`, a link), fails the run instead. Hard links and git alternates that point into
+  `~/medical` from elsewhere are out of scope: nothing here looks for them.
 - **Every night** (with `backup` set, `./rebuild.sh` adds the jobs) `mac-backup run` backs up
   to each target, then keeps 7 daily, 5 weekly and 12 monthly snapshots (a night that missed
   a source or a file keeps them all, so partial snapshots never push out whole ones). A
@@ -428,7 +430,7 @@ in your own settings:
 - A target that isn't mounted, isn't writable or that macOS keeps from the job (launchd jobs
   need the removable volume permission for an external disk) fails the night's job health
   with one line saying which. `mac-backup restic t9 snapshots` (or `restore`, `mount`) runs
-  any restic command on a target.
+  any restic command on a target, except `backup`: that goes through `mac-backup run`.
 
 ## Security
 

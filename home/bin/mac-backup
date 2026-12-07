@@ -6,7 +6,7 @@
 #   mac-backup init                   each target's repository, and its password in the Keychain
 #   mac-backup run                    back up every source to every target, then thin old snapshots
 #   mac-backup drill                  prove each target restores: check it, restore a sample, compare
-#   mac-backup restic <target> ...    any restic command on a target: snapshots, restore, mount
+#   mac-backup restic <target> ...    any restic command on a target but backup: snapshots, restore, mount
 #
 # `backup` in local/config.json, shaped like this (the README's Backups section has the full
 # list of secrets to leave out of ~/.config):
@@ -25,9 +25,10 @@
 # A source's `exclude` patterns match names at any depth inside it, whatever their case.
 # `bundles` are folders whose git repos with no remote go in as git bundles (every branch and
 # tag, not uncommitted work). Rebuildable folders (node_modules, .venv, caches, build output)
-# stay out everywhere, and ~/medical always: a source or bundle root that is ~/medical, is
-# inside it or holds it (~, / or the same folder under another name) fails. Snapshots kept: 7 daily, 5 weekly, 12 monthly;
-# a run that missed something keeps them all. One run at a time: a second one fails at once,
+# stay out everywhere, and ~/medical always: a source or bundle root must be in the home or
+# on a disk in /Volumes, and one that is ~/medical, is inside it or holds it (~, /), under
+# any name, fails. Snapshots kept: 7 daily, 5 weekly, 12 monthly; a run that missed
+# something keeps them all. One run at a time: a second one fails at once,
 # saying so. A config not shaped like this fails before anything is backed up or drilled.
 #
 # run and drill leave their result in job health (home/lib/job-health.zsh) as mac-backup and
@@ -112,13 +113,13 @@ load_config() {
   # holds it is refused, and restic leaves out each way of writing it. APFS ignores case, so
   # restic matches it and each source's excludes the same way (--iexclude).
   excludes=(--exclude-caches)
-  for value in $medical_spellings; excludes+=(--iexclude $(glob_quote $value))
+  for value in $medical_spellings; excludes+=(--iexclude "$(glob_quote $value)")
   for value in $REBUILDABLE; excludes+=(--exclude $value)
   local_config '.backup.sources[]? | "S\t\(.path)", ("E\t" + (.exclude // [])[])' |
     while IFS=$'\t' read -r kind value; do
       if [[ $kind == S ]]; then
         src=$(local_path $value)
-        if [[ $src != /* ]] || holds_medical $src; then
+        if ! allowed_root $src; then
           fail "backup.sources: refusing $value"; src=
         else
           paths+=($src)
@@ -131,7 +132,7 @@ load_config() {
   # Each root resolved (.. and links), so the walk's paths match its ~/medical prune.
   local_config '.backup.bundles[]?' | while IFS= read -r value; do
     src=$(local_path $value)
-    if [[ $src != /* ]] || holds_medical $src; then
+    if ! allowed_root $src; then
       fail "backup.bundles: refusing $value"
     else
       bundle_roots+=(${src:A})
@@ -154,6 +155,41 @@ readonly medical_spellings=(${(u)medical_spellings})
 holds_medical() { # path
   canonical $1
   [[ ${(L)REPLY} == ${(L)medical}(|/*) || $REPLY == / || ${(L)medical} == ${(L)REPLY}/* ]]
+}
+canonical $HOME; readonly home=$REPLY
+# A folder's device and inode, the same whatever name reaches it, in REPLY.
+identity() { # path
+  local -A st
+  zstat -H st -- $1 2>/dev/null || return 1
+  REPLY="$st[device]:$st[inode]"
+}
+# Text misses names macOS gives a folder (/.nofollow/Users/x, /.resolve/1/Users/x), so ~/medical
+# is also known by identity: its own, and that of every folder holding it (the home, /Users,
+# the Data volume, /).
+medical_id=
+identity $HOME/medical && medical_id=$REPLY
+typeset -gA holds_medical_ids
+for dir in $medical $data_volume$medical; do
+  while [[ $dir != / ]]; do dir=${dir:h}; identity $dir && holds_medical_ids[$REPLY]=1; done
+done
+unset dir
+# Whether a source or bundle root may be backed up: a folder in the home or on a disk in
+# /Volumes, under none of macOS's special names (/.nofollow, /.resolve, /.vol), that is not
+# ~/medical, inside it, or a folder holding it, by name or by identity. Each folder above it,
+# as written, is checked against ~/medical's identity, so a name through a link counts too.
+allowed_root() { # path
+  local dir=$1
+  [[ $1 == /* && $1 != /.* && ${1:A} != /.* ]] || return 1
+  ! holds_medical $1 || return 1
+  canonical $1
+  [[ ${(L)REPLY} == ${(L)home}(|/*) || ${(L)REPLY} == /volumes/[^/]##(|/*) ]] || return 1
+  ! { identity $1 && (( $+holds_medical_ids[$REPLY] )); } || return 1
+  [[ -n $medical_id ]] || return 0
+  while :; do
+    ! { identity $dir && [[ $REPLY == $medical_id ]]; } || return 1
+    [[ $dir != / ]] || return 0
+    dir=${dir:h}
+  done
 }
 # A path as a restic pattern that matches only itself.
 glob_quote() { print -r -- ${1//(#m)[][*?\\]/\\$MATCH}; }
@@ -401,7 +437,16 @@ cmd_drill() {
 case ${1:-} in
   run) job_health_start mac-backup 1440 "$HOME/Library/Logs/mac-backup.log" ;; # nightly (home.nix)
   drill) job_health_start mac-backup-drill 44640 "$HOME/Library/Logs/mac-backup-drill.log" ;; # monthly
-  init | restic) ;;
+  init) ;;
+  restic)
+    # restic's own backup would leave out none of what run keeps out (~/medical first): refused.
+    if (( ${argv[(Ie)backup]} )); then
+      print -u2 "mac-backup: restic's backup skips mac-backup's guards (~/medical among them): use mac-backup run"
+      exit 64
+    fi
+    # Its output is restic's alone (restic dump, say): mac-backup's own lines go to stderr.
+    say() { print -u2 -r -- "$(strftime %H:%M:%S $EPOCHSECONDS) $*"; }
+    ;;
   *)
     print -u2 "usage: mac-backup init | run | drill | restic <target> <restic arguments>"
     exit 64
