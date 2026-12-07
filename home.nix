@@ -123,6 +123,7 @@ in
       jq # JSON on the command line
       lazygit
       gitleaks # secret scanning, in every repo's pre-commit
+      restic # encrypted backups (home/bin/mac-backup)
       nodejs_24 # Node: the newest LTS line, for every project
       # python3: the newest release. cryptography is for claude-pool's site tests (scripts/check.sh
       # fails when they skip without it).
@@ -520,6 +521,29 @@ in
             args = [ ];
             at = {
               Hour = 3;
+              Minute = 0;
+            };
+          };
+        }
+        # With `backup` in your own settings: nightly, an encrypted backup of its sources to each
+        # of its targets, and monthly, a drill that restores a sample and compares it. Through
+        # Mac Jobs, which holds the permission to write to (and read back from) external disks.
+        // lib.optionalAttrs ((localConfig.backup or null) != null) {
+          mac-backup = {
+            app = true;
+            args = [ "run" ];
+            at = {
+              Hour = 3;
+              Minute = 30;
+            };
+          };
+          mac-backup-drill = {
+            app = true;
+            program = "mac-backup";
+            args = [ "drill" ];
+            at = {
+              Day = 1;
+              Hour = 5;
               Minute = 0;
             };
           };
