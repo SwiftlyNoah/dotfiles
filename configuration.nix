@@ -5,6 +5,7 @@
   user,
   xcode,
   localConfig,
+  hostName,
   ...
 }:
 
@@ -147,6 +148,55 @@ let
       ''
     ) sshAccounts
   );
+
+  # mac-backup's ssh targets (home/bin/mac-backup) that this Mac serves: those whose
+  # `serve.host` is its LocalHostName (flake.nix, hostName). Each one's `serve.key`, made by
+  # `mac-backup init` on the Mac backed up, logs in to backupUser, a hidden account with no
+  # password that owns backupHome, and can do nothing but run rclone's restic server,
+  # append-only, on that target's folder in it: restic's snapshots go in and are read back, and
+  # nothing there can be deleted or overwritten (only restic's own lock files come and go), nor
+  # can the key run any other command or forward anything. The keys are in a root-owned file
+  # the account can't change, /etc/ssh/mac-backup-keys, and since only that account and root
+  # can write backupHome, neither can ${user}'s own shell keys (which the other Mac may hold too).
+  # sshd's Match User sees the name as typed, so another spelling of it finds no keys at all.
+  backupUser = "_macbackup";
+  backupHome = "/var/mac-backup";
+  backup = if (localConfig.backup or null) == null then { } else localConfig.backup;
+  sameHost = name: hostName != null && name != null && lib.toLower name == lib.toLower hostName;
+  servedTargets = builtins.filter (target: sameHost (target.serve.host or null)) (
+    backup.targets or [ ]
+  );
+  backupKeys = lib.concatMapStrings (
+    target:
+    lib.optionalString (target.serve ? key) ''
+      restrict,command="${pkgs.rclone}/bin/rclone serve restic --stdio --append-only --config /dev/null ${backupHome}/${target.name}" ${target.serve.key}
+    ''
+  ) servedTargets;
+  # The home made by hand rather than by sysadminctl, which would fill it with a user's folders.
+  # Time Machine leaves it out: it is the other Mac's backup, encrypted. Remote Login takes only
+  # the accounts in com.apple.access_ssh when that group exists (the Mac's Sharing settings).
+  backupServeActivation =
+    if servedTargets == [ ] then
+      ''
+        /bin/rm -f /etc/ssh/mac-backup-keys
+      ''
+    else
+      ''
+        /bin/mkdir -p ${backupHome}
+        /usr/sbin/chown ${backupUser}:${backupUser} ${backupHome}
+        /bin/chmod 0700 ${backupHome}
+        /usr/bin/tmutil addexclusion ${backupHome} 2>/dev/null || true
+        tmp=$(/usr/bin/mktemp /etc/ssh/.mac-backup-keys.XXXXXX)
+        /bin/cat > "$tmp" <<'MAC_BACKUP_KEYS'
+        ${backupKeys}MAC_BACKUP_KEYS
+        /usr/sbin/chown root:wheel "$tmp"
+        /bin/chmod 0644 "$tmp"
+        /bin/mv -f "$tmp" /etc/ssh/mac-backup-keys
+        if /usr/bin/dscl . -read /Groups/com.apple.access_ssh >/dev/null 2>&1 &&
+          ! /usr/sbin/dseditgroup -o checkmember -m ${backupUser} com.apple.access_ssh >/dev/null 2>&1; then
+          /usr/sbin/dseditgroup -o edit -a ${backupUser} -t user com.apple.access_ssh
+        fi
+      '';
 in
 {
   # Determinate already manages the Nix daemon, so nix-darwin shouldn't.
@@ -173,6 +223,25 @@ in
       groups.${phoneKeysUser} = {
         gid = 410;
         description = "SSH phone keys";
+      };
+    })
+    # backupUser (above), on a Mac that serves a backup target: hidden, with no password, and a
+    # shell only so sshd can run its keys' one command. uid and gid 411, next to phoneKeysUser's.
+    (lib.mkIf (servedTargets != [ ]) {
+      knownUsers = [ backupUser ];
+      knownGroups = [ backupUser ];
+      users.${backupUser} = {
+        uid = 411;
+        gid = 411;
+        description = "mac-backup served repositories";
+        home = backupHome;
+        createHome = false;
+        shell = "/bin/sh";
+        isHidden = true;
+      };
+      groups.${backupUser} = {
+        gid = 411;
+        description = "mac-backup served repositories";
       };
     })
   ];
@@ -235,7 +304,8 @@ in
     # keeps it out of /Library/Java on its own (keg-only).
     ln -sfn /opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk /Library/Java/JavaVirtualMachines/openjdk-21.jdk
   ''
-  + phoneKeysActivation;
+  + phoneKeysActivation
+  + backupServeActivation;
 
   # Touch ID or my Apple Watch for sudo (a double-click of its side button), including
   # inside herdr and other terminal multiplexers. The Watch covers a keyboard without Touch ID.
@@ -510,23 +580,57 @@ in
   # Every account but Noah's and `sshOwnKeys` takes keys only: no password or keyboard-interactive
   # login. Written as "everyone except" because Match User compares the name as typed and macOS
   # logs in ARCUS as arcus; a shared account's password is for fast user switching at the Mac.
-  services.openssh.extraConfig = lib.optionalString (sshAccounts != [ ]) (
-    lib.optionalString (sshEnvironment != [ ]) ''
-      PermitUserEnvironment ${lib.concatStringsSep "," sshEnvironment}
+  # On a Mac that serves a backup target, backupUser (above) takes keys from its own root-owned
+  # file only, and no AuthorizedKeysCommand: a value in a matching Match block wins over the
+  # global one, wherever that is.
+  services.openssh.extraConfig =
+    lib.optionalString (sshAccounts != [ ]) (
+      lib.optionalString (sshEnvironment != [ ]) ''
+        PermitUserEnvironment ${lib.concatStringsSep "," sshEnvironment}
+      ''
+      + ''
+        AuthorizedKeysFile /etc/ssh/shared_keys.d/%u
+        AuthorizedKeysCommand /etc/ssh/phone-keys %u %U
+        AuthorizedKeysCommandUser ${phoneKeysUser}
+      ''
+    )
+    + lib.optionalString (servedTargets != [ ]) ''
+      Match User ${backupUser}
+        AuthorizedKeysFile /etc/ssh/mac-backup-keys
+        AuthorizedKeysCommand none
+        PasswordAuthentication no
+        KbdInteractiveAuthentication no
+        AuthenticationMethods publickey
+        PermitTTY no
+        PermitUserRC no
+        DisableForwarding yes
     ''
-    + ''
-      AuthorizedKeysFile /etc/ssh/shared_keys.d/%u
-      AuthorizedKeysCommand /etc/ssh/phone-keys %u %U
-      AuthorizedKeysCommandUser ${phoneKeysUser}
+    + lib.optionalString (sshAccounts != [ ]) ''
       Match User ${lib.concatStringsSep "," sshOwnKeys}
         AuthorizedKeysFile .ssh/authorized_keys
       Match User *,${lib.concatMapStringsSep "," (name: "!" + name) ([ user ] ++ sshOwnKeys)}
         PasswordAuthentication no
         KbdInteractiveAuthentication no
         AuthenticationMethods publickey
-    ''
-  );
+    '';
+  # Every Mac shares one dotfiles-local, so one that is neither the Mac backed up nor one that
+  # serves a target gets no backup jobs (home.nix): said at each rebuild, in case this Mac's
+  # name changed (System Settings, General, Sharing, Local hostname).
+  warnings =
+    lib.optional (hostName != null && backup ? host && !sameHost backup.host && servedTargets == [ ])
+      "backup.host is ${backup.host} and no backup target names ${hostName} in serve.host, so this Mac runs no backups and serves none";
   assertions = [
+    {
+      assertion = builtins.all (
+        target:
+        builtins.match "[A-Za-z0-9][A-Za-z0-9._-]*" (target.name or "") != null
+        &&
+          builtins.match "ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?" (
+            target.serve.key or "ssh-ed25519 A"
+          ) != null
+      ) servedTargets;
+      message = "backup.targets: a target this Mac serves needs a name (letters, digits, . _ -) and a serve.key that mac-backup init made (ssh-ed25519)";
+    }
     {
       assertion =
         sshAccounts == [ ]

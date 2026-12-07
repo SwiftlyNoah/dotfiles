@@ -12,16 +12,32 @@
 # list of secrets to leave out of ~/.config):
 #
 #   "backup": {
-#     "targets": [{ "name": "t9", "repository": "/Volumes/T9/mac-backup/restic" }],
+#     "host": "Noahs-Mac-Studio",
+#     "targets": [
+#       { "name": "t9", "repository": "/Volumes/T9/mac-backup/restic" },
+#       { "name": "macbook", "ssh": "noahs-macbook", "staleAfterDays": 3,
+#         "serve": { "host": "Noahs-MacBook-Pro-3", "key": "ssh-ed25519 AAAA... mac-backup-macbook@..." } }
+#     ],
 #     "sources": [{ "path": "~/me" }, { "path": "~/.config", "exclude": ["claude-pool", "*token*", ...] }],
 #     "bundles": ["~/coding"]
 #   }
 #
-# A target's repository is a folder (on an external disk, say) or anything else restic takes
-# (sftp:, rest:). `init` makes a random password for it and keeps it in the login Keychain
-# (service mac-backup-restic, account the target's name), where restic reads it; it never
-# appears in a command line, a file or a log. Keep a copy in 1Password (init prints a command
-# that puts it there without the clipboard): without one, a lost Mac means a useless backup.
+# `host` is the LocalHostName of the Mac whose folders these are: mac-backup runs there only,
+# and rebuild.sh adds the jobs there only (none at all says any Mac). A target is either a
+# `repository`, a folder (on an external disk, say) or anything else restic takes (sftp:,
+# rest:), or `ssh`, another Mac on the tailnet: `init` makes this Mac a key for it, which the
+# Mac named by `serve.host` lets in, once `serve.key` holds it and ./rebuild.sh ran there, as
+# its hidden account _macbackup, only to run rclone's restic server, append-only, on that
+# target's folder (configuration.nix). An ssh target takes snapshots and is read, but deletes
+# nothing, so runs thin nothing there; `"appendOnly": true` says the same of a repository
+# (rest-server --append-only, say). A target with `staleAfterDays` may miss nights: while it
+# isn't there (a disk not mounted, a Mac asleep or away), a run or drill notes it and passes,
+# until its last backup is older than that many days. Other trouble (a key refused, a disk not
+# writable) fails at once. `init` makes a random password for each target and keeps it in the
+# login Keychain (service mac-backup-restic, account the target's name), where restic reads
+# it; it never appears in a command line, a file or a log. Keep a copy in 1Password (init
+# prints a command that puts it there without the clipboard): without one, a lost Mac means a
+# useless backup. A key's private half stays in mac-backup's state folder, never printed.
 # A source's `exclude` patterns match names at any depth inside it, whatever their case.
 # `bundles` are folders whose git repos with no remote go in as git bundles (every branch and
 # tag, not uncommitted work). Rebuildable folders (node_modules, .venv, caches, build output)
@@ -29,13 +45,15 @@
 # on a disk in /Volumes, and one that is ~/medical, is inside it or holds it (~, /), under
 # any name, fails. Snapshots kept: 7 daily, 5 weekly, 12 monthly; a run that missed
 # something keeps them all. One run at a time: a second one fails at once,
-# saying so. A config not shaped like this fails before anything is backed up or drilled.
+# saying so. A config not shaped like this, or with a key it doesn't name, fails before
+# anything is backed up or drilled.
 #
 # run and drill leave their result in job health (home/lib/job-health.zsh) as mac-backup and
 # mac-backup-drill. A target that is not mounted or not writable fails with one line saying
-# so. MAC_BACKUP_SECURITY, MAC_BACKUP_TMUTIL, MAC_BACKUP_VOLUMES, MAC_BACKUP_STATE and
-# MAC_BACKUP_TMP move the Keychain tool, Time Machine's tool, /Volumes, the bundles' folder and
-# the drill's restore folder elsewhere (the tests use them).
+# so. MAC_BACKUP_SECURITY, MAC_BACKUP_TMUTIL, MAC_BACKUP_SSH, MAC_BACKUP_VOLUMES,
+# MAC_BACKUP_STATE and MAC_BACKUP_TMP move the Keychain tool, Time Machine's tool, ssh,
+# /Volumes, the state folder (the bundles, the keys, each target's last backup) and the
+# drill's restore folder elsewhere (the tests use them).
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload zsh/datetime
@@ -51,6 +69,8 @@ readonly REBUILDABLE=(node_modules .venv __pycache__ .ruff_cache .pytest_cache .
   .gradle .build DerivedData .cache Caches)
 readonly DRILL_SAMPLE=100 DRILL_MAX_BYTES=$(( 256 << 20 )) # restores go to the boot disk
 readonly security=${MAC_BACKUP_SECURITY:-/usr/bin/security} tmutil=${MAC_BACKUP_TMUTIL:-/usr/bin/tmutil}
+readonly ssh_tool=${MAC_BACKUP_SSH:-/usr/bin/ssh}
+readonly SERVE_USER=_macbackup # the serving Mac's account for ssh targets (configuration.nix)
 readonly volumes=${${MAC_BACKUP_VOLUMES:-/Volumes}:A}
 readonly state=${MAC_BACKUP_STATE:-$HOME/.local/state/mac-backup}
 host=$(scutil --get LocalHostName 2>/dev/null) || host=${HOST%%.*}
@@ -70,7 +90,8 @@ human_size() { # bytes
 }
 human_time() { # seconds
   integer s=$1
-  if (( s >= 3600 )); then REPLY=$(printf '%dh %02dm' $(( s / 3600 )) $(( s % 3600 / 60 )))
+  if (( s >= 86400 )); then REPLY=$(printf '%dd %02dh' $(( s / 86400 )) $(( s % 86400 / 3600 )))
+  elif (( s >= 3600 )); then REPLY=$(printf '%dh %02dm' $(( s / 3600 )) $(( s % 3600 / 60 )))
   elif (( s >= 60 )); then REPLY=$(printf '%dm %02ds' $(( s / 60 )) $(( s % 60 )))
   else REPLY="${s}s"; fi
 }
@@ -85,31 +106,67 @@ iso_epoch() {
 }
 
 # What is wrong with the config's backup, if anything: one line, or nothing. Every value is
-# text with no control characters, so each goes through a line of jq's output whole.
+# text with no control characters, so each goes through a line of jq's output whole. Host
+# names and keys are checked as tightly as configuration.nix checks them, since the serving
+# Mac's sshd reads them.
 readonly SHAPE='
   def text: type == "string" and length > 0 and (test("[[:cntrl:]]") | not);
   def texts: type == "array" and all(.[]; text);
+  def host: text and test("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$");
+  def unknown($where; $known): objects | keys - $known | .[] | "\($where): unknown key \(.)";
   .backup | if . == null then "no backup in local/config.json"
   elif type != "object" then "backup in local/config.json is not an object"
-  elif (.targets | type != "array" or length == 0 or any(.[]; type != "object" or
-      (.name | text and test("^[A-Za-z0-9][A-Za-z0-9._-]*$") | not) or (.repository | text | not)))
-    then "backup.targets: a list, each with a name (letters, digits, . _ -) and a repository"
-  elif (.sources // [] | type != "array" or any(.[]; type != "object" or (.path | text | not) or
-      (.exclude // [] | texts | not)))
-    then "backup.sources: a list, each with a path and, if any, a list of names to exclude"
-  elif (.bundles // [] | texts | not) then "backup.bundles: a list of folders"
-  else empty end'
+  else first(
+    unknown("backup"; ["host", "targets", "sources", "bundles"]),
+    (.targets | arrays | .[] | unknown("backup.targets"; ["name", "repository", "ssh", "appendOnly",
+      "staleAfterDays", "serve"]), (objects | .serve | unknown("backup.targets: serve"; ["host", "key"]))),
+    (.sources | arrays | .[] | unknown("backup.sources"; ["path", "exclude"])),
+    if has("host") and (.host | host | not) then "backup.host: the LocalHostName of the Mac backed up"
+    elif (.targets | type != "array" or length == 0 or any(.[]; type != "object" or
+        (.name | text and test("^[A-Za-z0-9][A-Za-z0-9._-]*$") | not) or ((.repository | text) == (.ssh | host))))
+      then "backup.targets: a list, each with a name (letters, digits, . _ -) and either a repository or an ssh host"
+    elif (.targets | map(.name) | length != (unique | length)) then "backup.targets: two targets have the same name"
+    elif (.targets | any(.[]; has("appendOnly") and (.appendOnly | type != "boolean") or .appendOnly == false and has("ssh")))
+      then "backup.targets: appendOnly is true or false, and an ssh target is always append-only"
+    elif (.targets | any(.[]; has("staleAfterDays") and (.staleAfterDays | type != "number" or . < 1 or . != floor)))
+      then "backup.targets: staleAfterDays is a whole number of days, 1 or more"
+    elif (.targets | any(.[]; has("serve") and ((has("ssh") | not) or (.serve | type != "object" or
+        (.host | host | not) or (has("key") and (.key | type != "string" or
+        (test("^ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?$") | not)))))))
+      then "backup.targets: serve, on an ssh target only, holds the serving Mac (host) and the key init made (key)"
+    elif (.sources // [] | type != "array" or any(.[]; type != "object" or (.path | text | not) or
+        (.exclude // [] | texts | not)))
+      then "backup.sources: a list, each with a path and, if any, a list of names to exclude"
+    elif (.bundles // [] | texts | not) then "backup.bundles: a list of folders"
+    else empty end)
+  end'
 
-# The config, into targets (name, repository, ...), paths and excludes. Nothing runs on a
-# config that is not whole: a wrong shape or a jq error fails before any backup or drill.
+# The config, into targets (their names) with each one's settings, paths and excludes. Nothing
+# runs on a config that is not whole: a wrong shape or a jq error fails before any backup or
+# drill, and so does a config for another Mac.
 typeset -ga targets paths excludes bundle_roots
+typeset -gA repos remotes append_only stale_days serve_hosts serve_keys
 load_config() {
-  local kind value src problem
+  local kind value src problem name repo remote append days serve_host key
   problem=$(local_config $SHAPE 2>&1) || problem="could not read local/config.json: ${${problem%%$'\n'*}:-jq failed}"
   [[ -z $problem ]] || { fail "$problem (mac-backup's header shows the format)"; return 1; }
-  local_config '.backup.targets[] | .name, .repository' | while IFS= read -r kind && IFS= read -r value; do
-    targets+=($kind "$(local_path $value)")
-  done
+  value=$(local_config '.backup.host') || { fail "could not read backup.host in local/config.json"; return 1; }
+  if [[ -n $value && ${(L)value} != ${(L)host} ]]; then
+    fail "backup.host is $value, and this Mac is $host: mac-backup backs up $value only"
+    return 1
+  fi
+  # Each target as six lines: name, repository, ssh host, append-only (1 or 0), staleAfterDays
+  # (0 for none), and serve's host and key.
+  local_config '.backup.targets[] | .name, .repository // "", .ssh // "",
+      (if .appendOnly // has("ssh") then 1 else 0 end), .staleAfterDays // 0, .serve.host // "", .serve.key // ""' |
+    while IFS= read -r name && IFS= read -r repo && IFS= read -r remote && IFS= read -r append &&
+      IFS= read -r days && IFS= read -r serve_host && IFS= read -r key; do
+      targets+=($name)
+      # restic's rclone backend, whose rclone is the serving Mac's, reached over ssh (use_target).
+      if [[ -n $remote ]]; then repos[$name]=rclone:$name; else repos[$name]=$(local_path $repo); fi
+      remotes[$name]=$remote append_only[$name]=$append stale_days[$name]=$days
+      serve_hosts[$name]=$serve_host serve_keys[$name]=$key
+    done
   (( ! pipestatus[1] )) || { fail "could not read backup.targets in local/config.json"; return 1; }
   # ~/medical never leaves this Mac, whatever the sources say: a source or bundle root that
   # holds it is refused, and restic leaves out each way of writing it. APFS ignores case, so
@@ -220,15 +277,19 @@ allowed_root() { # path
 # A path as a restic pattern that matches only itself.
 glob_quote() { print -r -- ${1//(#m)[][*?\\]/\\$MATCH}; }
 
-# Whether restic can write to a repository now; REPLY says why not.
-target_ready() { # repository
-  local repo=$1 volume out
+# Whether restic can write to a target now; REPLY says why not, and gone is 1 when the target
+# simply isn't there (a disk not mounted, a Mac asleep or away) rather than in trouble.
+integer gone=0
+target_ready() { # name
+  local repo=$repos[$1] volume out
   local -a here root
+  gone=0
+  [[ -z $remotes[$1] ]] || { remote_ready $1; return; }
   [[ $repo == /* ]] || return 0 # sftp:, rest: and the like: restic reports their errors
   volume=${(M)repo##/Volumes/[^/]##}
   if [[ -n $volume ]] && { [[ ! -e $volume ]] ||
     { zstat -A here +device -- $volume && zstat -A root +device -- /Volumes && (( here == root )); } 2>/dev/null; }; then
-    REPLY="$volume is not mounted"
+    REPLY="$volume is not mounted" gone=1
     return 1
   fi
   if out=$(mkdir -p -- ${repo:h} 2>&1 && mktemp "${repo:h}/.mac-backup-probe.XXXXXX" 2>&1); then
@@ -259,22 +320,84 @@ source_ready() { # path
   return 1
 }
 
-use_target() { # name, repository
-  unset RESTIC_PASSWORD RESTIC_PASSWORD_FILE
-  export RESTIC_REPOSITORY=$2 RESTIC_HOST=$host
-  export RESTIC_PASSWORD_COMMAND="\"$security\" find-generic-password -a $1 -s $SERVICE -w"
+# An ssh target's key: its private half, made by init, which never leaves this Mac.
+key_file() { REPLY=$state/keys/$1; } # name
+# The ssh command that reaches an ssh target with its own key and nothing else, in reply. The
+# serving Mac runs the one command its key allows, whatever is asked of it.
+ssh_argv() { # name
+  key_file $1
+  reply=($ssh_tool -i $REPLY -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes
+    -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o ClearAllForwardings=yes
+    -o LogLevel=ERROR -T $SERVE_USER@$remotes[$1])
 }
+# Whether an ssh target lets this Mac in now, through a connection that ends at once (its
+# rclone stops at the end of its input); REPLY says why not. A Mac that can't be reached is
+# gone; one that refuses the key or whose host key changed is in trouble.
+remote_ready() { # name
+  local out
+  key_file $1
+  [[ -f $REPLY ]] || { tilde $REPLY; REPLY="no SSH key for it ($REPLY): run mac-backup init"; return 1; }
+  ssh_argv $1
+  out=$($reply </dev/null 2>&1 >/dev/null) && return 0
+  (( $? == 255 )) || { REPLY="rclone on $remotes[$1] failed: ${out%%$'\n'*}"; return 1; }
+  if [[ $out == *"Permission denied"* ]]; then
+    REPLY="$remotes[$1] refuses this Mac's key (serve.key in local/config.json, then ./rebuild.sh there)"
+  elif [[ $out == *(Host key verification failed|REMOTE HOST IDENTIFICATION)* ]]; then
+    REPLY="$remotes[$1] has a host key other than the one ~/.ssh/known_hosts holds"
+  else
+    out=${out%%$'\n'*}
+    REPLY="$remotes[$1] is not reachable (${${out##*: }:-ssh failed})" gone=1
+  fi
+  return 1
+}
+
+typeset -ga ropts # restic's options for the target in use
+use_target() { # name
+  unset RESTIC_PASSWORD RESTIC_PASSWORD_FILE
+  export RESTIC_REPOSITORY=$repos[$1] RESTIC_HOST=$host
+  export RESTIC_PASSWORD_COMMAND="\"$security\" find-generic-password -a $1 -s $SERVICE -w"
+  ropts=()
+  [[ -z $remotes[$1] ]] && return
+  # restic starts this in place of rclone and speaks to the serving Mac's rclone through it;
+  # it splits the program as a shell would, so each word is quoted.
+  ssh_argv $1
+  ropts=(-o "rclone.program=${(j: :)${(@qq)reply}}" -o "rclone.args=serve restic --stdio")
+}
+restic() { command restic $ropts "$@"; }
 has_password() { $security find-generic-password -a $1 -s $SERVICE >/dev/null 2>&1; }
 
-# Points restic at a target that is ready for it; REPLY says why one is not. Locks a restic
-# that is gone left behind (a run cut short) are removed; anything else wrong with the
-# repository, the next restic command reports.
-open_target() { # name, repository
-  target_ready $2 || return 1
+# Points restic at a target that is ready for it; REPLY says why one is not (and gone whether
+# it isn't there). Locks a restic that is gone left behind (a run cut short) are removed;
+# anything else wrong with the repository, the next restic command reports.
+open_target() { # name
+  target_ready $1 || return 1
   has_password $1 || { REPLY="no password in the login Keychain ($SERVICE, account $1): run mac-backup init"; return 1; }
-  use_target $1 $2
+  use_target $1
   restic unlock --quiet 2>/dev/null
   return 0
+}
+
+# Where a target is, for mac-backup's lines, in REPLY.
+where() { # name
+  REPLY=${remotes[$1]:+$SERVE_USER@$remotes[$1]}
+  REPLY=${REPLY:-$repos[$1]}
+}
+
+# A target that can't be used now fails the job, unless it isn't there and may miss nights
+# (staleAfterDays): then it is noted, until its last backup is older than that.
+missed() { # name, why
+  local name=$1 why=$2 file=$state/last-backup/$1 last
+  integer days=$stale_days[$1]
+  (( gone && days )) || { fail "$name: $why"; return; }
+  [[ -r $file ]] && last=$(<$file)
+  [[ $last == <-> ]] || { fail "$name: $why, and it has no backup from this Mac yet"; return; }
+  human_time $(( EPOCHSECONDS - last ))
+  if (( EPOCHSECONDS - last > days * 86400 )); then
+    fail "$name: $why, and its last backup was $REPLY ago (staleAfterDays $days)"
+  else
+    notes+=("$name: $why, last backup $REPLY ago")
+    say $notes[-1]
+  fi
 }
 
 # What a restic exit status means, in REPLY.
@@ -297,11 +420,38 @@ new_password() { # target name
   print -r -- "add-generic-password -a $1 -s $SERVICE -w $pw" | $security -i >/dev/null
 }
 
+# An ssh target's key, made once: ed25519, with no passphrase, since the nightly job has no one
+# to type it, in a folder only this account reads. Its public half, in REPLY.
+ssh_key() { # name
+  local key
+  key_file $1; key=$REPLY
+  if [[ ! -f $key ]]; then
+    tilde $key
+    mkdir -p -m 700 -- ${key:h} && ssh-keygen -q -t ed25519 -N '' -C "mac-backup-$1@$host" -f $key </dev/null >/dev/null ||
+      { REPLY="could not make an SSH key at $REPLY"; return 1; }
+    say "$1: new SSH key, $REPLY (its private half stays on this Mac)"
+  fi
+  REPLY=$(ssh-keygen -y -f $key 2>/dev/null) && [[ -n $REPLY ]] || { tilde $key; REPLY="could not read the SSH key $REPLY"; return 1; }
+}
+
 cmd_init() {
   local name repo
+  local -a mine theirs
   integer st
-  for name repo in $targets; do
-    target_ready $repo || { fail "$name: $REPLY"; continue; }
+  for name in $targets; do
+    repo=$repos[$name]
+    # The serving Mac lets the key in only once its own rebuild has it (configuration.nix), so
+    # until the config holds this Mac's key, init says what to add and goes no further.
+    if [[ -n $remotes[$name] ]]; then
+      ssh_key $name || { fail "$name: $REPLY"; continue; }
+      mine=(${=REPLY}) theirs=(${=serve_keys[$name]})
+      if [[ $mine[2] != ${theirs[2]:-} ]]; then
+        print -r -- "$name: in its target in local/config.json, add this, then run ./rebuild.sh on that Mac and mac-backup init here again:"
+        print -r -- "  \"serve\": { \"host\": \"${serve_hosts[$name]:-<that Mac's LocalHostName>}\", \"key\": \"$REPLY\" }"
+        continue
+      fi
+    fi
+    target_ready $name || { fail "$name: $REPLY"; continue; }
     if has_password $name; then
       say "$name: password already in the login Keychain ($SERVICE, account $name)"
     elif new_password $name; then
@@ -309,7 +459,8 @@ cmd_init() {
     else
       fail "$name: could not store a password in the login Keychain"; continue
     fi
-    use_target $name $repo
+    use_target $name
+    where $name; repo=$REPLY
     restic cat config >/dev/null 2>&1
     st=$?
     if (( st == 0 )); then
@@ -323,7 +474,7 @@ cmd_init() {
   # Straight from the Keychain into 1Password, through pipes: the password never reaches the
   # clipboard (and so Maccy's history or another device) or a command line.
   print -r -- "Keep a copy of each password in 1Password, or a lost Mac means a backup no one can open:"
-  for name repo in $targets; do
+  for name in $targets; do
     print -r -- "  security find-generic-password -a $name -s $SERVICE -w | jq -R '{title: \"mac-backup $name (restic)\"," \
       "category: \"PASSWORD\", fields: [{id: \"password\", type: \"CONCEALED\", purpose: \"PASSWORD\"," \
       "label: \"password\", value: .}]}' | op item create -"
@@ -360,24 +511,42 @@ make_bundles() {
 }
 
 typeset -ga notes
-backup_target() { # name, repository
-  local name=$1 repo=$2 summary id added stored total files
+# What a restic failure on a target means: a target that may miss nights and went away
+# meanwhile (a Mac that fell asleep) missed it, and anything else fails.
+restic_failed() { # name, status, what restic was doing ("" for the backup)
+  local trouble
+  where $1; restic_trouble $2 $REPLY; trouble=${3:+$3: }$REPLY
+  if (( stale_days[$1] )) && ! target_ready $1 && (( gone )); then
+    missed $1 "${3:+$3: }$REPLY"
+  else
+    fail "$1: $trouble"
+  fi
+}
+
+backup_target() { # name
+  local name=$1 summary id added stored total files
   integer st start=$EPOCHSECONDS
-  open_target $name $repo || { fail "$name: $REPLY"; return; }
-  say "$name: backing up to $repo"
+  open_target $name || { missed $name $REPLY; return; }
+  where $name; say "$name: backing up to $REPLY${${append_only[$name]:#0}:+, append-only}"
   restic backup --json --group-by host --retry-lock 30m $excludes -- $paths |
     jq -c --unbuffered 'select(.message_type == "summary")' | read -r summary
   st=$pipestatus[1]
   if [[ -z $summary ]] || (( st != 0 && st != 3 )); then
-    restic_trouble $st $repo; fail "$name: $REPLY"
+    restic_failed $name $st
     return
   fi
+  # When the target last took a snapshot, for staleAfterDays.
+  { mkdir -p -m 700 -- $state/last-backup && print -r -- $EPOCHSECONDS >$state/last-backup/$name; } ||
+    fail "$name: could not record its backup in $state/last-backup"
   jq -r '[.snapshot_id[0:8], .data_added, .data_added_packed, .total_bytes_processed,
     .total_files_processed] | @tsv' <<<$summary | IFS=$'\t' read -r id added stored total files
   (( st == 3 )) && fail "$name: snapshot $id is missing files restic could not read (see the log)"
   # A snapshot that is missing something does not count toward the ones kept: thinning after
-  # it, night after night, would leave only partial ones.
-  if (( st == 3 || partial )); then
+  # it, night after night, would leave only partial ones. An append-only target deletes
+  # nothing, so it is never thinned (the README says how to, by hand, on its own Mac).
+  if (( append_only[$name] )); then
+    say "$name: snapshot $id, append-only, so nothing is thinned"
+  elif (( st == 3 || partial )); then
     say "$name: snapshot $id is partial, so old snapshots are kept"
   else
     say "$name: snapshot $id, thinning old snapshots"
@@ -393,7 +562,7 @@ backup_target() { # name, repository
 }
 
 cmd_run() {
-  local name repo src lock
+  local name src lock
   local -a ready
   mkdir -p -m 700 -- $state && : >>$state/run.lock || { fail "could not make $state/run.lock"; return; }
   zsystem flock -t 0 -f lock $state/run.lock 2>/dev/null || { fail "another mac-backup run is under way"; return; }
@@ -403,7 +572,7 @@ cmd_run() {
   paths=($ready)
   make_bundles
   partial=failures
-  for name repo in $targets; backup_target $name $repo
+  for name in $targets; backup_target $name
   (( bundled )) && notes+=("$bundled repo${${bundled:#1}:+s} with no remote bundled")
   job_health_note "${(j:; :)notes}"
 }
@@ -411,16 +580,16 @@ cmd_run() {
 # Prove a target restores: restic checks the repository and reads a twelfth of its data (a
 # different twelfth each month, so a year reads all of it), then restores a random sample of
 # files from the latest snapshot that are unchanged on disk since, and compares each byte.
-drill_target() { # name, repository
-  local name=$1 repo=$2 part=$(( 10#$(strftime %m $EPOCHSECONDS) ))/12 tmp file size mtime
+drill_target() { # name
+  local name=$1 part=$(( 10#$(strftime %m $EPOCHSECONDS) ))/12 tmp file size mtime
   local -a picked
   local -A st
   integer same=0 differ=0 missing=0 rc
-  open_target $name $repo || { fail "$name: $REPLY"; return; }
+  open_target $name || { missed $name $REPLY; return; }
   say "$name: checking the repository, reading data part $part"
   restic check --read-data-subset $part --retry-lock 30m
   rc=$?
-  (( rc == 0 )) || { restic_trouble $rc $repo; fail "$name: check: $REPLY"; return; }
+  (( rc == 0 )) || { restic_failed $name $rc check; return; }
   tmp=$(mktemp -d "${MAC_BACKUP_TMP:-${TMPDIR:-/tmp}}/mac-backup-drill.XXXXXX") ||
     { fail "$name: no folder to restore into"; return; }
   scratch+=($tmp)
@@ -434,13 +603,13 @@ drill_target() { # name, repository
         (( st[size] == size && st[mtime] == REPLY )) && picked+=($file)
     done
   rc=$pipestatus[1]
-  (( rc == 0 )) || { restic_trouble $rc $repo; fail "$name: listing the latest snapshot: $REPLY"; return; }
+  (( rc == 0 )) || { restic_failed $name $rc "listing the latest snapshot"; return; }
   (( $#picked )) || { fail "$name: no file in the latest snapshot is unchanged on disk to compare"; return; }
   # Restore patterns are globs: escape their special characters.
   print -rl -- ${picked//(#m)[][*?\\]/\\$MATCH} >$tmp/include
   restic restore latest --quiet --target $tmp/restore --include-file $tmp/include --retry-lock 30m
   rc=$?
-  (( rc == 0 )) || { restic_trouble $rc $repo; fail "$name: restore: $REPLY"; return; }
+  (( rc == 0 )) || { restic_failed $name $rc restore; return; }
   for file in $picked; do
     if [[ ! -f $tmp/restore$file ]]; then missing+=1
     elif cmp -s -- $tmp/restore$file $file; then same+=1
@@ -456,8 +625,8 @@ drill_target() { # name, repository
 }
 
 cmd_drill() {
-  local name repo
-  for name repo in $targets; drill_target $name $repo
+  local name
+  for name in $targets; drill_target $name
   job_health_note "${(j:; :)notes}"
 }
 
@@ -490,8 +659,8 @@ case $1 in
   drill) cmd_drill ;;
   restic)
     names=()
-    for name repo in $targets; do
-      [[ $name == ${2:-} ]] && { use_target $name $repo; exec restic "${@[3,-1]}"; }
+    for name in $targets; do
+      [[ $name == ${2:-} ]] && { use_target $name; exec restic $ropts "${@[3,-1]}"; }
       names+=($name)
     done
     print -u2 "mac-backup: no target named ${2:-} (the targets: ${(j:, :)names})"

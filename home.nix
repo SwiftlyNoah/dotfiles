@@ -4,6 +4,8 @@
   pkgs,
   user,
   localConfig,
+  # This Mac's LocalHostName, or null (flake.nix).
+  hostName,
   # Whether this account manages the Mac's system too (flake.nix): false for an account on a
   # Mac whose system another account manages.
   systemOwner,
@@ -103,6 +105,15 @@ let
   recolor =
     file: "${pkgs.python3}/bin/python3 -I ${./palette.py} --recolor ${theme} ${file} ${./palette.json}";
   wallpaper = localConfig.wallpaper or null;
+  # Whether this Mac runs mac-backup: `backup` is set, and its `host` is this Mac, or it names
+  # none. Every Mac shares one dotfiles-local (configuration.nix serves its ssh targets).
+  backup = localConfig.backup or null;
+  backupHere =
+    backup != null
+    && (
+      (backup.host or null) == null
+      || (hostName != null && lib.toLower backup.host == lib.toLower hostName)
+    );
   trackpad = {
     Clicking = true; # tap to click
     FirstClickThreshold = 0; # a light click
@@ -525,10 +536,11 @@ in
             };
           };
         }
-        # With `backup` in your own settings: nightly, an encrypted backup of its sources to each
-        # of its targets, and monthly, a drill that restores a sample and compares it. Through
-        # Mac Jobs, which holds the permission to write to (and read back from) external disks.
-        // lib.optionalAttrs ((localConfig.backup or null) != null) {
+        # With `backup` in your own settings, on the Mac it names as `host` (backupHere):
+        # nightly, an encrypted backup of its sources to each of its targets, and monthly, a
+        # drill that restores a sample and compares it. Through Mac Jobs, which holds the
+        # permission to write to (and read back from) external disks.
+        // lib.optionalAttrs backupHere {
           mac-backup = {
             app = true;
             args = [ "run" ];
