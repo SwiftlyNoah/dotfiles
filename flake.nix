@@ -151,9 +151,10 @@
           pkgs.runCommand "tests"
             {
               nativeBuildInputs = with pkgs; [
-                git # mac-slop.test.zsh builds its repos with it
+                git # mac-slop.test.zsh and mac-backup.test.zsh build their repos with it
                 jq
                 nodejs
+                restic # mac-backup.test.zsh backs up to temp repositories with it
                 zsh
               ];
             }

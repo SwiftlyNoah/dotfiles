@@ -138,6 +138,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-check` | my Mac's security checklist (below) |
 | `mac-update` | update everything (below) |
 | `mac-tidy` | clear what builds, browsers and agents left behind (below); `--dry-run` lists it |
+| `mac-backup` | encrypted backups of what lives only on this Mac (below): `init`, `run`, `drill`, and `restic <target> ...` for anything else, such as `snapshots` or `restore` |
 | `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
 | `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
 | `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
@@ -149,7 +150,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 
 | From | Where it's declared | What |
 | --- | --- | --- |
-| Nix | `home.nix` | Node 24, Python 3.14 (with cryptography), uv, shellcheck, actionlint, ruff, vermin, ripgrep, fd, fzf, jq, lazygit, gitleaks, delta, git + LFS, Maple Mono |
+| Nix | `home.nix` | Node 24, Python 3.14 (with cryptography), uv, shellcheck, actionlint, ruff, vermin, ripgrep, fd, fzf, jq, lazygit, gitleaks, restic, delta, git + LFS, Maple Mono |
 | npm (latest, in `~/.npm-global`) | `NPM_GLOBALS` in `home/bin/mac-update` | eas-cli, firebase-tools, vercel |
 | Homebrew | `brews` in `configuration.nix` | herdr, gh, age, php, CocoaPods, fastlane, OpenJDK 21, idb-companion, AXe, ffmpeg, tectonic, poppler, tidy, cliclick, terminal-notifier, xcodegen, cloudflared |
 | Homebrew casks | `casks` in `configuration.nix` | WezTerm, 1Password + CLI, Chrome, VS Code, Codex, Xcodes, Proxyman, Google Cloud CLI, AltTab, Hammerspoon, Maccy, LuLu, BlockBlock, OverSight, Tailscale |
@@ -221,7 +222,8 @@ fine way to start.
   are mine), the dates `mac-update` leaves
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
-  expected to be used again (`archive`), and the folders whose data must never leave this Mac,
+  expected to be used again (`archive`), what `mac-backup` backs up and where (`backup`, below;
+  `null` for no backups), and the folders whose data must never leave this Mac,
   where `claude-deepseek` refuses to start (`privateFolders`), and the folders Finder's sidebar
   lists under Favorites, in order (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
   the theme (`theme`: Lilac Moon is mine, so another account names another palette in
@@ -306,7 +308,7 @@ and the run fails in job health.
 macOS gives that permission to the program launchd started, which for every job here is
 `/bin/sh` (home-manager starts each as `/bin/sh -c "/bin/wait4path /nix/store && exec ..."`),
 and allowing `/bin/sh` would let every shell script launchd runs onto every external disk. So
-`mac-tidy` runs through **Mac Jobs** (`apps/mac-jobs`), a tiny app that runs one script from a
+`mac-tidy` and `mac-backup`'s jobs run through **Mac Jobs** (`apps/mac-jobs`), a tiny app that runs one script from a
 fixed list in `home/bin` (`mac-tidy`, `mac-backup`), passing on the rest of its arguments and
 the script's exit status, and refuses anything else with one line. It first makes itself the
 script's responsible process, as Terminal is for the commands it runs, so the permission is
@@ -326,9 +328,9 @@ Giving it the permission, once, after the rebuild that installs it:
 It worked when that run prints no `not writable by this job` line, and after the next hourly
 run (at :15) `jq .ok ~/.local/state/job-health/mac-tidy.json` says `true`. A change to
 `main.c` or `build.sh` makes new code, so after the rebuild that brings one, do this again.
-A job added later that writes to an external disk (`mac-backup`'s, when they land) takes
-`app = true` in `home.nix`, as `mac-tidy` has; the app already runs `mac-backup`, and
-`mac-jobs mac-backup drill` its drill.
+`mac-backup`'s nightly run and monthly drill take `app = true` in `home.nix`, as `mac-tidy`
+has, so the same permission covers them; a job added later that writes to an external disk
+does the same, once its script is on the app's list.
 
 `mac-tidy` removes a fixed list. A weekly job, `mac-slop`, looks wider and changes nothing:
 launch agents that can't run, that nothing declares or that keep crashing; logs over 50 MB or
@@ -371,6 +373,68 @@ local snapshots           20      21      23
 grew most since 2026-12-04: ~/coding/.worktrees +80 GB, ~/.claude/projects +4 GB
 ```
 
+## Backups
+
+Some folders exist only on this Mac (my notes, the repos with no remote) and must never go
+anywhere in the clear, so `mac-backup` keeps encrypted restic backups of them, set in `backup`
+in your own settings:
+
+```json
+"backup": {
+  "targets": [{ "name": "t9", "repository": "/Volumes/T9/mac-backup/restic" }],
+  "sources": [
+    { "path": "~/me" },
+    { "path": "~/Documents/Claude" },
+    {
+      "path": "~/.config",
+      "exclude": ["claude-pool", "op", "gh/hosts.yml", "configstore", "age-identity", "*token*",
+        "*secret*", "*key*", "*credential*", ".env", ".env.*", "*.pem", "*.p8", "gcloud/logs",
+        "gcloud/virtenv"]
+    }
+  ],
+  "bundles": ["~/coding"]
+}
+```
+
+- **Targets** are a list, so an off-site one is one more line: a folder on an external disk,
+  or anything restic reaches (`sftp:`, `rest:`). `mac-backup init` makes each one's repository
+  and a random password for it, which goes straight into the login Keychain (service
+  `mac-backup-restic`, account the target's name) without passing through a command line, a
+  file or a log. Copy it into 1Password once: without it, a lost Mac means a backup no one can
+  open. This pipes it from the Keychain into a new 1Password item, never through the clipboard
+  (where Maccy would keep it and Universal Clipboard would send it on):
+
+  ```sh
+  security find-generic-password -a t9 -s mac-backup-restic -w |
+    jq -R '{title: "mac-backup t9 (restic)", category: "PASSWORD",
+      fields: [{id: "password", type: "CONCEALED", purpose: "PASSWORD", label: "password", value: .}]}' |
+    op item create -
+  ```
+
+- **Sources** are folders, each with `exclude` patterns for names inside it, matched in any
+  case: here, the secrets in `~/.config` (logins, tokens, keys, gcloud's credentials and
+  `configstore`, where firebase-tools keeps its login) and gcloud's rebuildable logs and Python.
+  `bundles` are folders whose git repos with no remote go in as git bundles. Rebuildable
+  folders (node_modules, .venv, caches, build output) stay out everywhere, and `~/medical`
+  always. Sources and bundle folders must be in the home or on a disk in `/Volumes`; one that
+  is `~/medical`, is inside it or holds it (`~`, `/`), under any name (`/System/Volumes/Data`,
+  `/.nofollow`, a link), fails the run instead. Hard links and git alternates that point into
+  `~/medical` from elsewhere are out of scope: nothing here looks for them. So is a disk image
+  made from the home folder itself, and any other copy of `~/medical` kept at a different path on a
+  `/Volumes` disk. A disk in `/Volumes` holds sources only when it is not
+  one of macOS's own (hidden, `com.apple.*`, Recovery) and not a Time Machine destination.
+- **Every night** (with `backup` set, `./rebuild.sh` adds the jobs) `mac-backup run` backs up
+  to each target, then keeps 7 daily, 5 weekly and 12 monthly snapshots (a night that missed
+  a source or a file keeps them all, so partial snapshots never push out whole ones). A
+  `backup` that isn't shaped like the one above fails before anything runs. **Every month**
+  `mac-backup drill` checks each repository, reading a different twelfth of its data each
+  month, restores a random sample of files (up to 256 MB each) that haven't changed since the
+  last snapshot and compares them byte for byte with the originals.
+- A target that isn't mounted, isn't writable or that macOS keeps from the job (launchd jobs
+  need the removable volume permission for an external disk) fails the night's job health
+  with one line saying which. `mac-backup restic t9 snapshots` (or `restore`, `mount`) runs
+  any restic command on a target, except `backup`: that goes through `mac-backup run`.
+
 ## Security
 
 My Mac does company work, so it gets the device rules a security review expects from any
@@ -397,7 +461,7 @@ something fails. Notifications fail too when macOS has muted terminal-notifier, 
 job here alerts through it.
 
 Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-update`, `mac-slop`,
-`agent-browser-doctor`, `once`) also leaves its last result in
+`mac-backup`, `agent-browser-doctor`, `once`) also leaves its last result in
 `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`): whether it passed, a
 one-line summary, since when it has been failing, and how often it runs, so anything watching
 the Mac can tell a failing job, or one that stopped, without reading logs.
@@ -573,7 +637,7 @@ local.example.json        the format of your own settings (local/, ignored here)
 palette.json              Lilac Moon's colors, the one source (palette.py checks the configs)
 wallpaper/                the dynamic wallpaper and the desk mat's print file
 apps/noahs-mac/           Noah's Mac, the menu bar app (build.sh builds and installs it, test.sh tests it)
-apps/mac-jobs/            Mac Jobs, the app mac-tidy runs through to write to external disks (build.sh, test.zsh)
+apps/mac-jobs/            Mac Jobs, the app mac-tidy and mac-backup run through to write to external disks (build.sh, test.zsh)
 home/
   AGENTS.md               rules for every coding agent
   .claude/                Claude Code settings, hooks and status line
