@@ -405,6 +405,7 @@ where() { # name
 since_backup() { # name
   local last=
   [[ -r $state/last-backup/$1 ]] && last=$(<$state/last-backup/$1)
+  [[ $last == <-> ]] && (( last > EPOCHSECONDS )) && last= # a time ahead of the clock counts as none
   REPLY=${${(M)last:#<->}:+$(( EPOCHSECONDS - last ))}
 }
 
@@ -699,7 +700,8 @@ cmd_drill() {
 readonly mode=${1:-}
 case $mode in
   run) job_health_start mac-backup 1440 "$HOME/Library/Logs/mac-backup.log" ;; # nightly (home.nix)
-  catch-up) job_health_start mac-backup-catch-up 60 "$HOME/Library/Logs/mac-backup-catch-up.log" ;; # hourly
+  # Hourly (home.nix), but judged daily: a first upload may run for hours, which is not a stopped job.
+  catch-up) job_health_start mac-backup-catch-up 1440 "$HOME/Library/Logs/mac-backup-catch-up.log" ;;
   drill) job_health_start mac-backup-drill 44640 "$HOME/Library/Logs/mac-backup-drill.log" ;; # monthly
   init) ;;
   restic)

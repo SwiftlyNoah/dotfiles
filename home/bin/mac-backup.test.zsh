@@ -580,6 +580,12 @@ mb catch-up
 health mac-backup-catch-up
 same "catch-up: asleep, and no backup there yet: fails" \
   "1 failed offsite: serving-mac is not reachable (Operation timed out), and it has no backup from this Mac yet" "$st $ok $REPLY"
+print $(( EPOCHSECONDS + 86400 )) >$last
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: a last backup ahead of the clock counts as none" \
+  "1 failed offsite: serving-mac is not reachable (Operation timed out), and it has no backup from this Mac yet" "$st $ok $REPLY"
+rm $last
 mv $root/last-backup $last
 # The Mac wakes: the next catch-up backs up and clears the failure; the one after has nothing to do.
 rm $STUB_SERVE/asleep
