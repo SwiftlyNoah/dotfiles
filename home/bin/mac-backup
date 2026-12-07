@@ -33,8 +33,9 @@
 #
 # run and drill leave their result in job health (home/lib/job-health.zsh) as mac-backup and
 # mac-backup-drill. A target that is not mounted or not writable fails with one line saying
-# so. MAC_BACKUP_SECURITY, MAC_BACKUP_STATE and MAC_BACKUP_TMP move the Keychain tool, the
-# bundles' folder and the drill's restore folder elsewhere (the tests use them).
+# so. MAC_BACKUP_SECURITY, MAC_BACKUP_TMUTIL, MAC_BACKUP_VOLUMES, MAC_BACKUP_STATE and
+# MAC_BACKUP_TMP move the Keychain tool, Time Machine's tool, /Volumes, the bundles' folder and
+# the drill's restore folder elsewhere (the tests use them).
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload zsh/datetime
@@ -49,7 +50,8 @@ readonly KEEP=(--keep-daily 7 --keep-weekly 5 --keep-monthly 12)
 readonly REBUILDABLE=(node_modules .venv __pycache__ .ruff_cache .pytest_cache .mypy_cache .next .turbo
   .gradle .build DerivedData .cache Caches)
 readonly DRILL_SAMPLE=100 DRILL_MAX_BYTES=$(( 256 << 20 )) # restores go to the boot disk
-readonly security=${MAC_BACKUP_SECURITY:-/usr/bin/security}
+readonly security=${MAC_BACKUP_SECURITY:-/usr/bin/security} tmutil=${MAC_BACKUP_TMUTIL:-/usr/bin/tmutil}
+readonly volumes=${${MAC_BACKUP_VOLUMES:-/Volumes}:A}
 readonly state=${MAC_BACKUP_STATE:-$HOME/.local/state/mac-backup}
 host=$(scutil --get LocalHostName 2>/dev/null) || host=${HOST%%.*}
 typeset -ga scratch
@@ -111,9 +113,11 @@ load_config() {
   (( ! pipestatus[1] )) || { fail "could not read backup.targets in local/config.json"; return 1; }
   # ~/medical never leaves this Mac, whatever the sources say: a source or bundle root that
   # holds it is refused, and restic leaves out each way of writing it. APFS ignores case, so
-  # restic matches it and each source's excludes the same way (--iexclude).
+  # restic matches it and each source's excludes the same way (--iexclude). The last pattern has
+  # no leading /, so it matches at any depth: a copy of the whole disk on another one too.
   excludes=(--exclude-caches)
   for value in $medical_spellings; excludes+=(--iexclude "$(glob_quote $value)")
+  excludes+=(--iexclude "$(glob_quote ${home#/})/medical")
   for value in $REBUILDABLE; excludes+=(--exclude $value)
   local_config '.backup.sources[]? | "S\t\(.path)", ("E\t" + (.exclude // [])[])' |
     while IFS=$'\t' read -r kind value; do
@@ -173,8 +177,24 @@ for dir in $medical $data_volume$medical; do
   while [[ $dir != / ]]; do dir=${dir:h}; identity $dir && holds_medical_ids[$REPLY]=1; done
 done
 unset dir
+# Whether a disk in /Volumes may hold a source: not one of macOS's own (hidden, com.apple.*,
+# Recovery and the like, Time Machine's snapshots) and not a Time Machine destination, which
+# holds copies of the whole home, ~/medical too. A root that cannot be read is refused.
+typeset -ga tm_mounts
+tm_mounts=(${${(M)${(f)"$($tmutil destinationinfo 2>/dev/null)"}:#Mount Point *}#Mount Point *: })
+tm_mounts=(${tm_mounts:A})
+user_volume() { # mount point
+  local name=${(L)1:t}
+  local -a tm
+  [[ $name != (.*|com.apple.*|recovery|preboot|vm|update|xarts|iscpreboot|hardware|macintosh hd*) ]] || return 1
+  (( ! ${${(L)tm_mounts}[(Ie)${(L)1}]} )) || return 1
+  [[ -e $1 ]] || return 0 # a disk not mounted: the run reports it missing
+  ls -A -- $1 >/dev/null 2>&1 || return 1
+  tm=($1/(#i)(Backups.backupdb|*.backupbundle|*.sparsebundle|*.previous|*.inprogress|backup_manifest.plist|com.apple.TimeMachine.*)(N))
+  (( ! $#tm ))
+}
 # Whether a source or bundle root may be backed up: a folder in the home or on a disk in
-# /Volumes, under none of macOS's special names (/.nofollow, /.resolve, /.vol), that is not
+# /Volumes that user_volume allows, under none of macOS's special names (/.nofollow, /.resolve, /.vol), that is not
 # ~/medical, inside it, or a folder holding it, by name or by identity. Each folder above it,
 # as written, is checked against ~/medical's identity, so a name through a link counts too.
 allowed_root() { # path
@@ -182,7 +202,13 @@ allowed_root() { # path
   [[ $1 == /* && $1 != /.* && ${1:A} != /.* ]] || return 1
   ! holds_medical $1 || return 1
   canonical $1
-  [[ ${(L)REPLY} == ${(L)home}(|/*) || ${(L)REPLY} == /volumes/[^/]##(|/*) ]] || return 1
+  if [[ ${(L)REPLY} == ${(L)volumes}/[^/]##(|/*) ]]; then
+    dir=${REPLY[$#volumes+2,-1]}
+    user_volume $volumes/${dir%%/*} || return 1
+    dir=$1
+  elif [[ ${(L)REPLY} != ${(L)home}(|/*) ]]; then
+    return 1
+  fi
   ! { identity $1 && (( $+holds_medical_ids[$REPLY] )); } || return 1
   [[ -n $medical_id ]] || return 0
   while :; do
@@ -312,6 +338,7 @@ make_bundles() {
   local stage=$state/bundles root git repo name
   local -a prune=()
   for name in $medical_spellings; prune+=(-ipath "$(glob_quote $name)" -o)
+  prune+=(-ipath "*/$(glob_quote ${home#/})/medical" -o) # in a copy of the whole disk
   remove $stage
   mkdir -p -m 700 -- $stage || { fail "could not make $stage"; return 1; }
   scratch+=($stage)
@@ -440,7 +467,8 @@ case ${1:-} in
   init) ;;
   restic)
     # restic's own backup would leave out none of what run keeps out (~/medical first): refused.
-    if (( ${argv[(Ie)backup]} )); then
+    # Its command comes first; with an option before it, any word "backup" is taken for it.
+    if [[ ${3:-} == backup ]] || { [[ ${3:-} == -* ]] && (( ${argv[(Ie)backup]} )); }; then
       print -u2 "mac-backup: restic's backup skips mac-backup's guards (~/medical among them): use mac-backup run"
       exit 64
     fi

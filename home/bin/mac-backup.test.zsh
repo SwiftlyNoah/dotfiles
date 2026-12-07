@@ -25,6 +25,8 @@ root=$(mktemp -d)
 trap '[[ -x /usr/bin/chflags ]] && /usr/bin/chflags -R nouchg $root; chmod -R u+w $root; rm -rf $root' EXIT
 export HOME=$root/home USER=mac-backup-test JOB_HEALTH_DIR=$root/health MAC_BACKUP_TMP=$root/tmp
 export MAC_BACKUP_SECURITY="$root/key chain/security" STUB_KEYCHAIN=$root/keychain
+# A made-up /Volumes, and a stand-in tmutil whose one Time Machine destination is in it.
+export MAC_BACKUP_VOLUMES=$root/Volumes MAC_BACKUP_TMUTIL=$root/tmutil
 export RESTIC_CACHE_DIR=$root/cache DOTFILES_LOCAL_CONFIG=$root/config.json
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset RESTIC_REPOSITORY RESTIC_PASSWORD RESTIC_PASSWORD_FILE RESTIC_PASSWORD_COMMAND RESTIC_HOST
@@ -81,6 +83,13 @@ else
   exit 1
 fi' >$MAC_BACKUP_SECURITY
 chmod +x $MAC_BACKUP_SECURITY
+print -r -- '#!/bin/zsh
+[[ $1 == destinationinfo ]] || exit 1
+print "===================================================="
+print "Name          : Listed"
+print "Kind          : Local"
+print "Mount Point   : '"$MAC_BACKUP_VOLUMES"'/Listed"' >$MAC_BACKUP_TMUTIL
+chmod +x $MAC_BACKUP_TMUTIL
 
 # The made-up home.
 mkdir -p $HOME/me/notes/.git $HOME/me/bulk $HOME/me/app/node_modules/dep $HOME/me/tool/__pycache__ \
@@ -329,6 +338,49 @@ mb restic disk backup $HOME/medical
 same "restic's backup is not passed through" \
   "64 mac-backup: restic's backup skips mac-backup's guards (~/medical among them): use mac-backup run" "$st $out"
 yes "a passthrough's output is restic's alone" eval 'zsh -f $mac_backup restic disk snapshots --json 2>/dev/null | jq -e "length > 0" >/dev/null'
+mb restic disk snapshots --tag backup
+same "backup as a word after restic's command is fine" "0" "$st"
+mb restic disk --no-lock backup $HOME/medical
+same "and an option before backup does not hide it" "64" "$st"
+
+# Disks in /Volumes: macOS's own, Time Machine's snapshots and its destinations hold copies of
+# ~/medical, so they are refused; on any other disk a copy of the home keeps ~/medical out.
+for name in .timemachine com.apple.TimeMachine.localsnapshots Recovery Listed "Time Machine" Bundled Sparse; do
+  mkdir -p "$MAC_BACKUP_VOLUMES/$name"
+done
+mkdir -p "$MAC_BACKUP_VOLUMES/Time Machine/2026-12-07-010203.previous" "$MAC_BACKUP_VOLUMES/Bundled/Backups.backupdb" \
+  "$MAC_BACKUP_VOLUMES/Sparse/mac.sparsebundle"
+vols=(.timemachine com.apple.TimeMachine.localsnapshots/x Recovery Listed/y "Time Machine" Bundled Sparse/z)
+config "[$(for name in $vols; print -rn -- "{\"path\": \"$MAC_BACKUP_VOLUMES/$name\"}, ")
+  {\"path\": \"~/me\"}]" '' "[\"$MAC_BACKUP_VOLUMES/Time Machine\", \"$MAC_BACKUP_VOLUMES/Listed\"]"
+mb run
+health mac-backup
+same "macOS's disks and Time Machine's are refused" \
+  "1 failed backup.sources: refusing $MAC_BACKUP_VOLUMES/.timemachine (and 8 more)" "$st $ok $REPLY"
+for name in $vols; like "  $name" "*backup.sources: refusing $MAC_BACKUP_VOLUMES/$name"$'\n'"*" "$out"
+like "  and as bundle roots" "*bundles: refusing $MAC_BACKUP_VOLUMES/Time Machine"$'\n'"*bundles: refusing $MAC_BACKUP_VOLUMES/Listed"$'\n'"*" "$out"
+# The real names, whether or not this Mac has them.
+config '[{"path": "/Volumes/.timemachine"}, {"path": "/Volumes/com.apple.TimeMachine.localsnapshots"}]' $absent/restic '[]'
+MAC_BACKUP_VOLUMES=/Volumes mb run
+health mac-backup
+same "the real /Volumes/.timemachine and Time Machine's local snapshots are refused" \
+  "1 failed backup.sources: refusing /Volumes/.timemachine (and 2 more)" "$st $ok $REPLY"
+# A copy of the whole disk on another disk: its ~/medical, written from that disk's root, stays
+# out of the backup and the bundles, and a folder that only starts the same way stays in.
+clone=$MAC_BACKUP_VOLUMES/Clone/${H#/}
+mkdir -p $clone/medical $clone/medicalx
+print "made-up record" >$clone/medical/record.txt
+print "made-up keep" >$clone/medicalx/keep.txt
+git init -q $clone/medical/repo
+print "made-up record" >$clone/medical/repo/main.txt
+git -C $clone/medical/repo add main.txt
+git -C $clone/medical/repo -c user.name=Test -c user.email=test@example.com commit -qm "made-up"
+config "[{\"path\": \"$MAC_BACKUP_VOLUMES/Clone\"}]" '' "[\"$MAC_BACKUP_VOLUMES/Clone\"]"
+mb run
+health mac-backup
+like "a copy of the disk on another disk: passes" "0 ok disk: snapshot *" "$st $ok $REPLY"
+no "without its ~/medical" medical_in_snapshot
+yes "with what only starts the same way" eval 'zsh -f $mac_backup restic disk ls latest 2>/dev/null | grep -qx -- "$clone/medicalx/keep.txt"'
 
 # A source's path is matched literally in its excludes: [dir] is not a pattern.
 mkdir -p "$HOME/odd [dir]"
