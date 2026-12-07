@@ -6,7 +6,8 @@
 # and targets that are not mounted, not writable or denied by macOS. Then an ssh target, another
 # Mac serving an append-only repository: init's key and the config it asks for, backups that
 # take and deletes that are refused, the drill, and staleAfterDays (a Mac asleep within the
-# window and past it), with the new keys' config checks.
+# window and past it, and a Mac that answers and turns this one away failing at once), with the
+# new keys' config checks.
 # Run: zsh home/bin/mac-backup.test.zsh, with restic and rclone on PATH (home.nix installs
 # restic; before a rebuild, nix shell nixpkgs#restic nixpkgs#rclone -c zsh home/bin/mac-backup.test.zsh).
 # restic, rclone and git are the real ones, on temp folders. The Keychain and ssh are stubs that
@@ -427,7 +428,8 @@ fi
 zmodload zsh/datetime
 # The stand-in ssh plays that Mac's sshd: it lets in only _macbackup@serving-mac with a key in
 # its authorized_keys, and runs the command that key's line forces (as configuration.nix writes
-# it), whatever was asked. $STUB_SERVE/asleep makes the Mac unreachable.
+# it), whatever was asked. $STUB_SERVE/asleep makes ssh fail as it would for a Mac that is
+# asleep, or with the line that file holds.
 export MAC_BACKUP_SSH="$root/ssh bin/ssh" STUB_SERVE=$root/serving
 mkdir -p ${MAC_BACKUP_SSH:h} $STUB_SERVE
 : >$STUB_SERVE/authorized_keys
@@ -437,7 +439,7 @@ dest=${@[(r)*@*]}
 # $STUB_SERVE/drop: the Mac falls asleep as soon as restic connects, after mac-backup checked it.
 [[ ! -e $STUB_SERVE/drop || $* != *" serve restic "* ]] || touch $STUB_SERVE/asleep
 if [[ -e $STUB_SERVE/asleep ]]; then
-  print -u2 "ssh: connect to host ${dest#*@} port 22: Operation timed out"
+  print -u2 -r -- "${$(<$STUB_SERVE/asleep):-ssh: connect to host ${dest#*@} port 22: Operation timed out}"
   exit 255
 fi
 pub=(${=$(<${@[${@[(i)-i]}+1]}.pub)})
@@ -511,6 +513,25 @@ mb run
 health mac-backup
 like "asleep, last backup minutes ago: noted, and the run passes" \
   "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup <->s ago" "$st $ok $REPLY"
+print -r -- "ssh: connect to host serving-mac port 22: No route to host" >$STUB_SERVE/asleep
+mb run
+health mac-backup
+like "away, last backup minutes ago: noted" \
+  "0 ok offsite: serving-mac is not reachable \(No route to host\), last backup <->s ago" "$st $ok $REPLY"
+# A Mac that answers and turns this one away is in trouble, however recent the last backup.
+print -r -- "Connection closed by 100.64.0.2 port 22" >$STUB_SERVE/asleep
+mb run
+health mac-backup
+same "a Mac that closes the connection fails at once" \
+  "1 failed offsite: serving-mac turns this Mac away (Connection closed by 100.64.0.2 port 22): Remote Login must be on there and let _macbackup in" \
+  "$st $ok $REPLY"
+print -r -- "ssh: connect to host serving-mac port 22: Connection refused" >$STUB_SERVE/asleep
+mb drill
+health mac-backup-drill
+same "and so does one with Remote Login off, in the drill too" \
+  "1 failed offsite: serving-mac turns this Mac away (ssh: connect to host serving-mac port 22: Connection refused): Remote Login must be on there and let _macbackup in" \
+  "$st $ok $REPLY"
+: >$STUB_SERVE/asleep
 print $(( EPOCHSECONDS - 2 * 86400 - 60 )) >$last
 mb run
 health mac-backup

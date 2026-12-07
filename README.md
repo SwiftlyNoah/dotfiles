@@ -472,9 +472,11 @@ in your own settings:
   with one line saying which. One with `staleAfterDays` may miss nights: while it simply isn't
   there (a disk not mounted, a Mac asleep or away, even halfway through), the night notes it
   and passes, until its last backup is older than that many days; then it fails, saying how
-  old. Anything else (a key refused, a repository missing) fails at once. `mac-backup restic t9
-  snapshots` (or `restore`, `mount`) runs any restic command on a target, except `backup`:
-  that goes through `mac-backup run`.
+  old. Anything else fails at once: a key refused, a repository missing, or a Mac that answers
+  and turns this one away (Remote Login off, or an sshd that closes the connection because
+  Remote Login's access list or macOS's login checks don't let `_macbackup` in).
+  `mac-backup restic t9 snapshots` (or `restore`, `mount`) runs any restic command on a
+  target, except `backup`: that goes through `mac-backup run`.
 
 ### Off site, on my other Mac
 
@@ -484,7 +486,9 @@ sets it up from the same settings. To add one:
 
 1. Add the target without `serve` and run `mac-backup init`. It makes this Mac a key for that
    target alone (`~/.local/state/mac-backup/keys/<name>`, whose private half it never shows)
-   and prints the `serve` to add.
+   and prints the `serve` to add. The key has no passphrase, since the nightly job has no one
+   to type it, so Time Machine keeps a copy like any other file there: whoever holds it can
+   only add to the append-only copy.
 2. Add it, push `dotfiles-local`, and on the other Mac pull both repos and run `./rebuild.sh`.
    Remote Login must be on there (System Settings, General, Sharing).
 3. Run `mac-backup init` here again: it makes the repository through the new channel and its
@@ -493,27 +497,28 @@ sets it up from the same settings. To add one:
 The other Mac lets that key in to `_macbackup`, a hidden account with no password, from a
 root-owned file (`/etc/ssh/mac-backup-keys`) whose one line forces
 `rclone serve restic --stdio --append-only` on the target's folder in `/var/mac-backup`, with
-no shell, terminal or forwarding; restic here runs it over ssh as its rclone backend. Snapshots go in and are read
-back (the drill works there too), but deleting or overwriting anything is refused, so nights
-there thin nothing. This Mac, even taken over, can't delete or change what that copy holds.
-It can still add to it: since it holds the password, it can add forged snapshots (dated in
-the future, or later on each past day than the real one) so that a thinning policy such as
-"keep 7 daily, 5 weekly, 12 monthly" keeps the forgeries and deletes every real snapshot.
-That is restic's own caveat for append-only repositories, and why the thinning below keeps
-every snapshot of a period rather than one per day. Only `_macbackup` and root can write
-`/var/mac-backup`, so neither can my own account's SSH keys, which this Mac holds too. It
-could still fill that Mac's disk.
+no shell, terminal or forwarding; restic here runs it over ssh as its rclone backend.
+Snapshots go in and are read back (the drill works there too), but deleting or overwriting
+anything is refused, so nights there thin nothing. This Mac, even taken over, can't delete
+or change what that copy holds. It can still add to it: since it holds the password, it can
+add forged snapshots (dated in the future, or later on each past day than the real one) so
+that a thinning policy such as "keep 7 daily, 5 weekly, 12 monthly" keeps the forgeries and
+deletes every real snapshot. That is restic's own caveat for append-only repositories, and
+why the thinning below keeps every snapshot of a period rather than one per day. Only
+`_macbackup` and root can write `/var/mac-backup`, so neither can my own account's SSH keys,
+which this Mac holds too. It could still fill that Mac's disk.
 
 Nothing deletes there by itself, so the copy grows by each night's new data (the
 `N new (M stored)` in the night's job health; `sudo du -sh /var/mac-backup` there shows the
-total).
-Thinning needs the repository's password, which only this Mac's Keychain and 1Password hold,
-so it is done by hand on the other Mac, now and then, when no backup is running:
+total). Thinning needs the repository's password, which only this Mac's Keychain and
+1Password hold, so it is done by hand on the other Mac, now and then, when no backup is
+running:
 
 ```sh
 macbook-restic() {
   op item get "mac-backup macbook (restic)" --fields password --reveal |
-    sudo -u _macbackup "$(command -v restic)" -r /var/mac-backup/macbook --password-file /dev/stdin --no-cache "$@"
+    sudo -u _macbackup "$(command -v restic)" -r /var/mac-backup/macbook \
+      --password-file /dev/stdin --no-cache "$@"
 }
 macbook-restic snapshots
 macbook-restic forget --keep-within 1y --dry-run

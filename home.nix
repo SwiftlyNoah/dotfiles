@@ -112,7 +112,9 @@ let
     backup != null
     && (
       (backup.host or null) == null
-      || (hostName != null && lib.toLower backup.host == lib.toLower hostName)
+      || (
+        hostName != null && builtins.isString backup.host && lib.toLower backup.host == lib.toLower hostName
+      )
     );
   trackpad = {
     Clicking = true; # tap to click

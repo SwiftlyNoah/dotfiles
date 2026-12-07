@@ -32,10 +32,11 @@
 # nothing, so runs thin nothing there; `"appendOnly": true` says the same of a repository
 # (rest-server --append-only, say). This Mac, taken over, still holds the password and can add
 # forged snapshots there that would steer a keep-daily policy into deleting the real ones: the
-# README's Backups section thins such a target by hand, checking first. A target with `staleAfterDays` may miss nights: while it
-# isn't there (a disk not mounted, a Mac asleep or away), a run or drill notes it and passes,
-# until its last backup is older than that many days. Other trouble (a key refused, a disk not
-# writable) fails at once. `init` makes a random password for each target and keeps it in the
+# README's Backups section thins such a target by hand, checking first. A target with
+# `staleAfterDays` may miss nights: while it isn't there (a disk not mounted, a Mac asleep or
+# away), a run or drill notes it and passes, until its last backup is older than that many
+# days. Other trouble (a key refused, a Mac that closes the connection, a disk not writable)
+# fails at once. `init` makes a random password for each target and keeps it in the
 # login Keychain (service mac-backup-restic, account the target's name), where restic reads
 # it; it never appears in a command line, a file or a log. Keep a copy in 1Password (init
 # prints a command that puts it there without the clipboard): without one, a lost Mac means a
@@ -326,31 +327,39 @@ source_ready() { # path
 
 # An ssh target's key: its private half, made by init, which never leaves this Mac.
 key_file() { REPLY=$state/keys/$1; } # name
-# The ssh command that reaches an ssh target with its own key and nothing else, in reply. The
-# serving Mac runs the one command its key allows, whatever is asked of it.
+# The ssh command that reaches an ssh target with its own key and nothing else, in reply: no
+# ssh config file (a Host block there could add a proxy or a shared connection), only
+# ~/.ssh/known_hosts. The serving Mac runs the one command its key allows, whatever is asked.
 ssh_argv() { # name
   key_file $1
   reply=($ssh_tool -i $REPLY -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes
     -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o ClearAllForwardings=yes
-    -o LogLevel=ERROR -T $SERVE_USER@$remotes[$1])
+    -o LogLevel=ERROR -F /dev/null -o 'UserKnownHostsFile=~/.ssh/known_hosts' -T $SERVE_USER@$remotes[$1])
 }
 # Whether an ssh target lets this Mac in now, through a connection that ends at once (its
-# rclone stops at the end of its input); REPLY says why not. A Mac that can't be reached is
-# gone; one that refuses the key or whose host key changed is in trouble.
+# rclone stops at the end of its input); REPLY says why not. Only a Mac that can't be reached
+# at all (asleep, away, off the tailnet) is gone. One that answers and turns this Mac away is
+# in trouble: a refused key, a changed host key, Remote Login off (Connection refused), or an
+# sshd that closes the connection (Connection closed: _macbackup not let in by Remote Login's
+# access list or by macOS's login checks).
 remote_ready() { # name
-  local out
+  local out line
   key_file $1
   [[ -f $REPLY ]] || { tilde $REPLY; REPLY="no SSH key for it ($REPLY): run mac-backup init"; return 1; }
   ssh_argv $1
   out=$($reply </dev/null 2>&1 >/dev/null) && return 0
-  (( $? == 255 )) || { REPLY="rclone on $remotes[$1] failed: ${out%%$'\n'*}"; return 1; }
-  if [[ $out == *"Permission denied"* ]]; then
+  integer st=$?
+  line=${${${out##[[:space:]]#}%%$'\n'*}:-ssh failed with status $st}
+  if (( st != 255 )); then
+    REPLY="rclone on $remotes[$1] failed: $line"
+  elif [[ $out == *"Permission denied"* ]]; then
     REPLY="$remotes[$1] refuses this Mac's key (serve.key in local/config.json, then ./rebuild.sh there)"
   elif [[ $out == *(Host key verification failed|REMOTE HOST IDENTIFICATION)* ]]; then
     REPLY="$remotes[$1] has a host key other than the one ~/.ssh/known_hosts holds"
+  elif [[ $out == *(Operation timed out|No route to host|Host is down|Network is unreachable|Could not resolve hostname)* ]]; then
+    REPLY="$remotes[$1] is not reachable (${line##*: })" gone=1
   else
-    out=${out%%$'\n'*}
-    REPLY="$remotes[$1] is not reachable (${${out##*: }:-ssh failed})" gone=1
+    REPLY="$remotes[$1] turns this Mac away ($line): Remote Login must be on there and let _macbackup in"
   fi
   return 1
 }

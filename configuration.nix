@@ -162,7 +162,8 @@ let
   backupUser = "_macbackup";
   backupHome = "/var/mac-backup";
   backup = if (localConfig.backup or null) == null then { } else localConfig.backup;
-  sameHost = name: hostName != null && name != null && lib.toLower name == lib.toLower hostName;
+  sameHost =
+    name: hostName != null && builtins.isString name && lib.toLower name == lib.toLower hostName;
   servedTargets = builtins.filter (target: sameHost (target.serve.host or null)) (
     backup.targets or [ ]
   );
@@ -617,7 +618,13 @@ in
   # serves a target gets no backup jobs (home.nix): said at each rebuild, in case this Mac's
   # name changed (System Settings, General, Sharing, Local hostname).
   warnings =
-    lib.optional (hostName != null && backup ? host && !sameHost backup.host && servedTargets == [ ])
+    lib.optional
+      (
+        hostName != null
+        && builtins.isString (backup.host or null)
+        && !sameHost backup.host
+        && servedTargets == [ ]
+      )
       "backup.host is ${backup.host} and no backup target names ${hostName} in serve.host, so this Mac runs no backups and serves none";
   assertions = [
     {
