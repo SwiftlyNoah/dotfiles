@@ -6,8 +6,9 @@
 # and targets that are not mounted, not writable or denied by macOS. Then an ssh target, another
 # Mac serving an append-only repository: init's key and the config it asks for, backups that
 # take and deletes that are refused, the drill, and staleAfterDays (a Mac asleep within the
-# window and past it, and a Mac that answers and turns this one away failing at once), with the
-# new keys' config checks.
+# window and past it, and a Mac that answers and turns this one away failing at once), the
+# hourly catch-up (due or not, failing past the window, never two at once, a Mac that falls
+# asleep partway through and a later catch-up that finishes), with the new keys' config checks.
 # Run: zsh home/bin/mac-backup.test.zsh, with restic and rclone on PATH (home.nix installs
 # restic; before a rebuild, nix shell nixpkgs#restic nixpkgs#rclone -c zsh home/bin/mac-backup.test.zsh).
 # restic, rclone and git are the real ones, on temp folders. The Keychain and ssh are stubs that
@@ -144,7 +145,7 @@ like "without restic: one line" "<->:<->:<-> restic is not installed \(home.nix 
 health mac-backup
 like "without restic: job health fails" "failed restic is not installed*" "$ok $REPLY"
 
-mb; like "no command: usage, status 64" "64 usage: mac-backup init \| run \| drill*" "$st $out"
+mb; like "no command: usage, status 64" "64 usage: mac-backup init \| run \| catch-up \| drill*" "$st $out"
 
 mb run
 health mac-backup
@@ -437,6 +438,8 @@ print -r -- '#!/bin/zsh
 print -r -- "$*" >>$STUB_SERVE/argv
 dest=${@[(r)*@*]}
 # $STUB_SERVE/drop: the Mac falls asleep as soon as restic connects, after mac-backup checked it.
+# $STUB_SERVE/cut: on the second restic connection, the backup (the first is the unlock that
+# mac-backup runs before it), it falls asleep once restic has sent that many bytes.
 [[ ! -e $STUB_SERVE/drop || $* != *" serve restic "* ]] || touch $STUB_SERVE/asleep
 if [[ -e $STUB_SERVE/asleep ]]; then
   print -u2 -r -- "${$(<$STUB_SERVE/asleep):-ssh: connect to host ${dest#*@} port 22: Operation timed out}"
@@ -446,6 +449,17 @@ pub=(${=$(<${@[${@[(i)-i]}+1]}.pub)})
 line=${(M)${(f)"$(<$STUB_SERVE/authorized_keys)"}:#*" $pub[1] $pub[2]"*}
 if [[ $dest != _macbackup@serving-mac || -z $line ]]; then
   print -u2 "$dest: Permission denied (publickey)."
+  exit 255
+fi
+if [[ -e $STUB_SERVE/cut && $* == *" serve restic "* ]] && ! mkdir $STUB_SERVE/cut.unlock 2>/dev/null; then
+  touch $STUB_SERVE/asleep
+  # As it comes (head would hold it back in its buffer), bytes and not characters.
+  zmodload zsh/system; unsetopt multibyte
+  integer left=$(<$STUB_SERVE/cut)
+  while (( left > 0 )) && sysread -s $(( left < 65536 ? left : 65536 )) chunk; do
+    syswrite -- $chunk; left=left-$#chunk
+  done | /bin/sh -c ${${line#*command=\"}%%\"*}
+  print -u2 "Timeout, server not responding."
   exit 255
 fi
 exec /bin/sh -c ${${line#*command=\"}%%\"*}' >$MAC_BACKUP_SSH
@@ -541,20 +555,79 @@ mb drill
 health mac-backup-drill
 same "and the drill notes it too" \
   "0 ok offsite: serving-mac is not reachable (Operation timed out), last backup 2d 00h ago" "$st $ok $REPLY"
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: asleep within the window, noted and passes" \
+  "0 ok offsite: serving-mac is not reachable (Operation timed out), last backup 2d 00h ago" "$st $ok $REPLY"
 print $(( EPOCHSECONDS - 4 * 86400 - 60 )) >$last
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: asleep, last backup 4 days ago: fails, in one line" \
+  "1 failed offsite: serving-mac is not reachable (Operation timed out), and its last backup was 4d 00h ago (staleAfterDays 3)" \
+  "$st $ok $REPLY"
 mb run
 health mac-backup
-same "asleep, last backup 4 days ago: fails, in one line" \
+same "while the nightly run only notes it, so one job fails for it" \
+  "0 ok offsite: serving-mac is not reachable (Operation timed out), and its last backup was 4d 00h ago (staleAfterDays 3)" \
+  "$st $ok $REPLY"
+mb drill
+health mac-backup-drill
+same "and the drill fails too, since it can't catch up" \
   "1 failed offsite: serving-mac is not reachable (Operation timed out), and its last backup was 4d 00h ago (staleAfterDays 3)" \
   "$st $ok $REPLY"
 mv $last $root/last-backup
-mb run
-health mac-backup
-same "asleep, and no backup there yet: fails" \
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: asleep, and no backup there yet: fails" \
   "1 failed offsite: serving-mac is not reachable (Operation timed out), and it has no backup from this Mac yet" "$st $ok $REPLY"
 mv $root/last-backup $last
-print $EPOCHSECONDS >$last
+# The Mac wakes: the next catch-up backs up and clears the failure; the one after has nothing to do.
+rm $STUB_SERVE/asleep
+mb catch-up
+health mac-backup-catch-up
+like "catch-up: awake again, backs up and passes" "0 ok offsite: snapshot [0-9a-f](#c8), * in <-> files, *" "$st $ok $REPLY"
+yes "  and the failure is gone" eval '[[ $(jq -r .failing_since $JOB_HEALTH_DIR/mac-backup-catch-up.json) == null ]]'
+yes "  and records when" [ $(( EPOCHSECONDS - $(<$last) )) -lt 600 ]
+kept=$(snapshots_offsite)
+mb catch-up
+health mac-backup-catch-up
+like "catch-up: a backup minutes old is not due" "0 ok nothing due: offsite: last backup <->s ago" "$st $ok $REPLY"
+same "  and takes no snapshot" "$kept" "$(snapshots_offsite)"
+print $(( EPOCHSECONDS - 19 * 3600 )) >$last
+mb catch-up
+health mac-backup-catch-up
+same "  nor one 19 hours old" "0 ok nothing due: offsite: last backup 19h 00m ago" "$st $ok $REPLY"
+print $(( EPOCHSECONDS - 21 * 3600 )) >$last
+mb catch-up
+health mac-backup-catch-up
+like "catch-up: one 21 hours old is due" "0 ok offsite: snapshot [0-9a-f](#c8), *" "$st $ok $REPLY"
+no "  and takes a snapshot" [ "$kept" = "$(snapshots_offsite)" ]
+# Never two at once: a catch-up while another is under way, and a backup to a target another
+# run is writing, are noted and pass, touching nothing.
+print $(( EPOCHSECONDS - 21 * 3600 )) >$last
+kept=$(snapshots_offsite)
+zsystem flock -f lock $HOME/.local/state/mac-backup/catch-up.lock
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: while another is under way, passes quietly" "0 ok another catch-up is under way" "$st $ok $REPLY"
+zsystem flock -u $lock
+zsystem flock -f lock $HOME/.local/state/mac-backup/locks/offsite
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: a target another run is writing is left to it" \
+  "0 ok offsite: another mac-backup run is backing up to it" "$st $ok $REPLY"
+mb run
+health mac-backup
+same "  and the nightly run does the same" "0 ok offsite: another mac-backup run is backing up to it" "$st $ok $REPLY"
+same "  with no snapshot from either" "$kept" "$(snapshots_offsite)"
+zsystem flock -u $lock
+# A catch-up targets only what has staleAfterDays: a config with none has nothing due.
 offsite "{\"host\": \"Serving-Mac\", \"key\": \"$pub\"}" ' '
+mb catch-up
+health mac-backup-catch-up
+same "catch-up: a target without staleAfterDays is never due" "0 ok nothing due" "$st $ok $REPLY"
+touch $STUB_SERVE/asleep
+print $EPOCHSECONDS >$last
 mb run
 health mac-backup
 same "asleep, without staleAfterDays: fails at once" \
@@ -567,6 +640,24 @@ health mac-backup
 like "asleep halfway through, within staleAfterDays: noted" \
   "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup <->s ago" "$st $ok $REPLY"
 rm $STUB_SERVE/drop $STUB_SERVE/asleep
+# Asleep partway through a backup bigger than one waking session: the run counts the Mac as
+# away, what it sent stays there, and a later catch-up, awake, finishes.
+head -c 40000000 /dev/urandom >$HOME/me/big.bin
+packs() { find $STUB_SERVE/offsite/data -type f | wc -l | tr -d ' '; }
+before=$(packs)
+print $(( EPOCHSECONDS - 21 * 3600 )) >$last
+print 24000000 >$STUB_SERVE/cut
+mb catch-up
+health mac-backup-catch-up
+like "asleep partway through a backup: noted as not reachable" \
+  "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup 21h 0<->m ago" "$st $ok $REPLY"
+yes "  and what it sent stays there" [ $(packs) -gt $before ]
+rm -r $STUB_SERVE/cut $STUB_SERVE/cut.unlock $STUB_SERVE/asleep
+mb catch-up
+health mac-backup-catch-up
+like "  and the next catch-up finishes" "0 ok offsite: snapshot [0-9a-f](#c8), *" "$st $ok $REPLY"
+yes "  with all of it" eval 'zsh -f $mac_backup restic offsite ls latest 2>/dev/null | grep -qx -- $HOME/me/big.bin'
+rm $HOME/me/big.bin
 # A Mac that is there and still fails is in trouble, not asleep: within staleAfterDays too.
 mv $STUB_KEYCHAIN/offsite.mac-backup-restic $root/password
 print -r -- made-up-wrong-password >$STUB_KEYCHAIN/offsite.mac-backup-restic

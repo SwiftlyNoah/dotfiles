@@ -157,7 +157,7 @@ let
   # nothing there can be deleted or overwritten (only restic's own lock files come and go), nor
   # can the key run any other command or forward anything. The keys are in a root-owned file
   # the account can't change, /etc/ssh/mac-backup-keys, and since only that account and root
-  # can write backupHome, neither can ${user}'s own shell keys (which the other Mac may hold too).
+  # can write backupHome, neither can my own account's SSH keys (which the other Mac may hold too).
   # sshd's Match User sees the name as typed, so another spelling of it finds no keys at all.
   backupUser = "_macbackup";
   backupHome = "/var/mac-backup";
@@ -637,6 +637,17 @@ in
           ) != null
       ) servedTargets;
       message = "backup.targets: a target this Mac serves needs a name (letters, digits, . _ -) and a serve.key that mac-backup init made (ssh-ed25519)";
+    }
+    {
+      # Each one's folder in backupHome, on a disk that ignores case.
+      assertion =
+        let
+          names = map (
+            target: if builtins.isString (target.name or null) then lib.toLower target.name else ""
+          ) servedTargets;
+        in
+        lib.length (lib.unique names) == lib.length names;
+      message = "backup.targets: two targets this Mac serves have the same name (in any case)";
     }
     {
       assertion =

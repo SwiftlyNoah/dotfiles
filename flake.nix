@@ -235,12 +235,16 @@
         # names gets the hidden account, the root-owned key file whose one line forces rclone's
         # append-only restic server on that target's folder, and sshd's Match block for it, after
         # the global lines a shared ssh account adds, and no jobs; any other Mac gets neither,
-        # and a warning. A key that could carry more than a key is refused.
+        # and a warning. Without `backup.host`, every Mac but the serving one gets the jobs. A key
+        # that could carry more than a key is refused, and so are two served targets whose names
+        # differ only in case.
         backup-serve =
           let
             key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMadeUpForTheFlakeCheckOnlyMadeUpForTheCheck mac-backup-mb@Studio";
-            mac =
-              host: serve:
+            mac = host: serve: macWith host serve { };
+            # `backup` in place of the one below's keys.
+            macWith =
+              host: serve: backup:
               (mkMac {
                 inherit user system host;
                 settings = localConfig // {
@@ -266,7 +270,8 @@
                         // serve;
                       }
                     ];
-                  };
+                  }
+                  // backup;
                 };
               }).config;
             laptop = mac "laptop" { inherit key; };
@@ -274,7 +279,13 @@
             other = mac "Other" { inherit key; };
             jobs = config: builtins.attrNames config.home-manager.users.${user}.launchd.agents;
             hasJobs =
-              config: builtins.elem "mac-backup" (jobs config) && builtins.elem "mac-backup-drill" (jobs config);
+              config:
+              builtins.all (job: builtins.elem job (jobs config)) [
+                "mac-backup"
+                "mac-backup-catch-up"
+                "mac-backup-drill"
+              ];
+            anyJob = config: builtins.any (lib.hasPrefix "mac-backup") (jobs config);
             failing = config: map (a: a.message) (builtins.filter (a: !a.assertion) config.assertions);
             # Without the store paths' context, which lib.hasInfix's regex refuses.
             activation =
@@ -282,8 +293,12 @@
             line = builtins.unsafeDiscardStringContext ''restrict,command="${pkgs.rclone}/bin/rclone serve restic --stdio --append-only --config /dev/null /var/mac-backup/mb" ${key}'';
           in
           assert lib.assertMsg (
-            hasJobs studio && !hasJobs laptop && !hasJobs other
+            hasJobs studio && !anyJob laptop && !anyJob other
           ) "only backup.host gets mac-backup's jobs";
+          assert lib.assertMsg (
+            hasJobs (macWith "Other" { inherit key; } { host = null; })
+            && !anyJob (macWith "laptop" { inherit key; } { host = null; })
+          ) "without backup.host, every Mac but the serving one gets them";
           assert lib.assertMsg (
             laptop.users.users ? _macbackup && !(studio.users.users ? _macbackup)
           ) "only serve.host gets the _macbackup account";
@@ -311,6 +326,26 @@
           assert lib.assertMsg (
             failing laptop == [ ] && failing (mac "Laptop" { key = "${key}\" x"; }) != [ ]
           ) "a serve.key that is more than a key is refused";
+          assert lib.assertMsg (
+            failing (
+              macWith "Laptop" { } {
+                targets =
+                  map
+                    (name: {
+                      inherit name;
+                      ssh = "laptop";
+                      serve = {
+                        host = "Laptop";
+                        inherit key;
+                      };
+                    })
+                    [
+                      "mb"
+                      "MB"
+                    ];
+              }
+            ) == [ "backup.targets: two targets this Mac serves have the same name (in any case)" ]
+          ) "two served targets whose names differ only in case are refused";
           pkgs.runCommand "backup-serve" { } "touch $out";
       };
     };

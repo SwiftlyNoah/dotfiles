@@ -1,10 +1,12 @@
 #!/bin/zsh
 # Encrypted backups, with restic, of the folders that live only on this Mac, to each target in
-# local/config.json's `backup`. A nightly launchd job in home.nix runs `mac-backup run` and a
-# monthly one `mac-backup drill`.
+# local/config.json's `backup`. home.nix's launchd jobs run `mac-backup run` nightly,
+# `mac-backup catch-up` hourly and `mac-backup drill` monthly.
 #
 #   mac-backup init                   each target's repository, and its password in the Keychain
 #   mac-backup run                    back up every source to every target, then thin old snapshots
+#   mac-backup catch-up               the same, to each target with staleAfterDays whose last
+#                                     backup is 20 hours old or more, or that has none
 #   mac-backup drill                  prove each target restores: check it, restore a sample, compare
 #   mac-backup restic <target> ...    any restic command on a target but backup: snapshots, restore, mount
 #
@@ -34,9 +36,10 @@
 # forged snapshots there that would steer a keep-daily policy into deleting the real ones: the
 # README's Backups section thins such a target by hand, checking first. A target with
 # `staleAfterDays` may miss nights: while it isn't there (a disk not mounted, a Mac asleep or
-# away), a run or drill notes it and passes, until its last backup is older than that many
-# days. Other trouble (a key refused, a Mac that closes the connection, a disk not writable)
-# fails at once. `init` makes a random password for each target and keeps it in the
+# away, even halfway through a backup), a run notes it and passes, and catch-up tries it again
+# each hour; catch-up and the drill fail once its last backup is older than that many days, or
+# when it has none. Other trouble (a key refused, a Mac that closes the connection, a disk not
+# writable) fails at once. `init` makes a random password for each target and keeps it in the
 # login Keychain (service mac-backup-restic, account the target's name), where restic reads
 # it; it never appears in a command line, a file or a log. Keep a copy in 1Password (init
 # prints a command that puts it there without the clipboard): without one, a lost Mac means a
@@ -47,16 +50,17 @@
 # stay out everywhere, and ~/medical always: a source or bundle root must be in the home or
 # on a disk in /Volumes, and one that is ~/medical, is inside it or holds it (~, /), under
 # any name, fails. Snapshots kept: 7 daily, 5 weekly, 12 monthly; a run that missed
-# something keeps them all. One run at a time: a second one fails at once,
-# saying so. A config not shaped like this, or with a key it doesn't name, fails before
-# anything is backed up or drilled.
+# something keeps them all. One run and one catch-up at a time, and one backup to a target: a
+# second run fails at once, saying so; a second catch-up, or a backup to a target another one
+# is writing, is noted and passes. A config not shaped like this, or with a key it doesn't
+# name, fails before anything is backed up or drilled.
 #
-# run and drill leave their result in job health (home/lib/job-health.zsh) as mac-backup and
-# mac-backup-drill. A target that is not mounted or not writable fails with one line saying
-# so. MAC_BACKUP_SECURITY, MAC_BACKUP_TMUTIL, MAC_BACKUP_SSH, MAC_BACKUP_VOLUMES,
-# MAC_BACKUP_STATE and MAC_BACKUP_TMP move the Keychain tool, Time Machine's tool, ssh,
-# /Volumes, the state folder (the bundles, the keys, each target's last backup) and the
-# drill's restore folder elsewhere (the tests use them).
+# run, catch-up and drill leave their result in job health (home/lib/job-health.zsh) as
+# mac-backup, mac-backup-catch-up and mac-backup-drill. A target that is not mounted or not
+# writable fails with one line saying so. MAC_BACKUP_SECURITY, MAC_BACKUP_TMUTIL,
+# MAC_BACKUP_SSH, MAC_BACKUP_VOLUMES, MAC_BACKUP_STATE and MAC_BACKUP_TMP move the Keychain
+# tool, Time Machine's tool, ssh, /Volumes, the state folder (the bundles, the keys and locks,
+# each target's last backup) and the drill's restore folder elsewhere (the tests use them).
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload zsh/datetime
@@ -70,6 +74,7 @@ readonly SERVICE=mac-backup-restic
 readonly KEEP=(--keep-daily 7 --keep-weekly 5 --keep-monthly 12)
 readonly REBUILDABLE=(node_modules .venv __pycache__ .ruff_cache .pytest_cache .mypy_cache .next .turbo
   .gradle .build DerivedData .cache Caches)
+readonly CATCH_UP_AFTER=$(( 20 * 3600 )) # a day's backup, give or take when it ran
 readonly DRILL_SAMPLE=100 DRILL_MAX_BYTES=$(( 256 << 20 )) # restores go to the boot disk
 readonly security=${MAC_BACKUP_SECURITY:-/usr/bin/security} tmutil=${MAC_BACKUP_TMUTIL:-/usr/bin/tmutil}
 readonly ssh_tool=${MAC_BACKUP_SSH:-/usr/bin/ssh}
@@ -396,19 +401,33 @@ where() { # name
   REPLY=${REPLY:-$repos[$1]}
 }
 
+# Seconds since a target's last backup, in REPLY: empty when it has none.
+since_backup() { # name
+  local last=
+  [[ -r $state/last-backup/$1 ]] && last=$(<$state/last-backup/$1)
+  REPLY=${${(M)last:#<->}:+$(( EPOCHSECONDS - last ))}
+}
+
 # A target that can't be used now fails the job, unless it isn't there and may miss nights
-# (staleAfterDays): then it is noted, until its last backup is older than that.
+# (staleAfterDays): then it is noted, until its last backup is older than that, or when it has
+# none. The nightly run only notes even that: catch-up, which tries it again each hour, and
+# the drill fail.
 missed() { # name, why
-  local name=$1 why=$2 file=$state/last-backup/$1 last
-  integer days=$stale_days[$1]
+  local name=$1 why=$2
+  integer days=$stale_days[$1] stale=1
   (( gone && days )) || { fail "$name: $why"; return; }
-  [[ -r $file ]] && last=$(<$file)
-  [[ $last == <-> ]] || { fail "$name: $why, and it has no backup from this Mac yet"; return; }
-  human_time $(( EPOCHSECONDS - last ))
-  if (( EPOCHSECONDS - last > days * 86400 )); then
-    fail "$name: $why, and its last backup was $REPLY ago (staleAfterDays $days)"
+  since_backup $name
+  if [[ -z $REPLY ]]; then
+    why+=", and it has no backup from this Mac yet"
+  elif (( REPLY > days * 86400 )); then
+    human_time $REPLY; why+=", and its last backup was $REPLY ago (staleAfterDays $days)"
   else
-    notes+=("$name: $why, last backup $REPLY ago")
+    human_time $REPLY; why+=", last backup $REPLY ago" stale=0
+  fi
+  if (( stale )) && [[ $mode != run ]]; then
+    fail "$name: $why"
+  else
+    notes+=("$name: $why")
     say $notes[-1]
   fi
 }
@@ -452,7 +471,6 @@ cmd_init() {
   local -a mine theirs
   integer st
   for name in $targets; do
-    repo=$repos[$name]
     # The serving Mac lets the key in only once its own rebuild has it (configuration.nix), so
     # until the config holds this Mac's key, init says what to add and goes no further.
     if [[ -n $remotes[$name] ]]; then
@@ -494,12 +512,12 @@ cmd_init() {
   done
 }
 
-# Git bundles of every repo with no remote under `bundles`, in the same folder every night,
-# so each backup's parent snapshot covers them too. The folder is removed when mac-backup ends.
-# The search never goes into ~/medical.
+# Git bundles of every repo with no remote under `bundles`, in the same folder every night
+# (catch-up has its own, so the two can run at once), so each backup's parent snapshot covers
+# them too. The folder is removed when mac-backup ends. The search never goes into ~/medical.
 integer bundled=0 partial=0
 make_bundles() {
-  local stage=$state/bundles root git repo name
+  local stage=$state/bundles${${mode:#run}:+-$mode} root git repo name
   local -a prune=()
   for name in $medical_spellings; prune+=(-ipath "$(glob_quote $name)" -o)
   prune+=(-ipath "*/$(glob_quote ${home#/})/medical" -o) # in a copy of the whole disk
@@ -576,18 +594,51 @@ backup_target() { # name
   say $notes[-1]
 }
 
+# Holds a lock file in the state folder until zsystem flock -u $REPLY or the end of this
+# mac-backup, however it ends: 1 when another one holds it, 2 (and REPLY why) when it can't.
+hold() { # path in the state folder
+  mkdir -p -m 700 -- $state/${1:h} && : >>$state/$1 || { REPLY="could not make $state/$1"; return 2; }
+  zsystem flock -t 0 -f REPLY $state/$1 2>/dev/null
+}
+
+# run backs up to every target; catch-up to the ones with staleAfterDays that are due, and
+# when none is, it does nothing more.
 cmd_run() {
   local name src lock
-  local -a ready
-  mkdir -p -m 700 -- $state && : >>$state/run.lock || { fail "could not make $state/run.lock"; return; }
-  zsystem flock -t 0 -f lock $state/run.lock 2>/dev/null || { fail "another mac-backup run is under way"; return; }
+  local -a ready due
+  integer st
+  for name in $targets; do
+    if [[ $mode == run ]]; then
+      due+=($name)
+    elif (( stale_days[$name] )); then
+      since_backup $name
+      [[ -n $REPLY ]] && (( REPLY < CATCH_UP_AFTER )) || { due+=($name); continue; }
+      human_time $REPLY; notes+=("$name: last backup $REPLY ago")
+    fi
+  done
+  (( $#due )) || { job_health_note "nothing due${notes:+: ${(j:; :)notes}}"; return; }
+  hold $mode.lock; st=$?
+  if (( st == 2 )); then fail $REPLY; return
+  elif (( st )) && [[ $mode == run ]]; then fail "another mac-backup run is under way"; return
+  elif (( st )); then job_health_note "another catch-up is under way"; return
+  fi
   for src in $paths; do
     source_ready $src && ready+=($src) || fail $REPLY
   done
   paths=($ready)
   make_bundles
   partial=failures
-  for name in $targets; backup_target $name
+  # A target another run is writing to now (the nightly run's or a catch-up's) is left to it.
+  for name in $due; do
+    hold locks/$name; st=$?
+    if (( st == 0 )); then
+      lock=$REPLY; backup_target $name; zsystem flock -u $lock
+    elif (( st == 2 )); then
+      fail "$name: $REPLY"
+    else
+      notes+=("$name: another mac-backup run is backing up to it"); say $notes[-1]
+    fi
+  done
   (( bundled )) && notes+=("$bundled repo${${bundled:#1}:+s} with no remote bundled")
   job_health_note "${(j:; :)notes}"
 }
@@ -645,8 +696,10 @@ cmd_drill() {
   job_health_note "${(j:; :)notes}"
 }
 
-case ${1:-} in
+readonly mode=${1:-}
+case $mode in
   run) job_health_start mac-backup 1440 "$HOME/Library/Logs/mac-backup.log" ;; # nightly (home.nix)
+  catch-up) job_health_start mac-backup-catch-up 60 "$HOME/Library/Logs/mac-backup-catch-up.log" ;; # hourly
   drill) job_health_start mac-backup-drill 44640 "$HOME/Library/Logs/mac-backup-drill.log" ;; # monthly
   init) ;;
   restic)
@@ -660,7 +713,7 @@ case ${1:-} in
     say() { print -u2 -r -- "$(strftime %H:%M:%S $EPOCHSECONDS) $*"; }
     ;;
   *)
-    print -u2 "usage: mac-backup init | run | drill | restic <target> <restic arguments>"
+    print -u2 "usage: mac-backup init | run | catch-up | drill | restic <target> <restic arguments>"
     exit 64
     ;;
 esac
@@ -670,7 +723,7 @@ done
 load_config || exit 1
 case $1 in
   init) cmd_init ;;
-  run) cmd_run ;;
+  run|catch-up) cmd_run ;;
   drill) cmd_drill ;;
   restic)
     names=()
