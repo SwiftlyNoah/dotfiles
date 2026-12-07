@@ -16,6 +16,8 @@
   "deployDays": [],
   "copies": [],
   "archive": null,
+  "repoPush": null,
+  "backup": null,
   "privateFolders": [],
   "sidebarFolders": [],
   "roomHost": null,
