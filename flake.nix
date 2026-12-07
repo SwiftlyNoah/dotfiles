@@ -10,8 +10,8 @@
     nix-homebrew.url = "github:zhaofengli/nix-homebrew";
     # Homebrew itself. nix-homebrew pins it too but bumps it only now and then, and an old
     # Homebrew can't upgrade formulae that use newer install steps. The daily update
-    # workflow moves this to Homebrew's latest release. (Its store path still says 7.0.4:
-    # nix-homebrew names the build after its own pin, whatever source it gets.)
+    # workflow moves this to Homebrew's latest release. (The store path names nix-homebrew's
+    # own pin, such as brew-7.0.15-patched, whatever source it gets.)
     brew-src = {
       url = "github:Homebrew/brew/7.0.19";
       flake = false;
@@ -123,7 +123,7 @@
               gitleaks dir . --redact --no-banner --log-level warn
               shellcheck bootstrap.sh rebuild.sh wallpaper/build.sh wallpaper/new-displays.sh home/.claude/hooks/*.sh home/.claude/statusline.sh home/.config/git/hooks/dispatch apps/noahs-mac/Tests/fake-noah apps/noahs-mac/Tests/fake-ssh
               # Each script in the language its first line names (menubar-hidden is Python).
-              for f in home/bin/* home/lib/*.zsh; do
+              for f in home/bin/* home/lib/*.zsh apps/*/*.sh apps/*/*.zsh; do
                 case "$(head -n 1 "$f")" in
                   *python*) python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' "$f" ;;
                   *) zsh -n "$f" ;;
@@ -143,16 +143,18 @@
               touch $out
             '';
 
-        # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh).
-        # Each stubs the tools it calls and writes only to temp folders. zsh -f: without it,
-        # nix-darwin's /etc/zshenv replaces this PATH with the system's.
+        # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh),
+        # and the guard hook's (home/.claude/hooks/guard.test.mjs); node also lets once.test.zsh
+        # run its guard cross checks. Each stubs the tools it calls and writes only to temp folders.
+        # zsh -f, since nix-darwin's /etc/zshenv would otherwise reset PATH to the Mac's, without node.
         tests =
           pkgs.runCommand "tests"
             {
               nativeBuildInputs = with pkgs; [
-                git
+                git # mac-slop.test.zsh and mac-backup.test.zsh build their repos with it
                 jq
-                restic
+                nodejs
+                restic # mac-backup.test.zsh backs up to temp repositories with it
                 zsh
               ];
             }
@@ -161,8 +163,19 @@
               for t in home/bin/*.test.zsh home/lib/*.test.zsh; do
                 zsh -f "$t"
               done
+              node --test home/.claude/hooks/guard.test.mjs
               touch $out
             '';
+
+        # Mac Jobs (apps/mac-jobs): main.c compiled with build.sh's warnings, and its tests run
+        # against that binary. Signing needs Apple's codesign, so the app's build and its
+        # reproducible cdhash are checked by `zsh apps/mac-jobs/test.zsh` on the Mac.
+        mac-jobs = pkgs.runCommandCC "mac-jobs" { nativeBuildInputs = [ pkgs.zsh ]; } ''
+          cd ${./.}
+          $CC -Os -Wall -Wextra -Werror -o "$TMPDIR/mac-jobs" apps/mac-jobs/main.c
+          MAC_JOBS_EXE="$TMPDIR/mac-jobs" zsh -f apps/mac-jobs/test.zsh
+          touch $out
+        '';
 
         # configuration.nix with a shared ssh account (a made-up one: this flake has no local/)
         # refuses users.users.<name>.openssh.authorizedKeys, which its phone-keys command would leave

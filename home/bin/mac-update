@@ -5,15 +5,15 @@
 #                            manager, then run mac-check
 #   mac-update --packages    only the package managers (bootstrap.sh runs this)
 #   mac-update --scheduled   what the daily launchd job runs (home.nix): the package
-#                            managers, then a notification saying what changed and whether
-#                            a rebuild is waiting for you
+#                            managers, then a notification saying what changed, what failed
+#                            and whether a rebuild is waiting for you
 #
 # Package managers: Homebrew formulae and casks, the global npm CLIs below, and uv's
 # Pythons. Nix packages (Node, Python and the CLI tools) move forward through flake.lock, which a daily GitHub Action
 # updates, checks and pushes; a rebuild applies it. macOS and Claude Code update themselves.
-#
-# Every run leaves its result in job health (home/lib/job-health.zsh): a step that fails stops
-# the run, and the result names that step.
+# A step that fails (a cask that asks for a password, say) holds back only itself: the others
+# still run, and the run ends by naming it and exiting 1 (home/bin/mac-update.test.zsh). Every
+# run leaves its result in job health (home/lib/job-health.zsh), naming what failed.
 emulate -L zsh
 setopt err_exit no_unset pipe_fail
 # The shells' umask is 077 (home.nix, envExtra), and Homebrew installs with the one it is
@@ -71,6 +71,7 @@ fi
 
 # 2. Package managers.
 before=$(versions)
+failed=()
 
 # Homebrew and its apps are the whole Mac's, so only the account that manages the system
 # upgrades them (home/bin/mac-system-owner); another account's run does its own npm and uv.
@@ -79,9 +80,10 @@ if ! "$REPO/home/bin/mac-system-owner" --me; then
   print -- "==> Homebrew: $("$REPO/home/bin/mac-system-owner")'s, upgraded from that account"
 else
   step "Homebrew"
-  brew update --quiet
+  # When it fails, the upgrades go on with the package data Homebrew already has.
+  brew update --quiet || failed+=("brew update")
   export HOMEBREW_NO_AUTO_UPDATE=1 # just updated
-  brew upgrade --formula
+  brew upgrade --formula || failed+=("Homebrew formulae")
   # Homebrew upgrades even the casks that say they update themselves (1Password, VS Code,
   # Chrome) once the app on disk is behind, which Chrome always is here: its own updater isn't
   # installed. Every cask but Chrome goes the plain way.
@@ -90,44 +92,59 @@ else
   # The scheduled run leaves 1Password alone: an upgrade relaunches it locked, which stalls every
   # agent sign-in until Noah unlocks it. It updates in a run he starts at the desk.
   [[ $mode == --scheduled ]] && casks=(${casks:#1password})
-  (( $#casks )) && brew upgrade --cask $casks
+  # One at a time, to name the one that fails: Proxyman's upgrade asks for a password, which
+  # only a run in a terminal can give.
+  for cask in $casks; do
+    brew upgrade --cask $cask || failed+=($cask)
+  done
   # Chrome is replaced with the shared browsers closed (agent-browser-pause): run from under
-  # them, they lost every sign-in on 2026-11-18. With another Chrome open (mine, or a
-  # script's), which nothing closes for it, it waits for a run without one, saying so.
+  # them, they lost every sign-in on 2026-11-18. It is downloaded first, while everything still
+  # runs. With another Chrome open (mine, or a script's), which nothing closes for it, it waits
+  # for a run without one, saying so.
   if (( ${outdated[(Ie)google-chrome]} )); then
-    brew fetch --cask google-chrome # downloaded while everything still runs
-    step "Chrome (shared browsers closed)"
-    if "$REPO/home/bin/agent-browser-pause" brew upgrade --cask google-chrome; then
+    step "Chrome (replaced with the shared browsers closed)"
+    if brew fetch --cask google-chrome &&
+      "$REPO/home/bin/agent-browser-pause" brew upgrade --cask google-chrome; then
       "$REPO/home/bin/agent-browser-doctor" --fix || chrome_note="Shared browsers after the Chrome upgrade: run agent-browser-doctor."
-    else
-      (( $? == 75 )) || exit 1
+    elif (( $? == 75 )); then
       chrome_note="Chrome update waits: quit Chrome, then run mac-update --packages."
       print -- $chrome_note
+    else
+      failed+=(google-chrome)
     fi
   fi
 fi
 
 step "npm globals"
-npm install --global --no-fund --no-audit --loglevel=error ${^NPM_GLOBALS}@latest
+npm install --global --no-fund --no-audit --loglevel=error ${^NPM_GLOBALS}@latest || failed+=("npm globals")
 
 step "uv Pythons"
 # 3.12 too: ~/me/photos pins its scripts to >=3.12,<3.13 (osxphotos) and runs them offline,
 # so it can't fetch one itself; without it the nightly photos refresh failed (2026-11-17).
-uv python install 3.14 3.12
-uv python upgrade
+uv python install 3.14 3.12 && uv python upgrade || failed+=("uv Pythons")
 
 after=$(versions)
 changed=(${(f)"$(comm -13 <(print -r -- $before | sort -u) <(print -r -- $after | sort -u))"})
 print -- "Updated: ${(j:, :)changed:-nothing}"
-job_health_note "${#changed} packages updated"
+if (( $#failed )); then
+  print -- "Failed: ${(j:, :)failed}"
+  job_health_fail "failed: ${(j:, :)failed}"
+else
+  job_health_note "${#changed} packages updated"
+fi
 
+# One notification, a line for each thing to say: each one posted in the group replaces the last.
 if [[ $mode == --scheduled ]]; then
-  (( ${#changed} )) && notify "Updated ${#changed}: ${(j:, :)changed}"
-  (( behind > 0 )) && notify "$behind dotfiles update(s) waiting, including Nix packages. Run mac-update."
-  [[ -n $chrome_note ]] && notify "$chrome_note"
+  news=()
+  (( $#failed )) && news+=("Failed: ${(j:, :)failed}. Run mac-update --packages to see why.")
+  (( $#changed )) && news+=("Updated ${#changed}: ${(j:, :)changed}")
+  (( behind > 0 )) && news+=("$behind dotfiles update(s) waiting, including Nix packages. Run mac-update.")
+  [[ -n $chrome_note ]] && news+=($chrome_note)
+  (( $#news )) && notify "${(F)news}"
 fi
 
 if [[ $mode == full ]]; then
   print
   "$REPO/home/bin/mac-check" || true
 fi
+exit $(( $#failed > 0 ))

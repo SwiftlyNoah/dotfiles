@@ -139,8 +139,11 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-update` | update everything (below) |
 | `mac-tidy` | clear what builds, browsers and agents left behind (below); `--dry-run` lists it |
 | `mac-backup` | encrypted backups of what lives only on this Mac (below): `init`, `run`, `drill`, and `restic <target> ...` for anything else, such as `snapshots` or `restore` |
+| `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
+| `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
+| `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
-| `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. You sign in yourself |
+| `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. `vpn connected` gives the same answer as an exit code (0 connected, 1 not, 3 can't tell) in about 15 ms, from one `ifconfig` instead of the Cisco command line, for the menu bar. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
 
 **Apps and tools**:
@@ -259,7 +262,8 @@ There are attacks on old software every day, so everything here runs the latest 
 and nothing waits on me remembering to update it.
 
 - **Every morning**, a launchd job upgrades Homebrew formulae and casks, the npm CLIs and
-  uv's Pythons, then sends a notification saying what changed.
+  uv's Pythons, then sends a notification saying what changed. One that fails (a cask that
+  asks for my password) holds back only itself, and the notification names it.
 - **Every day**, a GitHub Action moves `flake.lock` forward (Node, Python and every other
   Nix package) and Homebrew itself to its newest release, builds the whole Mac to prove it
   works, and pushes. The morning job tells me when that's waiting.
@@ -289,11 +293,85 @@ job, `mac-tidy`, removes their leftovers once nothing has a file open in them:
 - Xcode DerivedData for projects not built in a week, Xcode's shared module caches unused
   for a week, and packages `npx` hasn't run in a month;
 - simulators for iOS versions no longer installed, and simulator runtimes no simulator uses
-  (each platform's newest stays).
+  (each platform's newest stays);
+- the logs of the launchd jobs in `home.nix`, once one passes 10 MB: it is gzipped beside
+  itself (`mac-tidy.log.1.gz`, three copies kept) and emptied in place, since launchd keeps it
+  open (`home/lib/log-rotate.zsh`). Other logs in `~/Library/Logs` are left alone.
 
 It also brings each of your `copies` up to date whenever its external disk is connected,
 deleting nothing on either side, and moves Claude Code transcripts idle for two weeks to your
-`archive` disk (under `Claude transcripts`), from where moving one back restores it.
+`archive` disk (under `Claude transcripts`), from where moving one back restores it. macOS
+keeps a launchd job off external disks until the job has the removable volume permission;
+until then each such disk gets one line in the log (`/Volumes/T9 not writable by this job`)
+and the run fails in job health.
+
+macOS gives that permission to the program launchd started, which for every job here is
+`/bin/sh` (home-manager starts each as `/bin/sh -c "/bin/wait4path /nix/store && exec ..."`),
+and allowing `/bin/sh` would let every shell script launchd runs onto every external disk. So
+`mac-tidy` and `mac-backup`'s jobs run through **Mac Jobs** (`apps/mac-jobs`), a tiny app that runs one script from a
+fixed list in `home/bin` (`mac-tidy`, `mac-backup`), passing on the rest of its arguments and
+the script's exit status, and refuses anything else with one line. It first makes itself the
+script's responsible process, as Terminal is for the commands it runs, so the permission is
+the app's and nothing else's. The rebuild builds it into `~/Applications/Mac Jobs.app` with
+the Xcode command line tools, signed ad hoc, and only when `main.c` or `build.sh` changed:
+macOS ties the permission to the app's code, and the same source built with the same Xcode
+gives the same code (`zsh apps/mac-jobs/test.zsh` checks that, and the rest).
+
+Giving it the permission, once, after the rebuild that installs it:
+
+1. Plug in T9 and Archive, and run mac-tidy through the app in a terminal:
+   `~/Applications/Mac\ Jobs.app/Contents/MacOS/mac-jobs mac-tidy`. macOS asks whether
+   "Mac Jobs" may access files on a removable volume: Allow.
+2. If it didn't ask, or Don't Allow was clicked, turn on Removable Volumes under Mac Jobs in
+   System Settings, Privacy & Security, Files and Folders.
+
+It worked when that run prints no `not writable by this job` line, and after the next hourly
+run (at :15) `jq .ok ~/.local/state/job-health/mac-tidy.json` says `true`. A change to
+`main.c` or `build.sh` makes new code, so after the rebuild that brings one, do this again.
+`mac-backup`'s nightly run and monthly drill take `app = true` in `home.nix`, as `mac-tidy`
+has, so the same permission covers them; a job added later that writes to an external disk
+does the same, once its script is on the app's list.
+
+`mac-tidy` removes a fixed list. A weekly job, `mac-slop`, looks wider and changes nothing:
+launch agents that can't run, that nothing declares or that keep crashing; logs over 50 MB or
+growing fast; worktrees and branches merged into main, old stashes, uncommitted work left alone
+and repos with no remote; `node_modules`, Pods and virtual environments in idle projects;
+caches over their cap; old Claude Code versions and job temp folders; old DerivedData and
+unavailable simulators; an old Trash and Downloads; and Homebrew packages, npm globals and apps
+the dotfiles don't declare. Each finding gets a size and a one line recommendation in one HTML
+page, `~/Documents/Claude/Mac/<date time> Mac slop report/mac-slop.html` (the newest four
+stay). `mac-slop --fix` then does only what the page marks `--fix`: each cache cleaned by its
+own tool, Claude Code versions beyond the newest two, finished jobs' temp folders, old
+DerivedData, unavailable simulators, expired `once` jobs, clean merged worktrees and branches
+idle for two weeks, and `node_modules` in projects idle for two months. It never acts in
+`~/coding/.swarm` (or any `~/coding/.swarm*`), `~/coding/.worktrees`, `~/me`, Appier's repos or
+the live checkouts, nor on anything unmerged, uncommitted, open in a process or named by a
+launch agent. When `lsof`, `plutil` or `jq` can't say what is open or what launch agents name,
+it does nothing at all (no file or folder, no branch, no cleaning tool), and the run fails in
+job health and exits 1, as it does when a fix fails.
+
+A daily job, `mac-disk --sample`, records where the rest goes: the free space on `/`, the size
+of `~/.claude/projects`, each folder in `~/coding` and `~/.local/state`, the caches, `~/me`
+(its total only) and the Trash, and the count of local Time Machine snapshots, one line a day
+in `~/.local/state/mac-disk`, kept 120 days. It fails in job health when free space fell more
+than 50 GB in a day or is under 100 GB, naming the folders that grew most. `mac-disk` shows
+the week; when free space fell by more than the folders grew, the rest went somewhere it
+doesn't measure (another account, `/nix/store`, an app's container):
+
+```text
+$ mac-disk
+GB                     12-04   12-05   12-06  change
+free on /                618     590     522     -96
+all folders measured     312     331     394     +82
+local snapshots           20      21      23
+~/coding/.worktrees      150     171     230     +80
+~/me                      70      70      70       0
+~/Library/Developer       42      42      42       0
+~/Library/Caches          31      28      29      -2
+~/.claude/projects        19      20      23      +4
+
+grew most since 2026-12-04: ~/coding/.worktrees +80 GB, ~/.claude/projects +4 GB
+```
 
 ## Backups
 
@@ -377,11 +455,11 @@ The last line is made to be pasted as evidence. It runs every night, and stays q
 something fails. Notifications fail too when macOS has muted terminal-notifier, since every
 job here alerts through it.
 
-Every scheduled job (`mac-check`, `mac-tidy`, `mac-update`, `mac-backup`, `agent-browser-doctor`) also
-leaves its last result in `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`):
-whether it passed, a one-line summary, since when it has been failing, and how often it
-runs, so anything watching the Mac can tell a failing job, or one that stopped, without
-reading logs.
+Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-update`, `mac-slop`,
+`mac-backup`, `agent-browser-doctor`, `once`) also leaves its last result in
+`~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`): whether it passed, a
+one-line summary, since when it has been failing, and how often it runs, so anything watching
+the Mac can tell a failing job, or one that stopped, without reading logs.
 
 Three of Objective-See's tools watch what the checks can't: LuLu asks before an app
 connects somewhere new, BlockBlock speaks up when something installs itself to run in the
@@ -438,6 +516,8 @@ of that:
   whatever the permission mode: sending or forwarding mail, trashing mail, events or Drive
   files, sharing a Drive file, a force push to main, deleting a repo, `rm -r` on my home
   folder or a folder directly in it, erasing a disk. When I asked for it, that's one click.
+  It refuses a launchd plist pinned to a day, which would fire again every month, or to a
+  month, every year: a recurring job belongs in `home.nix`, a one-shot job goes through `once`.
   `auto-accept.sh` approves tool calls while a session is in accept-edits mode.
   `herdr-cc-resume.sh` makes herdr bring Claude panes back through `cc`. herdr installs its
   own hook beside them (`herdr integration install claude`) and owns that entry in
@@ -552,6 +632,7 @@ local.example.json        the format of your own settings (local/, ignored here)
 palette.json              Lilac Moon's colors, the one source (palette.py checks the configs)
 wallpaper/                the dynamic wallpaper and the desk mat's print file
 apps/noahs-mac/           Noah's Mac, the menu bar app (build.sh builds and installs it, test.sh tests it)
+apps/mac-jobs/            Mac Jobs, the app mac-tidy and mac-backup run through to write to external disks (build.sh, test.zsh)
 home/
   AGENTS.md               rules for every coding agent
   .claude/                Claude Code settings, hooks and status line
@@ -559,9 +640,9 @@ home/
   .config/wezterm/        WezTerm
   .config/herdr/          herdr's config and chimes (its runtime files aren't tracked)
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
-  bin/                    mac-check, mac-update, github-setup, claude-setup, mac-system-owner,
-                          agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
-                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace
+  bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, github-setup, claude-setup,
+                          mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
+                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, once
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
   lib/local-config.zsh    reads your own settings
   lib/job-health.zsh      each scheduled job's last result, in ~/.local/state/job-health
