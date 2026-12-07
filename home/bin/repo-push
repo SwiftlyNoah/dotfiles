@@ -13,8 +13,10 @@
 # is part of it: a main that has diverged from GitHub's is a failure, left as it is.
 # Uncommitted work stays where it is, and no remote or GitHub repo is ever created.
 #
-# Nothing in ~/me reaches GitHub: its repos are never pushed, and one with a GitHub remote
-# (also through an SSH Host alias) is a failure. Git signs in to GitHub as it does in a terminal (osxkeychain, on this Mac) with
+# Nothing in ~/me reaches GitHub: its repos, at any depth, are never pushed, and one with a
+# GitHub remote (also through an SSH Host alias) is a failure. A repo counts as ~/me's when its
+# folder or the git dir git really uses is there, so a .git link or gitdir file elsewhere that
+# leads into ~/me is never pushed either. Git signs in to GitHub as it does in a terminal (osxkeychain, on this Mac) with
 # prompts off, each fetch or push limited to REPO_PUSH_TIMEOUT seconds (300): a run that
 # cannot reach or sign in to GitHub stops with one line saying what is missing. Every run
 # but a dry run leaves its result in job health (home/lib/job-health.zsh).
@@ -81,6 +83,17 @@ on_github() { # repo
   done
   return 1
 }
+# Whether a repo is ~/me's: its folder, or the git dir git uses for it (a .git link or gitdir
+# file can lead into ~/me from anywhere), is in ~/me, also as /System/Volumes/Data spells it.
+# Status 2 when git cannot read the repo.
+in_me() { # repo
+  local dirs dir
+  dirs=$(git -C $1 rev-parse --path-format=absolute --git-common-dir --absolute-git-dir 2>/dev/null) || return 2
+  for dir in $1 ${(f)dirs}; do
+    [[ ${(L)dir:A} == (${(L)me}|/system/volumes/data${(L)me})(/*|) ]] && return 0
+  done
+  return 1
+}
 # The line of git's output that says what went wrong.
 first_error() { # output
   local lines=(${(f)1})
@@ -98,21 +111,32 @@ skip=(${(L)${(f)"$(local_config '.repoPush.skip[]?')"}})
 print -- "repo-push $(date '+%Y-%m-%d %H:%M')${push_flags:+, dry run}"
 
 # Repos: a .git folder (a linked worktree or submodule has a .git file), each once, by the
-# path it really has.
+# path it really has; repoPush.repos may also name one whose .git is a link or gitdir file.
 repos=($HOME/(coding|github)/*/.git(/) $HOME/(coding|github)/*/*/.git(/))
 repos=(${repos:h})
 for repo in ${(f)"$(local_config '.repoPush.repos[]?')"}; do
   repo=$(local_path $repo)
-  [[ -d $repo/.git ]] && repos+=($repo) || fail ${repo/#$HOME/\~} "is in repoPush.repos but is not a git repo"
+  [[ -e $repo/.git ]] && repos+=($repo) || fail ${repo/#$HOME/\~} "is in repoPush.repos but is not a git repo"
 done
 repos=(${(ou)repos:A})
 home=${HOME:A}
-# ~/me's repos, and anything above that is really in ~/me, are only checked for GitHub remotes.
+# ~/me's repos at any depth (a .git folder, or a submodule's or worktree's .git file), never
+# looking inside a .git or node_modules folder, and every repo above that is really ~/me's,
+# are only checked for GitHub remotes.
 me=${${:-$HOME/me}:A}
-private=($me/.git(/) $me/*/.git(/) $me/*/*/.git(/))
-private=(${private:h} ${(M)repos:#$me(/*|)})
+private=(${(f)"$(find $me \( -name .git -o -name node_modules \) -prune -name .git -print 2>/dev/null)"})
+private=(${private:h})
+others=()
+for repo in $repos; do
+  in_me $repo
+  case $? in
+    0) private+=($repo) ;;
+    1) others+=($repo) ;;
+    *) fail ${repo/#$home/\~} "git cannot read it, nothing pushed from it" ;;
+  esac
+done
+repos=($others)
 private=(${(ou)private})
-repos=(${repos:#$me(/*|)})
 for repo in $private; do
   on_github $repo &&
     fail ${repo/#$home/\~} "has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it"

@@ -305,7 +305,8 @@ where the local main is ahead, pushes main and the annotated tags on it. It neve
 never pushes another branch or uncommitted work, and never creates a remote. A main that has
 diverged from GitHub's is a failure, left for you to sort out, and repos named in
 `repoPush.skip` (main by pull request only, or a push to main that deploys) are left alone.
-Nothing in `~/me` is pushed, and a repo there with a GitHub remote is a failure.
+Nothing in `~/me` is pushed, nor a repo elsewhere whose `.git` leads into `~/me`, and a repo
+anywhere in `~/me` with a GitHub remote is a failure.
 `repo-push --dry-run` shows what it would push.
 
 ## Security

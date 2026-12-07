@@ -74,8 +74,11 @@ has() { # what, a line repo-push printed
 
 # The Mac: one repo for each case.
 config SwiftlyNoah Guarded # skip names match whatever their capitals
-jq '.repoPush.repos = ["~/projects/extra", "~/projects/later"]' $DOTFILES_LOCAL_CONFIG >$tmp/config.next &&
-  mv $tmp/config.next $DOTFILES_LOCAL_CONFIG
+repos() { # repoPush.repos becomes these
+  jq '.repoPush.repos = $ARGS.positional' --args "$@" <$DOTFILES_LOCAL_CONFIG >$tmp/config.next &&
+    mv $tmp/config.next $DOTFILES_LOCAL_CONFIG
+}
+repos '~/projects/extra' '~/projects/later' '~/projects/linked' '~/projects/gitfile'
 remote ahead; repo coding/ahead https://github.com/SwiftlyNoah/ahead.git; publish coding/ahead
 commits $HOME/coding/ahead 2
 git -C $HOME/coding/ahead tag -a v1 -m v1 # annotated, on main: goes along
@@ -126,6 +129,28 @@ print -l 'Host gh-alias' '  HostName GitHub.com' >$HOME/.ssh/config
 repo me/aliased gh-alias:SwiftlyNoah/aliased.git
 repo me/notes git@example.com:notes.git
 ln -s $HOME/me/secret $HOME/coding/secret-link
+# ~/me at any depth: a repo four folders down with a GitHub remote, and one inside
+# node_modules, which is never looked in.
+remote deep; repo me/academics/2026/fall/deep https://github.com/SwiftlyNoah/deep.git
+repo me/site/node_modules/pkg https://github.com/SwiftlyNoah/pkg.git
+# Repos in repoPush.repos whose git dir is in ~/me, one through a .git link and one through a
+# gitdir file (spelled as /System/Volumes/Data has it, where that exists): git works in ~/me's
+# repo, so they are ~/me's, never pushed. Each is ahead of GitHub.
+store=$HOME/me/store
+mkdir -p $store
+for name in linked gitfile; do
+  remote $name
+  git init -q --separate-git-dir $store/$name.git $HOME/projects/$name
+  commits $HOME/projects/$name 1
+  git -C $HOME/projects/$name remote add origin https://github.com/SwiftlyNoah/$name.git
+  publish projects/$name
+  commits $HOME/projects/$name 1
+done
+rm $HOME/projects/linked/.git
+ln -s $store/linked.git $HOME/projects/linked/.git
+data=/System/Volumes/Data${store:A}
+[[ -d $data ]] || data=$store
+print -r -- "gitdir: $data/gitfile.git" >$HOME/projects/gitfile/.git
 
 typeset -A before # each GitHub repo's main before any run
 for bare in $github/*.git; before[${bare:t:r}]=$(git -C $bare rev-parse -q --verify refs/heads/main)
@@ -146,8 +171,8 @@ has "dry run: GitHub without a main" 'push    ~/coding/fresh  would push 2 commi
 has "dry run: a new tag on a main GitHub has" 'push    ~/coding/tagged  would push 1 tag'
 has "dry run: a repo from repoPush.repos" 'push    ~/projects/extra  would push 2 commits'
 has "dry run: summary" \
-  'would have pushed 5 repos, 4 failures (~/projects/later, ~/me/aliased, ~/me/secret, ~/github/SwiftlyNoah/diverged)'
-unchanged ahead declined extra fresh Tagged
+  'would have pushed 5 repos, 7 failures (~/projects/later, ~/me/academics/2026/fall/deep, ~/me/aliased, ~/me/secret, ~/projects/gitfile, ~/projects/linked, ~/github/SwiftlyNoah/diverged)'
+unchanged ahead declined extra fresh Tagged deep linked gitfile
 check "dry run: no new tags on GitHub" '[[ -z $(github_tags ahead)$(github_tags Tagged) ]]'
 check "dry run: no job health file" '[[ ! -e $health ]]'
 check "dry run: exits 1 when something would fail" '(( run_status == 1 ))'
@@ -186,17 +211,26 @@ has "~/me: a GitHub remote is a failure" \
 has "~/me: GitHub under an SSH Host alias is a failure" \
   'FAIL    ~/me/aliased  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
 check "~/me: an SSH remote elsewhere is not GitHub" '[[ $out != *"~/me/notes"* ]]'
-has "~/me: counted, never pushed" 'never   ~/me  3 repos, checked for GitHub remotes only'
+has "~/me: counted, never pushed" 'never   ~/me  6 repos, checked for GitHub remotes only'
 check "~/me: a link to it from ~/coding is ~/me too" '[[ $out != *secret-link* ]]'
-unchanged behind diverged guarded declined mirrored twourl secret
+has "~/me: a repo four folders down with a GitHub remote is a failure" \
+  'FAIL    ~/me/academics/2026/fall/deep  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
+check "~/me: nothing inside node_modules is looked at" '[[ $out != *node_modules* ]]'
+has "~/me: a .git link into it is ~/me's" \
+  'FAIL    ~/projects/linked  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
+has "~/me: a gitdir file into it is ~/me's" \
+  'FAIL    ~/projects/gitfile  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
+unchanged behind diverged guarded declined mirrored twourl secret deep linked gitfile
 check "the run exits 1" '(( run_status == 1 ))'
 check "job health: the failures by name" \
   'jq -e ".label == \"repo-push\" and .ok == false and .every_minutes == 1440
-    and .summary == \"pushed 4 repos, 5 failures (~/projects/later, ~/me/aliased, ~/me/secret, ~/coding/declined, ~/github/SwiftlyNoah/diverged)\"
+    and .summary == \"pushed 4 repos, 8 failures (~/projects/later, ~/me/academics/2026/fall/deep, ~/me/aliased, ~/me/secret, ~/projects/gitfile, ~/projects/linked, ~/coding/declined, ~/github/SwiftlyNoah/diverged)\"
     and (.log | endswith(\"/Library/Logs/repo-push.log\"))" $health >/dev/null'
 
 # Once the failures are gone, a second run finds everything up to date and passes.
-rm -rf $HOME/github/SwiftlyNoah/diverged $HOME/coding/declined $HOME/me/secret $HOME/me/aliased
+rm -rf $HOME/github/SwiftlyNoah/diverged $HOME/coding/declined $HOME/me/secret $HOME/me/aliased \
+  $HOME/me/academics $store $HOME/projects/linked $HOME/projects/gitfile
+repos '~/projects/extra' '~/projects/later'
 git init -q $HOME/projects/later
 # Run as from a git hook or alias, with git's settings for one repo: they are dropped.
 GIT_DIR=$tmp/nowhere GIT_CONFIG_PARAMETERS="'remote.origin.pushurl'='https://github.com/someone-else/x.git'" run
