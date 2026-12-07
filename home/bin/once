@@ -1,0 +1,285 @@
+#!/bin/zsh
+# Runs a command once, at a set time, through launchd. launchd's StartCalendarInterval has no
+# year, so a plist pinned to a Month and Day fires again every year; the jobs once writes check
+# the full date, run the command, and then remove themselves.
+#
+#   once <time> [--window 30m] [--label <name>] -- <command...>
+#       <time> is local ISO 8601, like 2026-12-25T07:58. Writes com.noahbrauner.once.<label>.plist
+#       (Month, Day, Hour, Minute) into ~/Library/LaunchAgents and loads it, beside a sidecar
+#       with the full date, the window (s, m, h or d), the command, and the folder and PATH it
+#       was scheduled from. The label defaults to the time and the command's name. The command
+#       line is written to ~/Library/Logs/once.log, so never put a secret in its arguments.
+#   once list            each job and its state, and failures from the last day
+#   once cancel <label>  removes a job and boots it out
+#   once reap            the hourly launchd job in home.nix: removes jobs a day past their
+#                        window, and reports in job health (label once) each job that failed,
+#                        missed its window or never ran, for a day. Removing a job boots it
+#                        out, which stops a command still running a day past its window.
+#   once run <label>     what the plist runs
+#
+# once run does nothing before the time, which is how a date more than a year out waits, and
+# runs the command only within [time, time + window]: launchd starts a calendar job it missed
+# when the Mac wakes, which can be hours late. It claims the sidecar first (a rename), so the
+# command runs at most once, logs the outcome, removes the plist and the sidecar, and boots the
+# job out last, since bootout ends the wrapper itself. A job that fails or misses its window
+# leaves <label>.failed for once reap to report.
+#
+# Folders: ONCE_AGENTS_DIR (~/Library/LaunchAgents), ONCE_STATE_DIR (~/.local/state/once) and
+# ONCE_LOG (~/Library/Logs/once.log), which the plist hands on to once run. ONCE_NOW (epoch
+# seconds) sets the clock, for tests.
+emulate -L zsh
+setopt no_unset pipe_fail extended_glob
+zmodload zsh/datetime
+zmodload -F zsh/files b:zf_chmod b:zf_mkdir b:zf_mv b:zf_rm
+source "${0:A:h:h}/lib/job-health.zsh"
+
+readonly self=${0:A} prefix=com.noahbrauner.once domain=gui/$UID
+readonly agents=${${ONCE_AGENTS_DIR:-$HOME/Library/LaunchAgents}:a}
+readonly state=${${ONCE_STATE_DIR:-$HOME/.local/state/once}:a}
+readonly log=${${ONCE_LOG:-$HOME/Library/Logs/once.log}:a}
+readonly now=${ONCE_NOW:-$EPOCHSECONDS}
+readonly label_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$'
+typeset -A job
+
+die() { print -u2 -- "once: $1"; exit ${2:-2}; }
+usage() { die "usage: once <time> [--window 30m] [--label <name>] -- <command...>
+       once list | once cancel <label> | once reap
+The command line is written to ~/Library/Logs/once.log: never put a secret in its arguments."; }
+say() { # a log line, stamped
+  local stamp
+  strftime -s stamp '%Y-%m-%dT%H:%M:%S%z' ${ONCE_NOW:-$EPOCHSECONDS}
+  print -r -- "${stamp[1,-3]}:${stamp[-2,-1]} $*"
+}
+span() { # seconds as 2d, 3h, 30m or 45s, in $REPLY
+  local unit
+  for unit in d:86400 h:3600 m:60 s:1; (( $1 % ${unit#*:} )) || { REPLY=$(( $1 / ${unit#*:} ))${unit%:*}; return; }
+}
+xml() { REPLY=${${${1//&/&amp;}//</&lt;}//>/&gt;}; }
+write() { # file, text: the whole text or nothing
+  print -r -- $2 >$1.$$ && zf_mv -f $1.$$ $1 || { zf_rm -f $1.$$; die "could not write $1" 1; }
+}
+read_job() { # a sidecar's keys into $job
+  local line
+  job=()
+  while IFS= read -r line; do job[${line%%=*}]=${line#*=}; done <$1
+}
+failed() { print -r -- "$now $2" >$state/$1.failed; } # label, summary
+sidecar() { [[ -e $state/$1.job || -e $state/$1.running ]]; }
+# Removes a job's plist, then boots it out. When launchd runs the wrapper, bootout ends it, so
+# this is the last thing the wrapper does.
+finish() {
+  zf_rm -f $agents/$prefix.$1.plist
+  launchctl bootout $domain/$prefix.$1 2>/dev/null
+  return 0
+}
+
+schedule() { # time, options, --, command
+  local when=$1 window=30m label= epoch= check= plist
+  local -A unit=(s 1 m 60 h 3600 d 86400)
+  local -a cmd parts
+  shift
+  while (( $# )); do
+    case $1 in
+      --window | --label) (( $# > 1 )) || usage; [[ $1 == --window ]] && window=$2 || label=$2; shift 2 ;;
+      --) shift; cmd=("$@"); break ;;
+      *) usage ;;
+    esac
+  done
+  (( $#cmd )) || usage
+  [[ $when =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}(:00)?$' ]] ||
+    die "the time is local ISO 8601, like 2026-12-25T07:58, not: $when"
+  when=${when[1,10]}T${when[12,16]}
+  strftime -r -s epoch '%Y-%m-%dT%H:%M' $when 2>/dev/null && strftime -s check '%Y-%m-%dT%H:%M' $epoch
+  [[ $check == $when ]] || die "$when is not a time on this Mac's clock (no such date, or skipped by daylight saving)"
+  (( epoch > now )) || die "$when has passed"
+  [[ $window =~ '^([1-9][0-9]*)([smhd])$' ]] || die "the window is a number then s, m, h or d, like 30m, not: $window"
+  integer seconds=$(( match[1] * unit[$match[2]] ))
+  if [[ -z $label ]]; then
+    label=${when//[-:]/}-${${cmd[1]:t:l}//[^a-z0-9]##/-}
+    label=${label%%-##}
+  fi
+  [[ $label =~ $label_re ]] || die "a label is letters, digits, dots, dashes and underscores, not: $label"
+  plist=$agents/$prefix.$label.plist
+  if [[ -e $plist ]] || sidecar $label; then die "a once job named $label exists (once cancel $label)" 1; fi
+  [[ $cmd[1] == */* && -x $cmd[1] ]] || (( $+commands[$cmd[1]] )) || die "$cmd[1]: command not found" 1
+  [[ $PWD$PATH != *$'\n'* ]] || die "the working folder and PATH can't hold a newline"
+
+  zf_mkdir -p $state $agents ${log:h} && zf_chmod 700 $state || exit 1
+  write $state/$label.job "at=$when
+epoch=$epoch
+window=$seconds
+cwd=$PWD
+path=$PATH
+command=${(j: :)${(@q+)cmd}}"
+  strftime -s REPLY '%m %d %H %M' $epoch
+  parts=(${=REPLY})
+  local env= key value
+  for key value in ONCE_AGENTS_DIR $agents ONCE_STATE_DIR $state ONCE_LOG $log; do
+    xml $value
+    env+="
+    <key>$key</key>
+    <string>$REPLY</string>"
+  done
+  xml $log; local log_xml=$REPLY
+  xml $self
+  write $plist "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\">
+<dict>
+  <key>Label</key>
+  <string>$prefix.$label</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$REPLY</string>
+    <string>run</string>
+    <string>$label</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>$env
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Month</key>
+    <integer>$(( 10#$parts[1] ))</integer>
+    <key>Day</key>
+    <integer>$(( 10#$parts[2] ))</integer>
+    <key>Hour</key>
+    <integer>$(( 10#$parts[3] ))</integer>
+    <key>Minute</key>
+    <integer>$(( 10#$parts[4] ))</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>$log_xml</string>
+  <key>StandardErrorPath</key>
+  <string>$log_xml</string>
+</dict>
+</plist>"
+  if ! launchctl bootstrap $domain $plist; then
+    zf_rm -f $plist $state/$label.job
+    die "launchctl bootstrap $domain $plist failed" 1
+  fi
+  span $seconds
+  print -r -- "once: $label runs ${(j: :)${(@q-)cmd}} at $when (within $REPLY)"
+}
+
+run() { # label
+  local label=$1 file=$state/$1.job claimed=$state/$1.running
+  local -a cmd
+  integer code
+  zf_mkdir -p ${log:h} && exec >>$log 2>&1
+  if [[ -e $claimed ]]; then
+    say "$label: already running"
+    return 0
+  fi
+  if [[ ! -e $file ]]; then
+    say "$label: no sidecar, so it ran or was canceled: removing what is left"
+    finish $label
+    return 0
+  fi
+  read_job $file
+  if (( now < job[epoch] )); then
+    say "$label: not yet, due $job[at]"
+    return 0
+  fi
+  if (( now > job[epoch] + job[window] )); then
+    failed $label "$label missed its window (due $job[at])"
+    say "$label: missed its window (due $job[at]), not run"
+    zf_rm -f $file
+    finish $label
+    return 0
+  fi
+  zf_mv $file $claimed || return 1
+  cmd=("${(@Q)${(z)job[command]}}")
+  say "$label: running $job[command]"
+  (cd -q -- $job[cwd] 2>/dev/null || cd -q; export PATH=$job[path]; exec "$cmd[@]")
+  code=$?
+  if (( code )); then
+    failed $label "$label failed with status $code"
+    say "$label: failed with status $code"
+  else
+    say "$label: done, exit 0"
+  fi
+  zf_rm -f $claimed
+  finish $label
+}
+
+list() {
+  local file label st summary
+  local -a rows=(LABEL DUE WINDOW STATE COMMAND)
+  for file in $state/*.(job|running)(N); do
+    read_job $file
+    if [[ $file == *.running ]]; then st=running
+    elif (( now < job[epoch] )); then st=waiting
+    elif (( now <= job[epoch] + job[window] )); then st=due
+    else st=missed
+    fi
+    span $job[window]
+    rows+=(${${file:t}%.*} $job[at] $REPLY $st $job[command])
+  done
+  for file in $agents/$prefix.*.plist(N); do
+    label=${${file:t}#$prefix.}
+    sidecar ${label%.plist} || rows+=(${label%.plist} - - "no sidecar" -)
+  done
+  for file in $state/*.failed(N); do
+    read -r _ summary <$file
+    rows+=(${${file:t}%.failed} - - failed $summary)
+  done
+  (( $#rows > 5 )) || { print -r -- "once: no jobs"; return 0; }
+  local -a width=(0 0 0 0)
+  integer i j
+  for (( i = 1; i <= $#rows; i++ )); do
+    j=$(( i % 5 ))
+    (( j && $#rows[i] > width[j] )) && width[j]=$#rows[i]
+  done
+  for (( i = 1; i <= $#rows; i += 5 )); do
+    print -r -- "${(r:width[1]+2:)rows[i]}${(r:width[2]+2:)rows[i+1]}${(r:width[3]+2:)rows[i+2]}${(r:width[4]+2:)rows[i+3]}$rows[i+4]"
+  done
+}
+
+cancel() { # label
+  [[ -e $agents/$prefix.$1.plist ]] || sidecar $1 || die "no once job named $1" 1
+  zf_rm -f $state/$1.job $state/$1.running
+  finish $1
+  print -r -- "once: canceled $1"
+}
+
+reap() {
+  job_health_start once 60 $log # hourly at :50 (home.nix)
+  local file label t summary
+  integer waiting=0 removed=0
+  for file in $state/*.(job|running)(N); do
+    label=${${file:t}%.*}
+    read_job $file
+    if (( now <= job[epoch] + job[window] + 86400 )); then
+      waiting+=1
+      continue
+    fi
+    if [[ $file == *.job ]]; then failed $label "$label never ran (due $job[at])"
+    else failed $label "$label started (due $job[at]) but never finished"
+    fi
+    zf_rm -f $file
+    finish $label
+    removed+=1
+    say "reap: removed $label"
+  done
+  for file in $agents/$prefix.*.plist(N); do
+    label=${${file:t}#$prefix.}
+    label=${label%.plist}
+    sidecar $label && continue
+    finish $label
+    removed+=1
+    say "reap: removed $label, a plist without a sidecar"
+  done
+  for file in $state/*.failed(N); do
+    read -r t summary <$file
+    if (( now - t > 86400 )); then zf_rm -f $file; else job_health_fail $summary; fi
+  done
+  job_health_note "$waiting waiting, $removed removed"
+}
+
+case ${1:-} in
+  list | reap) (( $# == 1 )) || usage; $1 ;;
+  cancel | run) (( $# == 2 )) && [[ $2 =~ $label_re ]] || usage; $1 $2 ;;
+  '' | -h | --help) usage ;;
+  *) schedule "$@" ;;
+esac

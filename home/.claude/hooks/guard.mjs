@@ -12,7 +12,9 @@
 //   - rm -r on /, my home folder, or a folder directly in either (~/Documents, /Users)
 //   - erasing a disk (diskutil erase*, dd to a device)
 //
-// Reading the claude-pool key is refused outright (see ~/.claude/CLAUDE.md).
+// Reading the claude-pool key is refused outright (see ~/.claude/CLAUDE.md), and so is a
+// launchd plist whose StartCalendarInterval names a Day (which fires again every month) or a
+// Month (every year): recurring jobs belong in home.nix, one-shot jobs go through home/bin/once.
 //
 // rm -r is judged on the path it would really remove. Variables assigned earlier in the
 // same command line (D=..., export D=..., D=$(mktemp -d), for D in ...) are filled in, and
@@ -26,7 +28,7 @@
 // repo (no rebuild needed). Emitting nothing leaves the decision alone. A session with
 // no one to ask (claude -p) is refused instead. Tests: node --test (guard.test.mjs).
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -426,6 +428,80 @@ function checkGitPush(words, cwd) {
   if (protectedBranch) decide("ask", `force push to ${protectedBranch}`);
 }
 
+// launchd has no year or month, so a plist whose StartCalendarInterval names a Day fires again
+// every month, and one that names a Month fires again every year. Such a plist is refused in
+// ~/Library/LaunchAgents and in launchctl bootstrap or load, unless it is a job home/bin/once
+// wrote: com.noahbrauner.once.<label>.plist, running `once run <label>`, which checks the full
+// date and removes the job after it runs.
+const AGENTS = join(HOME, "Library/LaunchAgents").toLowerCase();
+const ONCE_FIX =
+  "launchd has no year or month: a StartCalendarInterval with a Day fires again every month, and with a Month every year. A recurring job belongs in ~/.dotfiles/home.nix (launchd.agents). For a one-shot job use once (once 2026-12-25T07:58 -- <command>, in ~/.dotfiles/home/bin): it runs the command once, then removes its job.";
+// XML (the dict or array after the key), PlistBuddy Add or Set, plutil -insert or -replace, and JSON or Python.
+// The XML search stops 4000 characters past the key, so text with thousands of unclosed
+// <dict> openers is read in linear time, not quadratic.
+const PINNED = new RegExp(
+  [
+    String.raw`<key>\s*StartCalendarInterval\s*</key>\s*(?:<dict>(?:(?!</dict>)[\s\S]){0,4000}|<array>(?:(?!</array>)[\s\S]){0,4000})<key>\s*(?:Month|Day)\s*</key>`,
+    String.raw`(?:\b(?:Add|Set)\s+:|-(?:insert|replace)\s+)StartCalendarInterval(?:[:.]\d+)?[:.](?:Month|Day)\b`,
+    String.raw`["']StartCalendarInterval["']\s*:\s*[[{][^\]}]*["'](?:Month|Day)["']`,
+  ].join("|"),
+);
+const ONCE_PLIST = /^com\.noahbrauner\.once\.([A-Za-z0-9][A-Za-z0-9._-]*)\.plist$/;
+
+const inAgents = (path) => resolve(path).toLowerCase().startsWith(`${AGENTS}/`);
+
+// A plist file's bytes, or null when it is missing, not a regular file or over 1 MB: reading
+// /dev/zero or a FIFO would hang the hook, so such a file is let through unread.
+function readPlist(path) {
+  try {
+    const stat = statSync(path);
+    return stat.isFile() && stat.size <= 1024 * 1024 ? readFileSync(path) : null;
+  } catch {
+    return null;
+  }
+}
+
+// A plist file pinned to a date, unless once wrote it (judged under the name it will have).
+function pinnedFile(path, name = basename(path)) {
+  let text;
+  try {
+    const bytes = readPlist(path);
+    if (!bytes) return false;
+    text = bytes.subarray(0, 6).toString() === "bplist" ? execFileSync("/usr/bin/plutil", ["-convert", "xml1", "-o", "-", path], { encoding: "utf8" }) : bytes.toString();
+  } catch {
+    return false; // missing, a folder, or not a plist
+  }
+  if (!PINNED.test(text)) return false;
+  const label = ONCE_PLIST.exec(name)?.[1]?.replaceAll(".", "\\.");
+  return !label || !new RegExp(String.raw`<key>ProgramArguments</key>\s*<array>\s*<string>[^<]*/once</string>\s*<string>run</string>\s*<string>${label}</string>\s*</array>`).test(text);
+}
+
+// launchctl bootstrap <domain> <plist>..., launchctl load [-S session] [-D domain] <plist>...,
+// and cp or mv of a plist into LaunchAgents.
+function checkLaunchd(name, strings, cwd) {
+  const [, sub, ...rest] = strings;
+  let paths = [];
+  let into = null; // cp or mv: the folder or file it writes in LaunchAgents
+  if (name === "launchctl" && sub === "bootstrap") paths = rest.slice(1);
+  else if (name === "launchctl" && sub === "load") paths = rest.filter((w, k) => !w.startsWith("-") && !/^-[SD]$/.test(rest[k - 1] ?? ""));
+  else if (name === "cp" || name === "mv") {
+    const operands = strings.slice(1).filter((w) => !w.startsWith("-"));
+    const last = operands.at(-1) ?? "";
+    into = operands.length > 1 && (cwd || isAbsolute(last)) ? resolve(cwd ?? "/", last) : null;
+    if (!into || !(inAgents(into) || into.toLowerCase() === AGENTS)) return;
+    // launchd loads only *.plist there, so a rename like x.plist to x.plist.disabled turns a job off.
+    if (into.toLowerCase() !== AGENTS && !into.toLowerCase().endsWith(".plist")) return;
+    paths = operands.slice(0, -1);
+  }
+  for (const path of paths) {
+    if (!isAbsolute(path) && !cwd) continue;
+    const full = resolve(cwd ?? "/", path);
+    const target = into && into.toLowerCase() !== AGENTS ? basename(into) : basename(full);
+    const what = into ? `${name} ${path} into ~/Library/LaunchAgents` : `launchctl ${sub} ${path}`;
+    if (pinnedFile(full, target)) decide("deny", `${what}: ${ONCE_FIX}`);
+  }
+}
+
 function checkSimple(cmd, state) {
   let words = cmd.words;
   // Substitutions run first, each in a subshell.
@@ -510,6 +586,7 @@ function checkSimple(cmd, state) {
   }
 
   if (name === "rm") checkRm(words, state);
+  if (name === "launchctl" || name === "cp" || name === "mv") checkLaunchd(name, strings, state.cwd);
   checkGitPush(strings, state.cwd ?? state.base);
   const [, sub, sub2] = strings;
   if (name === "gh" && sub === "repo" && sub2 === "delete") decide("ask", "deleting a GitHub repo");
@@ -567,7 +644,17 @@ function hardRefusals(command) {
 function checkBash(command, cwd) {
   if (POOL_KEY.test(command)) decide("deny", "the claude-pool key is never read or copied");
   hardRefusals(command);
+  if (command.includes("StartCalendarInterval") && /library\/launchagents/i.test(command) && PINNED.test(command))
+    decide("deny", `this command writes a plist into ~/Library/LaunchAgents with a dated StartCalendarInterval. ${ONCE_FIX}`);
   checkLine(command, { vars: new Map(), exported: new Set(), cwd, base: cwd, depth: 0 });
+}
+
+// Write, or Edit judged on the file it leaves.
+function checkPlistWrite({ file_path: path, content, old_string: from, new_string: to = "" }) {
+  let text = content ?? to;
+  const bytes = content === undefined && from ? readPlist(path) : null;
+  if (bytes) text = bytes.toString().split(from).join(to);
+  if (PINNED.test(text)) decide("deny", `${path} would have a dated StartCalendarInterval. ${ONCE_FIX}`);
 }
 
 const input = JSON.parse(readFileSync(0, "utf8"));
@@ -576,3 +663,4 @@ if (tool === "Bash") checkBash(args.command ?? "", cwd);
 else if (["Read", "Edit", "Write"].includes(tool) && POOL_KEY.test(args.file_path ?? ""))
   decide("deny", "the claude-pool key is never read or copied");
 else if (OUTWARD[tool]) decide("ask", OUTWARD[tool]);
+else if ((tool === "Write" || tool === "Edit") && inAgents(args.file_path ?? "")) checkPlistWrite(args);

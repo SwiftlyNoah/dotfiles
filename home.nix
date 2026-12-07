@@ -66,6 +66,9 @@ let
       ) "workspaceAuthors.personVariable must be a variable name";
       variable;
   menuBarApp = (localConfig.menuBarApp or true) != false;
+  # Mac Jobs (apps/mac-jobs): a launchd job with `app = true` runs through it, so the job's
+  # removable volume permission is the app's rather than /bin/sh's.
+  macJobs = "${config.home.homeDirectory}/Applications/Mac Jobs.app/Contents/MacOS/mac-jobs";
   # Lilac Moon is my own. Another account wears another palette from palette.json with
   # `"theme"` in its local config (the shared arcus account: "arcus"): its WezTerm, herdr and
   # status line are copies recolored by palette.py, rebuilt when the originals change, and no
@@ -214,6 +217,13 @@ in
       run ${config.home.homeDirectory}/.dotfiles/apps/noahs-mac/build.sh
     ''
   );
+
+  # Mac Jobs (apps/mac-jobs), built only when its source changed: macOS ties the removable volume
+  # permission to the app's code, so an unchanged app keeps it. Installed before the launch
+  # agents that run through it load.
+  home.activation.macJobs = lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+    run ${config.home.homeDirectory}/.dotfiles/apps/mac-jobs/build.sh
+  '';
 
   # Personal Chrome (apps/personal-chrome) is the default browser: it hands each link to my own
   # Chrome, never to a shared browser's (they are Chrome too, so macOS would pick any running
@@ -422,10 +432,17 @@ in
       (name: job: {
         enable = true;
         config = {
-          ProgramArguments = [
-            "${config.home.homeDirectory}/.dotfiles/home/bin/${job.program or name}"
-          ]
-          ++ job.args;
+          ProgramArguments =
+            (
+              if job.app or false then
+                [
+                  macJobs
+                  (job.program or name)
+                ]
+              else
+                [ "${config.home.homeDirectory}/.dotfiles/home/bin/${job.program or name}" ]
+            )
+            ++ job.args;
         }
         // (
           if job.keepAlive or false then
@@ -454,10 +471,27 @@ in
             };
           };
           # Hourly: leftovers of builds, browsers and agent sessions that nothing uses any
-          # more, and the `copies` in local/config.json to their external disk.
+          # more, and the `copies` in local/config.json to their external disk. Through Mac
+          # Jobs, which holds the permission to write to those disks.
           mac-tidy = {
+            app = true;
             args = [ ];
             at.Minute = 15;
+          };
+          # Hourly: removes one-shot jobs (home/bin/once) a day past their window, and reports
+          # in job health any that failed or never ran. Its log is the one once's jobs write.
+          once = {
+            args = [ "reap" ];
+            at.Minute = 50;
+          };
+          # Daily: free space and the size of the folders that grow, kept 120 days; failing
+          # in job health when free space fell more than 50 GB in a day or is under 100 GB.
+          mac-disk = {
+            args = [ "--sample" ];
+            at = {
+              Hour = 7;
+              Minute = 0;
+            };
           };
           # Daily: every package manager to its latest version, and a notification saying
           # what changed and whether a rebuild is waiting.
@@ -466,6 +500,16 @@ in
             at = {
               Hour = 10;
               Minute = 0;
+            };
+          };
+          # Weekly, Sunday mornings: new kinds of slop, reported in ~/Documents/Claude/Mac.
+          # It changes nothing; `mac-slop --fix` cleans the safe tier when run by hand.
+          mac-slop = {
+            args = [ ];
+            at = {
+              Weekday = 0;
+              Hour = 9;
+              Minute = 30;
             };
           };
         }
