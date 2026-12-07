@@ -135,6 +135,8 @@ ln -s $HOME/me/secret $HOME/coding/secret-link
 # node_modules, which is never looked in.
 remote deep; repo me/academics/2026/fall/deep https://github.com/SwiftlyNoah/deep.git
 repo me/site/node_modules/pkg https://github.com/SwiftlyNoah/pkg.git
+# A downloaded package's .git file whose git dir is gone: git cannot read it, quietly.
+mkdir -p $HOME/me/fonts/pkg; print -r -- 'gitdir: ../../nowhere/.git' >$HOME/me/fonts/pkg/.git
 # Repos in repoPush.repos whose git dir is in ~/me, one through a .git link and one through a
 # gitdir file (spelled as /System/Volumes/Data has it, where that exists): git works in ~/me's
 # repo, so they are ~/me's, never pushed. Each is ahead of GitHub.
@@ -213,11 +215,12 @@ has "~/me: a GitHub remote is a failure" \
 has "~/me: GitHub under an SSH Host alias is a failure" \
   'FAIL    ~/me/aliased  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
 check "~/me: an SSH remote elsewhere is not GitHub" '[[ $out != *"~/me/notes"* ]]'
-has "~/me: counted, never pushed" 'never   ~/me  6 repos, checked for GitHub remotes only'
+has "~/me: counted, never pushed" 'never   ~/me  7 repos, checked for GitHub remotes only'
 check "~/me: a link to it from ~/coding is ~/me too" '[[ $out != *secret-link* ]]'
 has "~/me: a repo four folders down with a GitHub remote is a failure" \
   'FAIL    ~/me/academics/2026/fall/deep  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
 check "~/me: nothing inside node_modules is looked at" '[[ $out != *node_modules* ]]'
+check "~/me: a .git git cannot read prints nothing" '[[ $out != *"not a git repository"* ]]'
 has "~/me: a .git link into it is ~/me's" \
   'FAIL    ~/projects/linked  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it'
 has "~/me: a gitdir file into it is ~/me's" \

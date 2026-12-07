@@ -72,7 +72,7 @@ blocker() { # repo, git's exit status, git's output
 # Whether any URL a repo fetches from or pushes to is on GitHub, also through a Host alias in
 # ~/.ssh/config (ssh -G resolves it, connecting nowhere).
 on_github() { # repo
-  local words=(${=${(L)"$(git -C $1 config --get-regexp '^remote\..*url$'; git -C $1 remote -v)"}}) word
+  local words=(${=${(L)"$({ git -C $1 config --get-regexp '^remote\..*url$'; git -C $1 remote -v; } 2>/dev/null)"}}) word
   local ssh_config=()
   [[ -f $HOME/.ssh/config ]] && ssh_config=(-F $HOME/.ssh/config)
   for word in $words; do
