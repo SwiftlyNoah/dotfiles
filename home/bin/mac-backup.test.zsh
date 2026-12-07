@@ -258,35 +258,57 @@ same "a missing source fails the run" "1 failed ~/gone is missing" "$st $ok $REP
 yes "and the other sources are still backed up" in_snapshot me/notes/plan.md
 like "and no snapshot is thinned" "$kept [0-9a-f](#c8)" "$(snapshots)"
 
-config '[{"path": "~/medical"}, {"path": "~/me/../medical"}, {"path": "~/MEDICAL/x"}, {"path": "~/me"}]'
+# ~/medical is refused as a source however it is written: in another case, inside it, the
+# folder that holds it, or the same folder through the Data volume's firmlink. What is left is
+# backed up, with nothing of ~/medical under any name.
+# (The snapshot's paths, not mac-backup's own lines, which name the refused sources.)
+medical_in_snapshot() { zsh -f $mac_backup restic disk ls latest 2>/dev/null | grep -iq '^/.*/medical\(/\|$\)'; }
+alias=/System/Volumes/Data${HOME:A}
+config "[{\"path\": \"~/medical\"}, {\"path\": \"~/me/../medical\"}, {\"path\": \"~/MEDICAL/x\"},
+  {\"path\": \"$alias\"}, {\"path\": \"$alias/medical\"}, {\"path\": \"~\"}, {\"path\": \"~/me\"}]"
 mb run
 health mac-backup
-same "~/medical is refused, in any case" "1 failed backup.sources: refusing ~/medical (and 2 more)" "$st $ok $REPLY"
-no "and never backed up" in_snapshot medical/record.txt
-# Bundling the whole home leaves out a repo in ~/medical, and ~/medical as a bundle root is refused.
+same "~/medical is refused, in any case and through the firmlink" \
+  "1 failed backup.sources: refusing ~/medical (and 5 more)" "$st $ok $REPLY"
+like "the home through the firmlink is refused" "*backup.sources: refusing $alias"$'\n'"*" "$out"
+like "and so is the home" "*backup.sources: refusing \~"$'\n'"*" "$out"
+like "the other sources are backed up" "*disk: snapshot * files*" "$out"
+no "and nothing of ~/medical is" medical_in_snapshot
+# / holds ~/medical, under either name. (No target is mounted: nothing is backed up whatever happens.)
+absent=/Volumes/mac-backup-test-absent-$$
+config '[{"path": "/"}, {"path": "/System/Volumes/Data"}, {"path": "/System/Volumes/Data/"}]' $absent/restic '[]'
+mb run
+health mac-backup
+same "/ as a source is refused, under either name" "1 failed backup.sources: refusing / (and 3 more)" "$st $ok $REPLY"
+# The same for bundle roots, with a repo in ~/medical that must never be bundled.
 git init -q $HOME/medical/repo
 print "made-up record" >$HOME/medical/repo/main.txt
 git -C $HOME/medical/repo add main.txt
 git -C $HOME/medical/repo -c user.name=Test -c user.email=test@example.com commit -qm "made-up"
-config '[{"path": "~/me"}]' '' '["~"]'
+config '[{"path": "~/me"}]' '' "[\"~\", \"~/me/..\", \"$alias\", \"~/Medical\", \"$alias/MEDICAL/repo\", \"~/coding\"]"
 mb run
 health mac-backup
-like "bundles of the whole home: passes" "0 ok disk: snapshot *; 1 repo with no remote bundled" "$st $ok $REPLY"
-yes "with ~/coding's repo" in_snapshot .local/state/mac-backup/bundles/coding/solo.bundle
-no "but not ~/medical's" in_snapshot .local/state/mac-backup/bundles/medical/repo.bundle
-# A root written the long way round is walked as the folder it names, so ~/medical stays out.
-config '[{"path": "~/me"}]' '' '["~/me/.."]'
+same "~/medical and the folders that hold it are refused as bundle roots" \
+  "1 failed backup.bundles: refusing ~ (and 4 more)" "$st $ok $REPLY"
+like "the home through the firmlink is refused" "*backup.bundles: refusing $alias"$'\n'"*" "$out"
+yes "~/coding's repo is bundled" in_snapshot .local/state/mac-backup/bundles/coding/solo.bundle
+no "but nothing of ~/medical" medical_in_snapshot
+config '[{"path": "~/me"}]' $absent/restic '["/", "/System/Volumes/Data"]'
 mb run
 health mac-backup
-like "bundles of ~/me/..: passes" "0 ok disk: snapshot *; 1 repo with no remote bundled" "$st $ok $REPLY"
-yes "with ~/coding's repo" in_snapshot .local/state/mac-backup/bundles/coding/solo.bundle
-no "but not ~/medical's" in_snapshot .local/state/mac-backup/bundles/medical/repo.bundle
-config '[{"path": "~/me"}]' '' '["~/Medical"]'
-mb run
-health mac-backup
-same "~/medical as a bundle root is refused" "1 failed backup.bundles: refusing ~/Medical" "$st $ok $REPLY"
+same "/ as a bundle root is refused, under either name" "1 failed backup.bundles: refusing / (and 2 more)" "$st $ok $REPLY"
 
-absent=/Volumes/mac-backup-test-absent-$$
+# A source's path is matched literally in its excludes: [dir] is not a pattern.
+mkdir -p "$HOME/odd [dir]"
+print "made-up keep" >"$HOME/odd [dir]/keep.txt"
+print "made-up secret" >"$HOME/odd [dir]/secret.txt"
+config '[{"path": "~/odd [dir]", "exclude": ["secret.txt"]}]' '' '[]'
+mb run
+health mac-backup
+like "a source with brackets in its name: passes" "0 ok disk: snapshot *" "$st $ok $REPLY"
+yes "and is backed up" in_snapshot "odd [dir]/keep.txt"
+no "without what it excludes" in_snapshot "odd [dir]/secret.txt"
+
 config $sources $absent/restic
 for command label in run mac-backup drill mac-backup-drill; do
   mb $command

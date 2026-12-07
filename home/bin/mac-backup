@@ -25,7 +25,8 @@
 # A source's `exclude` patterns match names at any depth inside it, whatever their case.
 # `bundles` are folders whose git repos with no remote go in as git bundles (every branch and
 # tag, not uncommitted work). Rebuildable folders (node_modules, .venv, caches, build output)
-# stay out everywhere, and ~/medical always. Snapshots kept: 7 daily, 5 weekly, 12 monthly;
+# stay out everywhere, and ~/medical always: a source or bundle root that is ~/medical, is
+# inside it or holds it (~, / or the same folder under another name) fails. Snapshots kept: 7 daily, 5 weekly, 12 monthly;
 # a run that missed something keeps them all. One run at a time: a second one fails at once,
 # saying so. A config not shaped like this fails before anything is backed up or drilled.
 #
@@ -107,28 +108,30 @@ load_config() {
     targets+=($kind "$(local_path $value)")
   done
   (( ! pipestatus[1] )) || { fail "could not read backup.targets in local/config.json"; return 1; }
-  # ~/medical never leaves this Mac, whatever the sources say. APFS ignores case, so restic
-  # matches it and each source's excludes the same way (--iexclude).
-  excludes=(--exclude-caches --iexclude $HOME/medical --iexclude ${HOME:A}/medical)
+  # ~/medical never leaves this Mac, whatever the sources say: a source or bundle root that
+  # holds it is refused, and restic leaves out each way of writing it. APFS ignores case, so
+  # restic matches it and each source's excludes the same way (--iexclude).
+  excludes=(--exclude-caches)
+  for value in $medical_spellings; excludes+=(--iexclude $(glob_quote $value))
   for value in $REBUILDABLE; excludes+=(--exclude $value)
   local_config '.backup.sources[]? | "S\t\(.path)", ("E\t" + (.exclude // [])[])' |
     while IFS=$'\t' read -r kind value; do
       if [[ $kind == S ]]; then
         src=$(local_path $value)
-        if is_medical $src || [[ $src != /* ]]; then
+        if [[ $src != /* ]] || holds_medical $src; then
           fail "backup.sources: refusing $value"; src=
         else
           paths+=($src)
         fi
       elif [[ -n $src ]]; then
-        excludes+=(--iexclude "$src/**/$value")
+        excludes+=(--iexclude "$(glob_quote $src)/**/$value")
       fi
     done
   (( ! pipestatus[1] )) || { fail "could not read backup.sources in local/config.json"; return 1; }
   # Each root resolved (.. and links), so the walk's paths match its ~/medical prune.
   local_config '.backup.bundles[]?' | while IFS= read -r value; do
     src=$(local_path $value)
-    if is_medical $src || [[ $src != /* ]]; then
+    if [[ $src != /* ]] || holds_medical $src; then
       fail "backup.bundles: refusing $value"
     else
       bundle_roots+=(${src:A})
@@ -136,8 +139,24 @@ load_config() {
   done
   (( ! pipestatus[1] )) || { fail "could not read backup.bundles in local/config.json"; return 1; }
 }
-# Whether a path is ~/medical or inside it, in any case.
-is_medical() { [[ ${(L)1:A} == ${(L)HOME:A}/medical(|/*) ]]; }
+# The same folder has more than one name: /System/Volumes/Data/Users/x is /Users/x (a
+# firmlink), and links lead to it. A path resolved, without the Data volume's prefix, in REPLY.
+data_volume=/System/Volumes/Data
+canonical() { # path
+  REPLY=${1:A}
+  [[ ${(L)REPLY} == ${(L)data_volume}(|/*) ]] && REPLY=${REPLY[$#data_volume+1,-1]:-/}
+}
+canonical $HOME/medical; readonly medical=$REPLY
+# Every way of writing ~/medical, for restic's excludes and the bundles' prune.
+medical_spellings=($HOME/medical $medical $data_volume$medical)
+readonly medical_spellings=(${(u)medical_spellings})
+# Whether a path is ~/medical, inside it or a folder that holds it, in any case.
+holds_medical() { # path
+  canonical $1
+  [[ ${(L)REPLY} == ${(L)medical}(|/*) || $REPLY == / || ${(L)medical} == ${(L)REPLY}/* ]]
+}
+# A path as a restic pattern that matches only itself.
+glob_quote() { print -r -- ${1//(#m)[][*?\\]/\\$MATCH}; }
 
 # Whether restic can write to a repository now; REPLY says why not.
 target_ready() { # repository
@@ -255,7 +274,8 @@ cmd_init() {
 integer bundled=0 partial=0
 make_bundles() {
   local stage=$state/bundles root git repo name
-  local -a prune=(-ipath $HOME/medical -o -ipath ${HOME:A}/medical -o)
+  local -a prune=()
+  for name in $medical_spellings; prune+=(-ipath "$(glob_quote $name)" -o)
   remove $stage
   mkdir -p -m 700 -- $stage || { fail "could not make $stage"; return 1; }
   scratch+=($stage)

@@ -338,7 +338,8 @@ in your own settings:
   `configstore`, where firebase-tools keeps its login) and gcloud's rebuildable logs and Python.
   `bundles` are folders whose git repos with no remote go in as git bundles. Rebuildable
   folders (node_modules, .venv, caches, build output) stay out everywhere, and `~/medical`
-  always.
+  always: a source or bundle folder that is `~/medical`, is inside it or holds it (`~`, `/`,
+  or the same folder under `/System/Volumes/Data`) fails the run instead.
 - **Every night** (with `backup` set, `./rebuild.sh` adds the jobs) `mac-backup run` backs up
   to each target, then keeps 7 daily, 5 weekly and 12 monthly snapshots (a night that missed
   a source or a file keeps them all, so partial snapshots never push out whole ones). A
