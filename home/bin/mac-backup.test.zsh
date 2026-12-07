@@ -546,6 +546,14 @@ health mac-backup
 like "asleep halfway through, within staleAfterDays: noted" \
   "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup <->s ago" "$st $ok $REPLY"
 rm $STUB_SERVE/drop $STUB_SERVE/asleep
+# A Mac that is there and still fails is in trouble, not asleep: within staleAfterDays too.
+mv $STUB_KEYCHAIN/offsite.mac-backup-restic $root/password
+print -r -- made-up-wrong-password >$STUB_KEYCHAIN/offsite.mac-backup-restic
+mb run
+health mac-backup
+same "a wrong password fails at once, however recent the last backup" \
+  "1 failed offsite: the Keychain password (mac-backup-restic) does not open the repository" "$st $ok $REPLY"
+mv $root/password $STUB_KEYCHAIN/offsite.mac-backup-restic
 : >$STUB_SERVE/authorized_keys
 mb run
 health mac-backup
@@ -571,6 +579,13 @@ for what target problem in \
   "a target key it doesn't know" "{$t, \"appendonly\": true}" 'backup.targets: unknown key appendonly' \
   "a serve key it doesn't know" "{$t, \"serve\": {\"host\": \"m\", \"keys\": \"\"}}" 'backup.targets: serve: unknown key keys' \
   "both a repository and ssh" "{$t, \"repository\": \"~/r\"}" $shape \
+  "a repository with ssh false" '{"name": "x", "repository": "~/r", "ssh": false}' $shape \
+  "a repository with ssh a number" '{"name": "x", "repository": "~/r", "ssh": 5}' $shape \
+  "a repository with an ssh host that is an option" '{"name": "x", "repository": "~/r", "ssh": "-oProxyCommand=x"}' $shape \
+  "a repository that is a number, with ssh" '{"name": "x", "repository": 5, "ssh": "serving-mac"}' $shape \
+  "a repository that is a number" '{"name": "x", "repository": 5}' $shape \
+  "ssh false alone" '{"name": "x", "ssh": false}' $shape \
+  "neither a repository nor ssh" '{"name": "x"}' $shape \
   "an ssh host that is an option" '{"name": "x", "ssh": "-oProxyCommand=x"}' $shape \
   "appendOnly not true or false" "{$t, \"appendOnly\": \"yes\"}" \
     'backup.targets: appendOnly is true or false, and an ssh target is always append-only' \
@@ -587,7 +602,9 @@ for what target problem in \
     'backup.targets: serve, on an ssh target only, holds the serving Mac (host) and the key init made (key)' \
   "a serve host with a space" "{$t, \"serve\": {\"host\": \"a b\"}}" \
     'backup.targets: serve, on an ssh target only, holds the serving Mac (host) and the key init made (key)' \
-  "two targets with one name" "{$t}, {$t}" 'backup.targets: two targets have the same name'; do
+  "two targets with one name" "{$t}, {$t}" 'backup.targets: two targets have the same name (in any case)' \
+  "two targets whose names differ in case only" '{"name": "t9", "repository": "~/a"}, {"name": "T9", "repository": "~/b"}' \
+    'backup.targets: two targets have the same name (in any case)'; do
   print -r -- "{\"backup\": {\"targets\": [$target]}}" >$DOTFILES_LOCAL_CONFIG
   mb run
   health mac-backup

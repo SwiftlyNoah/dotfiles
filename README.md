@@ -495,9 +495,14 @@ root-owned file (`/etc/ssh/mac-backup-keys`) whose one line forces
 `rclone serve restic --stdio --append-only` on the target's folder in `/var/mac-backup`, with
 no shell, terminal or forwarding; restic here runs it over ssh as its rclone backend. Snapshots go in and are read
 back (the drill works there too), but deleting or overwriting anything is refused, so nights
-there thin nothing, and this Mac, even taken over, can add to that copy but never destroy it.
-Only `_macbackup` and root can write `/var/mac-backup`, so neither can my own account's SSH
-keys, which this Mac holds too. It could still fill that Mac's disk.
+there thin nothing. This Mac, even taken over, can't delete or change what that copy holds.
+It can still add to it: since it holds the password, it can add forged snapshots (dated in
+the future, or later on each past day than the real one) so that a thinning policy such as
+"keep 7 daily, 5 weekly, 12 monthly" keeps the forgeries and deletes every real snapshot.
+That is restic's own caveat for append-only repositories, and why the thinning below keeps
+every snapshot of a period rather than one per day. Only `_macbackup` and root can write
+`/var/mac-backup`, so neither can my own account's SSH keys, which this Mac holds too. It
+could still fill that Mac's disk.
 
 Nothing deletes there by itself, so the copy grows by each night's new data (the
 `N new (M stored)` in the night's job health; `sudo du -sh /var/mac-backup` there shows the
@@ -506,13 +511,36 @@ Thinning needs the repository's password, which only this Mac's Keychain and 1Pa
 so it is done by hand on the other Mac, now and then, when no backup is running:
 
 ```sh
-op item get "mac-backup macbook (restic)" --fields password --reveal |
-  sudo -u _macbackup "$(command -v restic)" -r /var/mac-backup/macbook --password-file /dev/stdin --no-cache \
-    forget --group-by host --keep-daily 7 --keep-weekly 5 --keep-monthly 12 --prune
+macbook-restic() {
+  op item get "mac-backup macbook (restic)" --fields password --reveal |
+    sudo -u _macbackup "$(command -v restic)" -r /var/mac-backup/macbook --password-file /dev/stdin --no-cache "$@"
+}
+macbook-restic snapshots
+macbook-restic forget --keep-within 1y --dry-run
+macbook-restic forget --keep-within 1y --prune
 ```
+
+`snapshots` comes first: there should be one snapshot a night, from this Mac's host, at the
+nightly job's time. One dated after today, from another host, a second one on a night or at
+an odd hour means this Mac was taken over: then thin nothing by policy, and forget only the
+snapshot IDs known to be real and old (`macbook-restic forget <id> ... --prune`).
+`--keep-within 1y` keeps every snapshot from the year before the newest one, forged or not
+(one dated in the future is kept and doesn't count as the newest), so no snapshot added later
+can push a real one of that year out; `--dry-run` shows what would go before anything does.
 
 The same, with `snapshots` or `restore latest --target <a folder _macbackup can write>` in
 place of `forget ...`, reads it there if this Mac is lost.
+
+A Mac that stops serving (no target names it in `serve.host`) drops the key file and the
+`Match` block at its next `./rebuild.sh`, so nothing logs in, but keeps the account and its
+copy. To remove them, once that copy is no longer wanted:
+
+```sh
+sudo dseditgroup -o edit -d _macbackup -t user com.apple.access_ssh
+sudo dscl . -delete /Users/_macbackup
+sudo dscl . -delete /Groups/_macbackup
+sudo rm -rf /var/mac-backup
+```
 
 ## Security
 

@@ -30,7 +30,9 @@
 # its hidden account _macbackup, only to run rclone's restic server, append-only, on that
 # target's folder (configuration.nix). An ssh target takes snapshots and is read, but deletes
 # nothing, so runs thin nothing there; `"appendOnly": true` says the same of a repository
-# (rest-server --append-only, say). A target with `staleAfterDays` may miss nights: while it
+# (rest-server --append-only, say). This Mac, taken over, still holds the password and can add
+# forged snapshots there that would steer a keep-daily policy into deleting the real ones: the
+# README's Backups section thins such a target by hand, checking first. A target with `staleAfterDays` may miss nights: while it
 # isn't there (a disk not mounted, a Mac asleep or away), a run or drill notes it and passes,
 # until its last backup is older than that many days. Other trouble (a key refused, a disk not
 # writable) fails at once. `init` makes a random password for each target and keeps it in the
@@ -123,9 +125,11 @@ readonly SHAPE='
     (.sources | arrays | .[] | unknown("backup.sources"; ["path", "exclude"])),
     if has("host") and (.host | host | not) then "backup.host: the LocalHostName of the Mac backed up"
     elif (.targets | type != "array" or length == 0 or any(.[]; type != "object" or
-        (.name | text and test("^[A-Za-z0-9][A-Za-z0-9._-]*$") | not) or ((.repository | text) == (.ssh | host))))
+        (.name | text and test("^[A-Za-z0-9][A-Za-z0-9._-]*$") | not) or has("repository") == has("ssh") or
+        (has("repository") and (.repository | text | not)) or (has("ssh") and (.ssh | host | not))))
       then "backup.targets: a list, each with a name (letters, digits, . _ -) and either a repository or an ssh host"
-    elif (.targets | map(.name) | length != (unique | length)) then "backup.targets: two targets have the same name"
+    elif (.targets | map(.name | ascii_downcase) | length != (unique | length))
+      then "backup.targets: two targets have the same name (in any case)"
     elif (.targets | any(.[]; has("appendOnly") and (.appendOnly | type != "boolean") or .appendOnly == false and has("ssh")))
       then "backup.targets: appendOnly is true or false, and an ssh target is always append-only"
     elif (.targets | any(.[]; has("staleAfterDays") and (.staleAfterDays | type != "number" or . < 1 or . != floor)))
@@ -155,7 +159,7 @@ load_config() {
     fail "backup.host is $value, and this Mac is $host: mac-backup backs up $value only"
     return 1
   fi
-  # Each target as six lines: name, repository, ssh host, append-only (1 or 0), staleAfterDays
+  # Each target as seven lines: name, repository, ssh host, append-only (1 or 0), staleAfterDays
   # (0 for none), and serve's host and key.
   local_config '.backup.targets[] | .name, .repository // "", .ssh // "",
       (if .appendOnly // has("ssh") then 1 else 0 end), .staleAfterDays // 0, .serve.host // "", .serve.key // ""' |
@@ -543,7 +547,9 @@ backup_target() { # name
   (( st == 3 )) && fail "$name: snapshot $id is missing files restic could not read (see the log)"
   # A snapshot that is missing something does not count toward the ones kept: thinning after
   # it, night after night, would leave only partial ones. An append-only target deletes
-  # nothing, so it is never thinned (the README says how to, by hand, on its own Mac).
+  # nothing, so it is never thinned. The README says how to, by hand, on its own Mac: a Mac
+  # that holds the password can add forged snapshots there that steer a keep-daily policy into
+  # deleting the real ones, so that thinning keeps every snapshot of a period instead.
   if (( append_only[$name] )); then
     say "$name: snapshot $id, append-only, so nothing is thinned"
   elif (( st == 3 || partial )); then
@@ -660,7 +666,8 @@ case $1 in
   restic)
     names=()
     for name in $targets; do
-      [[ $name == ${2:-} ]] && { use_target $name; exec restic $ropts "${@[3,-1]}"; }
+      # Without the host filter, which restic (0.20 on) refuses alongside snapshot IDs.
+      [[ $name == ${2:-} ]] && { use_target $name; unset RESTIC_HOST; exec restic $ropts "${@[3,-1]}"; }
       names+=($name)
     done
     print -u2 "mac-backup: no target named ${2:-} (the targets: ${(j:, :)names})"
