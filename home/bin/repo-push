@@ -35,7 +35,8 @@ export PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/opt/homebr
 # from a git hook or alias, git's own settings for that one repo are dropped.
 export LC_ALL=C GIT_TERMINAL_PROMPT=0
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
-  GIT_COMMON_DIR GIT_NAMESPACE GIT_PREFIX GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
+  GIT_COMMON_DIR GIT_NAMESPACE GIT_PREFIX GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_GLOBAL \
+  GIT_SSH_COMMAND GIT_CEILING_DIRECTORIES
 source "${0:A:h:h}/lib/local-config.zsh"
 source "${0:A:h:h}/lib/job-health.zsh"
 
@@ -214,7 +215,16 @@ home=${HOME:A}
 # dirs they use are kept, so a repo elsewhere that uses one of them is refused.
 me_id=
 file_id $HOME/me && me_id=$REPLY
-private=(${(f)"$(find ${${:-$HOME/me}:A} \( -name .git -o -name node_modules \) -prune -name .git -print 2>/dev/null)"})
+# A folder find cannot read could hide a ~/me repo whose git dir lives elsewhere, so then
+# nothing is pushed at all.
+found=
+if [[ -e $HOME/me ]] &&
+  ! found=$(find ${${:-$HOME/me}:A} \( -name .git -o -name node_modules \) -prune -name .git -print 2>/dev/null); then
+  print -r -- "could not read every folder in ~/me, so nothing was pushed (a repo elsewhere may use a git dir in one)"
+  job_health_fail "could not read every folder in ~/me, so nothing was pushed"
+  exit 1
+fi
+private=(${(f)found})
 private=(${(ou)private:h})
 me_git_dirs=()
 for repo in $private; do

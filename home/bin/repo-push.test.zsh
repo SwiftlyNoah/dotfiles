@@ -322,6 +322,16 @@ check "again: job health ok" \
   'jq -e ".ok and .summary == \"pushed 0 repos, 0 failures\" and .failing_since == null" $health >/dev/null'
 check "again: exits 0" '(( run_status == 0 ))'
 
+# A folder in ~/me that cannot be read: nothing is pushed at all.
+commits $HOME/coding/ahead 1
+mkdir -p $HOME/me/locked && chmod 000 $HOME/me/locked
+run
+check "unreadable ~/me: a failure, nothing pushed" \
+  '(( run_status == 1 )) && [[ $out == *"could not read every folder in ~/me, so nothing was pushed"* ]] && [[ $(github_main ahead) != $(main $HOME/coding/ahead) ]]'
+check "unreadable ~/me: job health" \
+  'jq -e ".ok == false and (.summary | startswith(\"could not read every folder in ~/me\"))" $health >/dev/null'
+chmod 700 $HOME/me/locked && rm -rf $tmp/home/me
+
 # What stops a run: no repoPush settings, and GitHub that cannot be reached or signed in to.
 print '{}' >$DOTFILES_LOCAL_CONFIG
 run
