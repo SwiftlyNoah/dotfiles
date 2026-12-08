@@ -1,7 +1,9 @@
 #!/bin/zsh
 # Builds Noah's Mac into a temporary folder (never installing or restarting it) and runs the
 # Room tests (Tests/) against a fake `noah` (Tests/fake-noah) that answers from the room
-# fixtures in Fixtures/room, which are copied from noah-os's test/fixtures/room.
+# fixtures in Fixtures/room, which are copied from noah-os's test/fixtures/room, the menu's
+# tests (the rows the bar draws, menu.json, the native menu), and the bar guard's tests
+# against a fake SketchyBar and launchd.
 set -euo pipefail
 export PATH="/etc/profiles/per-user/$USER/bin:$HOME/.nix-profile/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
@@ -14,9 +16,11 @@ target="$(uname -m)-apple-macos15.0"
 swiftc -parse-as-library -swift-version 6 -warnings-as-errors -target "$target" \
   -o "$stage/NoahsMac" "$here"/Sources/*.swift
 
-# The room's model and CLI client with the tests, without AppKit.
+# Everything that needs no app running with the tests: the room's model and CLI client, the
+# menu's rows, menu.json and the native menu's items, the portal's status line, and the bar guard.
+plain=(Room RoomCLI RoomLinks MenuExport RoomMenuItems Bar BarGuard Portal LocalConfig)
 swiftc -parse-as-library -swift-version 6 -warnings-as-errors -target "$target" \
-  -o "$stage/room-tests" "$here/Sources/Room.swift" "$here/Sources/RoomCLI.swift" "$here"/Tests/*.swift
+  -o "$stage/room-tests" $here/Sources/${^plain}.swift "$here"/Tests/*.swift
 
 # The remote tests' host: a home whose noah-os is the fake, reached through Tests/fake-ssh.
 mkdir -p "$stage/ssh-home/coding/noah-os/bin" "$stage/empty-home"

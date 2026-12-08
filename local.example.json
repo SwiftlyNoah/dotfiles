@@ -1,7 +1,11 @@
 {
   "git": null,
   "browsers": [
-    { "id": "main", "name": "Agent Browser", "port": 9333 }
+    {
+      "id": "main",
+      "name": "Agent Browser",
+      "port": 9333
+    }
   ],
   "defaultBrowser": "main",
   "chromeProfiles": [],
@@ -19,6 +23,9 @@
   "roomHost": null,
   "portalHost": null,
   "menuBarApp": true,
+  "studioSensors": null,
+  "poolStatusItem": true,
+  "fanControl": false,
   "sharedAccounts": [],
   "sshOwnKeys": [],
   "workspaceAuthors": null,

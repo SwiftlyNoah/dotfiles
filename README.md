@@ -48,14 +48,42 @@ to the chimes.
   lights and automations, live from noah-os's `noah room` (the moon takes the light bars'
   color, and fills with amber during wind down), with Focus (⌃⌥F) and Watch (⌃⌥W) from
   anywhere, the other scenes, Room off, Leaving, Going to bed and an hour's pause; whether
-  my portal is up, with Open Portal (⌘O) and Copy Link (on a Mac that doesn't serve it, the
+  my portal is up, with Open portal and Copy link (on a Mac that doesn't serve it, the
   portal on the tailnet machine named by `portalHost` in my settings); AirDrop on for 10, 30 or 60 minutes
   (the moon turns into radio waves while it's on); and the wallpaper following the sun or
-  held at any of its twelve times, each shown as a thumbnail. Built from source with
+  held at any of its twelve times. Opening the menu checks the room, the portal and the scene
+  colors again, so it never shows an old answer for long. Built from source with
   `swiftc` on every rebuild that changes it, and started at login. On a Mac without noah-os
   (my laptop), the Room section runs the same `noah room` commands on the Mac named by
   `roomHost` in my settings, over ssh. `test.sh` builds it without installing it and runs the
-  room's tests against a fake `noah` (and a fake `ssh`).
+  room's tests against a fake `noah` (and a fake `ssh`), then the menu's and the bar guard's.
+- **A bar of my own in place of the menu bar** ([`home/.config/sketchybar`](home/.config/sketchybar),
+  [SketchyBar](https://github.com/FelixKratz/SketchyBar) in Lua): a translucent, blurred Lilac
+  Moon band across the top that runs on around the screen as a thin frame with rounded inner
+  corners, so the desktop sits inside it, with pills on the band. The moon (Noah's Mac's, with
+  its menu on a click) and any Focus, the Spaces as colored chips once there are two or more, and
+  the app in front; in the middle, what's on now or next from my day (tomorrow's first thing once
+  it's done), an exam this week and the count of concerns, quieter, and saying how old, when
+  noah-os's data is old (hover for the rest); then the alerts that ask me to act, headphones, the VPN,
+  Time Machine and anything else only while it has something to say, the account pool (Noah's
+  Pool's panel on a click), the Studio's CPU and memory pressure, Controls (volume, sound output,
+  Bluetooth) and the clock with seconds. It shows names and titles only while
+  nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
+  macOS's own menu bar and Dock never appear: the menu bar never hides and the bar is drawn
+  over it, a solid band that covers it whole (the app menus are ⌘⇧/ and ⌃F2 away), Hammerspoon
+  keeps windows below the band, and ⌥⌘D brings the Dock back. On a MacBook the middle sits
+  beside the notch. Three things bring the bar back: launchd starts SketchyBar again when it
+  exits; Noah's Mac asks it for its band and clock every 15 seconds and restarts it through
+  launchd when it stops answering, loads only half its config or its clock stops (with a
+  notification, at most once a minute and five times an hour, and each step in
+  `~/Library/Logs/noahs-mac.log`), and meanwhile its own moon is back in the menu bar, where I
+  see it once the band is gone; and Hammerspoon reloads it when it runs but its band window is
+  gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked. If one
+  pill's Lua breaks, the rest still draw and a small red pill names the broken one. Every pill
+  takes its insets, gaps and text sizes from `lilac.lua`. `test/run.sh` loads the whole bar
+  headless against invented data in under a second (`nix flake check` runs it too), and
+  `test/bar.sh` runs it as a second bar of its own, low on the screen, that touches no app, for
+  `test/render.swift` to draw to a PNG with the contrast of every text and icon.
 - **One sound for "something needs me":** "Lilac", two soft falling marimba notes, both
   when an agent has a question and as the Mac's alert.
 - **A quiet [herdr](https://herdr.dev) sidebar:** one line per agent (a gold dot while it
@@ -219,7 +247,8 @@ fine way to start.
   its GitHub `repo` and your member `name` in it; leave it `null` for none), the permission mode
   `cc` starts pool sessions in (`claudePermissionMode`, such as `"auto"`; `null` skips every
   prompt, `-d`), whether to run Noah's Mac, the menu bar app (`menuBarApp`; its room and portal
-  are mine), the dates `mac-update` leaves
+  are mine), whether Noah's Pool shows its own menu bar item (`poolStatusItem`; `false` leaves
+  it to the bar's pool pill), the dates `mac-update` leaves
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), the repos `repo-push` keeps pushed (`repoPush`: the
@@ -235,7 +264,9 @@ fine way to start.
   leading `~` for home; it goes to `~/Pictures/Wallpapers/fixed.png`),
   and the ssh host whose noah-os the menu bar's Room section uses on a Mac without its own
   (`roomHost`, such as `studio`; `null` for none), and the tailnet machine whose portal it
-  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own). In an
+  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own), and
+  the account the sensor log runs as (`studioSensors`: `{ "user": "<account>" }`; `null` for
+  no log), and whether the fan job runs (`fanControl`). In an
   account people share, `workspaceAuthors` names each person (`people`: their name, keyed by
   the word their workspaces start with, to `name` and `email`) and the variable their SSH key
   sets (`personVariable`). On the Mac's system account, `sharedAccounts` lists other accounts
@@ -725,6 +756,18 @@ the Dock and menu bar need.
 - **Chrome is one app for the whole Mac**: the morning upgrade waits while another account's
   Chrome runs (it says whose), since replacing it would cost that Chrome its sign-ins. A
   friend logging out when they leave lets it go ahead.
+- **What the Mac is doing, for both of you**: with `studioSensors` in the system account's
+  settings, a job ([`apps/studio-sensors`](apps/studio-sensors)) logs
+  [macmon](https://github.com/vladkens/macmon)'s readings every 10 seconds as the account it
+  names, from boot: power, CPU and GPU load, memory pressure, temperatures, and how much each
+  account is using. `studio-stats` shows them (`--json`, `--day`, `--watch`), on the Mac itself
+  or from any other Mac over ssh, so either of you can see what there's room to run.
+- **The fans, by hand for a while**: with `fanControl` in the system account's settings, a root
+  job ([`apps/fan-control`](apps/fan-control)) sets the Mac's fans through the SMC from a one-line
+  request that only that account can write. `fan-speed 60 1h` runs them at 60% of their top
+  speed for an hour, `fan-speed auto` hands them back, and the bar's Studio pill does the same
+  with a slider. They never go below their minimum, and go back to macOS's own curve when the
+  time runs out, the CPU passes 90°C or the temperature reading goes stale.
 
 ## Make it yours
 

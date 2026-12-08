@@ -1,0 +1,17 @@
+{
+  "generated_at": "@GEN@",
+  "scheduler": { "last_tick_ended": "@GEN@", "running_job": null, "tick_age_minutes": @TICK@ },
+  "today": { "age_minutes": 4, "budget_minutes": 30, "stale": false },
+  "alerts": {
+    "push": true,
+    "open": [
+      { "what": "sweep:lagoon", "title": "Lagoon sweep failed", "fix": "Sign in to Lagoon again", "since": "@-2h@" },
+      { "what": "stale:pebbles", "title": "Pebble data is 3 days old", "fix": "Run the pebble refresh", "since": "@-3h@" },
+      { "what": "job:anchor", "title": "Anchor job exited 1", "fix": "", "since": "@-1h@" },
+      { "what": "stale:kelp", "title": "Kelp feed is late", "fix": "Check the kelp token", "since": "@-5h@" },
+      { "what": "sweep:harbor", "title": "Harbor sweep failed", "fix": "Sign in to Harbor again", "since": "@-6h@" },
+      { "what": "stale:coral", "title": "Coral notes are late", "fix": "Open Coral once", "since": "@-7h@" },
+      { "what": "job:tide", "title": "Tide job exited 2", "fix": "Read the tide log", "since": "@-8h@" }
+    ]
+  }
+}

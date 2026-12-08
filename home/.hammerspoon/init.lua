@@ -405,6 +405,7 @@ local function updateBackup()
     local status = hs.plist.readString(out or "") or {}
     if not status.Running then
       BackupItem:removeFromMenuBar()
+      if BarBackup then BarBackup("") end
       return
     end
     local progress = status.Progress or {}
@@ -427,6 +428,7 @@ local function updateBackup()
       hs.execute("/usr/bin/open 'x-apple.systempreferences:com.apple.Time-Machine-Settings.extension'")
     end })
     BackupItem:setTitle(title):setMenu(menu):returnToMenuBar()
+    if BarBackup then BarBackup(title) end
   end, { "status", "-X" }):start()
 end
 updateBackup()
@@ -489,6 +491,356 @@ end):start()
 LightKeyTimer = hs.timer.doEvery(30, function()
   if not LightKeyTap:isEnabled() then LightKeyTap:start() end
 end)
+
+-- The Lilac Moon bar (home/.config/sketchybar). Three things it can't do itself:
+-- - Private mode. While anything captures the screen (a Zoom or Meet share, a recording: macOS
+--   then shows its StatusIndicator, as it does for the camera and microphone), while a display
+--   is mirrored (a projector), or while ⌃⌥H holds it on, the bar's now line shows times and
+--   counts, never what's on my day. It hears `noah_privacy`; the bar asks for it with
+--   `hs -c 'BarPrivacy.push(true)'` when it starts, and stays private until it hears.
+-- - today.json and freshness.json are rewritten every noah-os tick: `noah_today` tells the bar
+--   at once instead of it reading them over and over.
+-- - The frame and the windows inside it: see drawFrames and keepBelowBar below.
+local barPath = "/etc/profiles/per-user/" .. os.getenv("USER") .. "/bin/sketchybar"
+local function barTrigger(args)
+  if hs.fs.attributes(barPath) == nil then return end
+  hs.task.new(barPath, nil, args):start()
+end
+-- Each event goes to the bar only when what it says changed. The last of each is kept, and all
+-- of them are sent again when the bar starts and every minute (BarPrivacy.push below), so one
+-- the bar missed (its `hs` call timed out) is put right within a minute.
+local barSent = {}
+local function barSend(event, force, ...)
+  local args = { "--trigger", event, ... }
+  local last = barSent[event]
+  barSent[event] = args
+  if force or not last or table.concat(last, "\n") ~= table.concat(args, "\n") then barTrigger(args) end
+end
+
+-- Time Machine's progress (BackupItem above, hidden with the menu bar) shows in the bar's tray;
+-- a click there opens the same menu at the pointer.
+function BarBackup(title)
+  barSend("noah_backup", false, "TITLE=" .. (title or ""))
+end
+function BarBackupMenu()
+  BackupItem:popupMenu(hs.mouse.absolutePosition())
+end
+
+-- Focus, for the bar: the mode that's on, from macOS's own records (reading them needs Full
+-- Disk Access for Hammerspoon). `noah_focus` carries ID, MODE (its name) and TINT (its system color name);
+-- empty when no Focus is on.
+local dndDir = os.getenv("HOME") .. "/Library/DoNotDisturb/DB"
+-- nil for a file that's missing or half written.
+local function readJSON(path)
+  local f = io.open(path)
+  if not f then return nil end
+  local text = f:read("a")
+  f:close()
+  local ok, data = pcall(hs.json.decode, text)
+  return ok and type(data) == "table" and data or nil
+end
+local function pushFocus(force)
+  local id, name, tint = "", "", ""
+  local assertions = readJSON(dndDir .. "/Assertions.json")
+  local records = assertions and assertions.data and assertions.data[1] and assertions.data[1].storeAssertionRecords
+  if records and #records > 0 then
+    local details = records[#records].assertionDetails or {}
+    id = details.assertionDetailsModeIdentifier or ""
+    local modes = readJSON(dndDir .. "/ModeConfigurations.json")
+    local mode = modes and modes.data and modes.data[1] and modes.data[1].modeConfigurations
+      and modes.data[1].modeConfigurations[id] and modes.data[1].modeConfigurations[id].mode or {}
+    name, tint = mode.name or "Focus", mode.tintColorName or ""
+  end
+  barSend("noah_focus", force, "ID=" .. id, "MODE=" .. name, "TINT=" .. tint)
+end
+function BarFocus() pushFocus(true) end
+if hs.fs.attributes(dndDir) then
+  BarFocusWatcher = hs.pathwatcher.new(dndDir, function() pushFocus(false) end):start()
+end
+pushFocus(true)
+
+-- The bar's watchdog. SketchyBar has lost its windows while it kept running (2026-12-02, a click
+-- through to macOS's clock opening Notification Center), leaving no bar. Each look at the windows
+-- (BarPrivacy.push below) also finds the band, a full-width window at the top of the main screen,
+-- and once it has been missing for 9 seconds SketchyBar is reloaded. It holds back whenever the
+-- band can't be seen anyway (screen locked or asleep: on 2026-12-03 a night of those restarts
+-- left launchd refusing to start the bar at all), and to one reload a minute and five an hour,
+-- counted in a file so a Hammerspoon reload doesn't forget them. What it does goes to its log.
+-- Noah's Mac's guard (apps/noahs-mac/Sources/BarGuard.swift) owns the rest: a SketchyBar that
+-- isn't running, doesn't answer or is half loaded. So this leaves a stopped SketchyBar alone and
+-- holds off for a minute after the guard restarts it (its bar-guard.json, Swift dates).
+-- The other way round, each reload's time is in BAR_RELOADS, ~/.local/state/bar-watchdog.json,
+-- written whole before the reload starts: {"reloads":[1765000000,1765003600]}, Unix seconds,
+-- oldest first, only the last hour's. The guard can read it to hold off a minute after a reload.
+local BAR_LOG = HOME .. "/Library/Logs/sketchybar/watchdog.log"
+local BAR_RELOADS = HOME .. "/.local/state/bar-watchdog.json"
+local GUARD_RESTARTS = HOME .. "/Library/Application Support/Noah's Mac/bar-guard.json"
+local SWIFT_EPOCH = 978307200 -- the guard writes Swift dates: seconds since 2001
+local function barLog(line)
+  local file = io.open(BAR_LOG, "a")
+  if not file then return print("bar: " .. line) end
+  file:write(os.date("%Y-%m-%d %H:%M:%S "), line, "\n")
+  file:close()
+end
+-- Times from the last hour, oldest first, as Unix times. A time from the future is dropped too,
+-- so a clock set back can't hold reloads off.
+local function lastHour(times, now, epoch)
+  local kept = {}
+  for _, t in ipairs(type(times) == "table" and times or {}) do
+    t = type(t) == "number" and t + epoch
+    if t and now - t >= 0 and now - t < 3600 then kept[#kept + 1] = t end
+  end
+  table.sort(kept)
+  return kept
+end
+local barMissingSince, barScreensAway, barReloading, barHolding = nil, false, false, false
+local barReloads = lastHour((readJSON(BAR_RELOADS) or {}).reloads, os.time(), 0)
+-- For a look from the hs tool: hs -c 'return BarWatch()'.
+function BarWatch()
+  return string.format("missing=%ds away=%s reloading=%s reloads=%d",
+    barMissingSince and os.time() - barMissingSince or 0, tostring(barScreensAway ~= false), tostring(barReloading), #barReloads)
+end
+local function barRunning()
+  local _, ok = hs.execute("/usr/bin/pgrep -qx -u " .. os.getenv("USER") .. " sketchybar")
+  return ok == true
+end
+-- barScreensAway is when the screens went away (asleep, locked or switched from), or false, and
+-- it holds off the 2 second look and the watchdog. The caffeinate events below set and clear it,
+-- but after a missed wake a screen share would wait for the minute's heal to go private. So it
+-- holds only while the session agrees: locked, off the console, or no keyboard or mouse since
+-- (either would have woken the screens). Otherwise it clears itself.
+local function screensAway()
+  if not barScreensAway then return false end
+  local session = hs.caffeinate.sessionProperties() or {}
+  if session.CGSSessionScreenIsLocked or session.kCGSSessionOnConsoleKey == false
+    or hs.host.idleTime() >= os.time() - barScreensAway - 2 then
+    return true
+  end
+  barScreensAway = false
+  barLog("the screens were marked away, but I'm using them; looking again")
+  return false
+end
+local function watchBand(band)
+  -- A reload that never reported back holds off the next only for 30 seconds.
+  if barReloading and os.time() - barReloading > 30 then barReloading = false end
+  if band or screensAway() or barReloading or hs.fs.attributes(barPath) == nil then
+    barMissingSince, barHolding = nil, false
+    return
+  end
+  local now = os.time()
+  barMissingSince = barMissingSince or now
+  if now - barMissingSince < 9 then return end
+  barMissingSince = nil
+  local session = hs.caffeinate.sessionProperties() or {}
+  if session.CGSSessionScreenIsLocked or not barRunning() then return end
+  barReloads = lastHour(barReloads, now, 0)
+  local guard = lastHour((readJSON(GUARD_RESTARTS) or {}).restarts, now, SWIFT_EPOCH)
+  if #barReloads >= 5 or now - math.max(barReloads[#barReloads] or 0, guard[#guard] or 0) < 60 then
+    if not barHolding then barLog("the band is missing, but SketchyBar was restarted recently; holding off") end
+    barHolding = true
+    return
+  end
+  barHolding = false
+  barReloads[#barReloads + 1] = now
+  -- Renamed into place, so the guard never reads a half-written file.
+  local partial = BAR_RELOADS .. ".partial"
+  if not (hs.json.write({ reloads = barReloads }, partial, false, true) and os.rename(partial, BAR_RELOADS)) then
+    barLog("couldn't save the reload count to " .. BAR_RELOADS)
+  end
+  barReloading = now
+  -- A reload rebuilds the bar's windows in the running SketchyBar and returns at once (a
+  -- launchctl restart can hang while launchd throttles the job).
+  barLog("the band was missing for 9 seconds; reloading SketchyBar")
+  local task = hs.task.new(barPath, function(code)
+    barReloading = false
+    if code ~= 0 then barLog("sketchybar --reload exited " .. code) end
+  end, { "--reload" })
+  if not (task and task:start()) then
+    barReloading = false
+    barLog("couldn't start sketchybar --reload")
+  end
+end
+
+BarPrivacy = { manual = false, why = "", on = nil }
+local function mirrored()
+  -- A mirrored display isn't its own screen to hs.screen; CoreGraphics knows. Asked only when
+  -- the displays change, since system_profiler takes a moment.
+  local out = hs.execute("/usr/sbin/system_profiler SPDisplaysDataType 2>/dev/null")
+  return out and out:find("Mirror: On") ~= nil
+end
+local mirroring = mirrored()
+-- One look at the windows on screen answers two things: whether macOS shows its StatusIndicator
+-- (it does while anything captures the screen, camera or microphone), and whether the band is up.
+local function look()
+  local screen = hs.screen.primaryScreen()
+  local width = screen and screen:fullFrame().w
+  local captured, band = false, width == nil
+  for _, w in ipairs(hs.window.list(true) or {}) do
+    local owner, b = w.kCGWindowOwnerName or "", w.kCGWindowBounds
+    if owner == "Window Server" and w.kCGWindowName == "StatusIndicator" then captured = true end
+    if width and b and b.Y == 0 and b.Width >= width - 1 and owner:find("sketchybar", 1, true) then band = true end
+  end
+  return captured, band
+end
+-- With `all`, privacy goes out together with everything else the bar was last told, in one call:
+-- for the bar's hello (privacy.lua asks with true when it starts, and the backup pill has no ask
+-- of its own), the minute's heal and a wake.
+function BarPrivacy.push(all)
+  local captured, band = look()
+  local why
+  if BarPrivacy.manual then why = "held on (ctrl alt H)"
+  elseif mirroring then why = "a display is mirrored"
+  elseif captured then why = "the screen, camera or microphone is in use"
+  end
+  BarPrivacy.on, BarPrivacy.why = why ~= nil, why or ""
+  local on, reason = "ON=" .. (BarPrivacy.on and "1" or "0"), "WHY=" .. BarPrivacy.why
+  if all then
+    barSent.noah_privacy = { "--trigger", "noah_privacy", on, reason }
+    local args = {}
+    for _, sent in pairs(barSent) do table.move(sent, 1, #sent, #args + 1, args) end
+    barTrigger(args)
+  else
+    barSend("noah_privacy", false, on, reason)
+  end
+  watchBand(band)
+end
+local function barHeal() BarPrivacy.push(true) end
+-- Nothing tells Hammerspoon that a screen capture started, so the windows are looked at every
+-- 2 seconds while the screens are awake. The camera and microphone do say when they start or
+-- stop, and so does a new window (a share's toolbar, the screen picker): each of those gets a
+-- look at once, and another a second later, since macOS can draw its indicator a moment after.
+local barSoon = {
+  hs.timer.delayed.new(0.2, function() BarPrivacy.push() end),
+  hs.timer.delayed.new(1.2, function() BarPrivacy.push() end),
+}
+local function lookSoon() for _, t in ipairs(barSoon) do t:start() end end
+-- Each camera and microphone, watched; kept here, since a device object that's let go stops
+-- its watcher. Called again whenever one comes or goes.
+BarDevices = {}
+local function watchDevices()
+  local devices = {}
+  for _, camera in ipairs(hs.camera.allCameras()) do
+    local key = "camera " .. (camera:uid() or "")
+    devices[key] = BarDevices[key] or camera:setPropertyWatcherCallback(lookSoon):startPropertyWatcher()
+  end
+  for _, mic in ipairs(hs.audiodevice.allInputDevices()) do
+    local key = "mic " .. (mic:uid() or "")
+    devices[key] = BarDevices[key]
+      or mic:watcherCallback(function(_, event) if event == "gone" then lookSoon() end end):watcherStart()
+  end
+  BarDevices = devices
+end
+-- Only where the bar is installed (a Lilac Moon account: home.nix's programs.sketchybar).
+if hs.fs.attributes(barPath) then
+  hs.hotkey.bind({ "ctrl", "alt" }, "H", function()
+    BarPrivacy.manual = not BarPrivacy.manual
+    hs.alert.show(BarPrivacy.manual and "Bar: private" or "Bar: back to normal", 0.8)
+    BarPrivacy.push()
+  end)
+  BarLook = hs.timer.doEvery(2, function() if not screensAway() then BarPrivacy.push() end end)
+  BarHeal = hs.timer.doEvery(60, barHeal)
+  -- A failure here mustn't stop the rest of this file from loading.
+  local ok, err = pcall(function()
+    hs.camera.setWatcherCallback(watchDevices)
+    hs.camera.startWatcher()
+    hs.audiodevice.watcher.setCallback(function(event) if event == "dev#" then watchDevices() end end)
+    hs.audiodevice.watcher.start()
+    watchDevices()
+  end)
+  if not ok then barLog("couldn't watch the camera and microphone: " .. tostring(err)) end
+end
+BarScreenWatcher = hs.screen.watcher.new(function()
+  mirroring = mirrored()
+  BarPrivacy.push()
+end):start()
+BarScreenSleep = hs.caffeinate.watcher.new(function(event)
+  local w = hs.caffeinate.watcher
+  if event == w.screensDidSleep or event == w.screensDidLock or event == w.systemWillSleep
+    or event == w.sessionDidResignActive then
+    barScreensAway = os.time()
+  elseif event == w.screensDidWake or event == w.screensDidUnlock or event == w.systemDidWake
+    or event == w.sessionDidBecomeActive then
+    barScreensAway, barMissingSince = false, nil
+    barHeal()
+  end
+end):start()
+BarPrivacy.push(true)
+
+local systemDir = os.getenv("HOME") .. "/me/_system"
+if hs.fs.attributes(systemDir) then
+  BarTodayWatcher = hs.pathwatcher.new(systemDir, function(paths)
+    for _, p in ipairs(paths) do
+      if p:match("/today%.json$") or p:match("/freshness%.json$") then
+        barTrigger({ "--trigger", "noah_today" })
+        return
+      end
+    end
+  end):start()
+end
+
+-- The frame: the bar's band continues down the sides and along the bottom of every screen as a
+-- thin Lilac Moon border in the band's own translucent color, with rounded inner corners, so the
+-- desktop sits inside one frame instead of under a strip. Drawn click-through above windows,
+-- which stay inside it.
+-- side + gap (16) is where the bar's outer pills start and end too (bar.lua's padding), so they
+-- line up with the windows' edges.
+local FRAME = { top = 40, side = 10, radius = 16, gap = 6 }
+local function frameColor()
+  local ok, palette = pcall(hs.json.read, HOME .. "/.dotfiles/palette.json")
+  local hex = ok and palette and palette.moon and palette.moon.base or "#1f1d30"
+  return { hex = hex, alpha = 0.66 } -- the band's color (home/.config/sketchybar/bar.lua)
+end
+BarFrames = {}
+local function drawFrames()
+  for _, c in ipairs(BarFrames) do c:delete() end
+  BarFrames = {}
+  if hs.fs.attributes(barPath) == nil then return end
+  local color = frameColor()
+  for _, screen in ipairs(hs.screen.allScreens()) do
+    local f = screen:fullFrame()
+    local c = hs.canvas.new(f)
+    c:level(hs.canvas.windowLevels.status)
+    c:behavior({ "canJoinAllSpaces", "stationary" })
+    c:appendElements(
+      { type = "rectangle", action = "fill", fillColor = color },
+      -- The band itself is the bar's: leave its strip to it.
+      { type = "rectangle", action = "fill", compositeRule = "clear",
+        frame = { x = 0, y = 0, w = f.w, h = FRAME.top } },
+      { type = "rectangle", action = "fill", compositeRule = "clear",
+        roundedRectRadii = { xRadius = FRAME.radius, yRadius = FRAME.radius },
+        frame = { x = FRAME.side, y = FRAME.top, w = f.w - 2 * FRAME.side, h = f.h - FRAME.top - FRAME.side } }
+    )
+    c:show()
+    BarFrames[#BarFrames + 1] = c
+  end
+end
+drawFrames()
+BarFrameScreens = hs.screen.watcher.new(function() hs.timer.doAfter(1, drawFrames) end):start()
+
+local function keepBelowBar(window)
+  if not window or not window:isStandard() or window:isFullScreen() then return end
+  local screen = window:screen()
+  if not screen then return end
+  local full, frame = screen:fullFrame(), window:frame()
+  local inner = hs.geometry.rect(full.x + FRAME.side + FRAME.gap, full.y + FRAME.top + FRAME.gap,
+    full.w - 2 * (FRAME.side + FRAME.gap), full.h - FRAME.top - FRAME.side - 2 * FRAME.gap)
+  local x = math.max(frame.x, inner.x)
+  local y = math.max(frame.y, inner.y)
+  local right = math.min(frame.x + frame.w, inner.x + inner.w)
+  local bottom = math.min(frame.y + frame.h, inner.y + inner.h)
+  local fixed = hs.geometry.rect(x, y, math.max(300, right - x), math.max(200, bottom - y))
+  if math.abs(fixed.x - frame.x) + math.abs(fixed.y - frame.y) + math.abs(fixed.w - frame.w) + math.abs(fixed.h - frame.h) > 1 then
+    window:setFrame(fixed, 0)
+  end
+end
+BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
+  if hs.fs.attributes(barPath) == nil then return end
+  BarWindows = hs.window.filter.new()
+    :subscribe({ hs.window.filter.windowCreated, hs.window.filter.windowMoved, hs.window.filter.windowVisible },
+      function(window) hs.timer.doAfter(0.05, function() keepBelowBar(window) end) end)
+    :subscribe(hs.window.filter.windowCreated, lookSoon)
+  for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
+end, 1)
 
 -- This file is a live link into the dotfiles repo: watch the real file, and reload on a save.
 ConfigWatcher = hs.pathwatcher.new(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"), hs.reload):start()

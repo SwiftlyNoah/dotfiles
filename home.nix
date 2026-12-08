@@ -68,6 +68,9 @@ let
       ) "workspaceAuthors.personVariable must be a variable name";
       variable;
   menuBarApp = (localConfig.menuBarApp or true) != false;
+  # Noah's Pool's own menu bar item; false hides it (the app keeps running, and the Lilac Moon
+  # bar's pool pill opens it). Per account, since other pool members keep theirs.
+  poolStatusItem = (localConfig.poolStatusItem or true) != false;
   # Mac Jobs (apps/mac-jobs): a launchd job with `app = true` runs through it, so the job's
   # removable volume permission is the app's rather than /bin/sh's.
   macJobs = "${config.home.homeDirectory}/Applications/Mac Jobs.app/Contents/MacOS/mac-jobs";
@@ -150,6 +153,7 @@ in
       ruff # claude-pool's scripts/check.sh lints with it
       vermin # claude-pool's scripts/check.sh lints with it
       maple-mono.NF # the font everything renders in: soft and round, with icons
+      sketchybar-app-font # the bar's app glyphs, one per app, in the bar's own color
     ];
 
     # Commit messages, lazygit and anything else that asks for an editor open VS Code.
@@ -210,6 +214,10 @@ in
         # The folder, as it always was: see themedFolder.
         ".config/wezterm".source = themedFolder "home/.config/wezterm";
       }
+      // lib.optionalAttrs lilacMoon {
+        # The Lilac Moon bar's Lua (programs.sketchybar below runs it).
+        ".config/sketchybar".source = live "home/.config/sketchybar";
+      }
       // lib.optionalAttrs (wallpaper != null) {
         "Pictures/Wallpapers/fixed.png".source = config.lib.file.mkOutOfStoreSymlink (
           if lib.hasPrefix "~/" wallpaper then
@@ -218,6 +226,25 @@ in
             wallpaper
         );
       };
+  };
+
+  # The Lilac Moon bar: SketchyBar, configured in Lua (home/.config/sketchybar, linked live
+  # above), started at login and kept running. It's drawn over the menu bar, which macOS never
+  # hides (_HIHideMenuBar), so the menu bar is never seen. The app font's icon map sits beside
+  # its config, where items/front_app.lua finds it. Lilac Moon accounts only: another theme
+  # keeps macOS's own menu bar and Dock.
+  programs.sketchybar = {
+    enable = lilacMoon;
+    configType = "lua";
+    sbarLuaPackage = pkgs.sbarlua;
+    extraPackages = [
+      pkgs.jq
+      pkgs.blueutil # the headphones pill and Controls' Bluetooth
+      pkgs.switchaudio-osx # Controls' sound outputs
+    ];
+  };
+  xdg.configFile."sketchybar-app-font/icon_map.lua" = lib.mkIf lilacMoon {
+    source = "${pkgs.sketchybar-app-font}/lib/sketchybar-app-font/icon_map.lua";
   };
 
   # The shared browsers' launcher apps, rebuilt when their icons change. On every switch,
@@ -653,7 +680,10 @@ in
         AppleInterfaceStyle = "Dark";
         KeyRepeat = 2; # fast key repeat
         InitialKeyRepeat = 15; # short delay before repeat
-        _HIHideMenuBar = true; # auto-hide the menu bar
+        # On Lilac Moon the menu bar never hides, so it never slides down over the Lilac Moon
+        # bar, which is drawn above it and covers it whole, taking every click
+        # (home/.config/sketchybar). Another theme has no bar and auto-hides it.
+        _HIHideMenuBar = !lilacMoon;
         AppleShowAllExtensions = true;
         # The alert sound: "Lilac", herdr's agent-needs-me chime (home/.config/herdr/sounds).
         "com.apple.sound.beep.sound" = "${config.home.homeDirectory}/Library/Sounds/Lilac.aiff";
@@ -680,7 +710,11 @@ in
         wvous-bl-corner = 1;
         wvous-br-corner = 1;
         showAppExposeGestureEnabled = true;
-      };
+      }
+      # On Lilac Moon it never slides out: the bar, AltTab, ⌘Tab, the app hotkeys and Spotlight
+      # do its jobs, and ⌥⌘D turns auto-hide off to bring it back. Another theme keeps macOS's
+      # own delay.
+      // lib.optionalAttrs lilacMoon { autohide-delay = 1000.0; };
       # List view everywhere (search results too), the path bar and the preview pane, no
       # desktop icons, View, Use Groups (⌃⌘0) by Date Added, and the Trash emptied of what
       # has been in it for 30 days.
@@ -741,6 +775,9 @@ in
         # The window under the pointer is the one ⌘Tab switches to on release.
         mouseHoverEnabled = "true";
       };
+      # Noah's Pool's menu bar item, shown unless this account's settings say otherwise
+      # (poolStatusItem above); read live (claude-pool docs/menubar.md).
+      "com.claude-pool.menubar".ShowStatusItem = poolStatusItem;
       # Hammerspoon runs with no Dock or menu bar icon (its Time Machine item is its own).
       "org.hammerspoon.Hammerspoon" = {
         MJShowDockIconKey = false;

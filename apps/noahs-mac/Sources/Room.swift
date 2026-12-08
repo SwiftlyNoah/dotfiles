@@ -211,11 +211,19 @@ enum Room {
     return d.addingTimeInterval(12 * 3600)
   }
 
-  /// "07:30" as "7:30 am"; nil for anything that isn't "HH:MM".
-  static func clockWords(_ hhmm: String) -> String? {
+  /// "07:30" as minutes after midnight (450); nil for anything that isn't "HH:MM".
+  static func minutes(_ hhmm: String) -> Int? {
     let parts = hhmm.split(separator: ":")
     guard hhmm.count == 5, parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), (0..<24).contains(h), (0..<60).contains(m)
     else { return nil }
+    return h * 60 + m
+  }
+
+  /// "07:30" as "7:30 am", the one way the menu writes a time (noah-os's own lines write it so
+  /// too); nil for anything that isn't "HH:MM".
+  static func clockWords(_ hhmm: String) -> String? {
+    guard let total = minutes(hhmm) else { return nil }
+    let h = total / 60, m = total % 60
     return "\((h + 11) % 12 + 1):\(String(format: "%02d", m)) \(h < 12 ? "am" : "pm")"
   }
 
@@ -293,8 +301,8 @@ enum RoomFailure: Equatable, Sendable {
 
   var sentence: String {
     switch self {
-    case .status: "noah room status failed, trying again"
-    case .watch: "noah room watch failed, trying again"
+    case .status: "Couldn't read the room, trying again"
+    case .watch: "Lost the room's live updates, trying again"
     }
   }
 }
@@ -398,7 +406,11 @@ struct RoomMenu: Equatable, Sendable {
       }
     }
     entries.append(.submenu("More scenes", more))
-    entries.append(.item(.init(title: "Room off", action: .roomOff, enabled: live, checked: current == "away")))
+    // Room off is only the away scene, and the clock's automations carry on; Leaving is away mode
+    // too, held until I'm back. Each is checked only for its own.
+    let away = room?.mode?.current == "away"
+    entries.append(.item(.init(title: "Room off", subtitle: "Automations stay on", action: .roomOff, enabled: live,
+                               checked: current == "away" && !away)))
     // The keyboard's backlight: its modes and a few brightness steps, or a line when it's unplugged.
     // Nothing at all until it is set up, or from an older room service.
     if let keyboard = room?.keyboard, let entry = keyboardEntry(keyboard, enabled: live) {
@@ -406,12 +418,12 @@ struct RoomMenu: Equatable, Sendable {
     }
 
     entries.append(.separator)
-    entries.append(.item(.init(title: "Leaving", subtitle: "Away now", action: .leaving, enabled: live)))
+    entries.append(.item(.init(title: "Leaving", subtitle: "Away until I'm back", action: .leaving, enabled: live, checked: away)))
     entries.append(.item(.init(title: "Going to bed", subtitle: "Lights out now", action: .bed, enabled: live)))
     if room?.paused != nil {
       entries.append(.item(.init(title: "Resume automations", action: .resume, enabled: live)))
     } else {
-      entries.append(.item(.init(title: "Pause automations for 1 h", action: .pause, enabled: live)))
+      entries.append(.item(.init(title: "Pause automations for an hour", action: .pause, enabled: live)))
     }
     // The wake-up lights, checked while on: a click turns them off for every morning (until clicked
     // again), or back on. Only from a room service that has the setting.
@@ -429,7 +441,7 @@ struct RoomMenu: Equatable, Sendable {
     if let room, let next = nextLine(room, now: now, zone: zone) {
       entries.append(.info(next))
     }
-    entries.append(.item(.init(title: "Open Room page…", action: .openPage, enabled: pageAvailable)))
+    entries.append(.item(.init(title: "Open room page", action: .openPage, enabled: pageAvailable)))
 
     return RoomMenu(header: header(room), entries: entries)
   }
@@ -475,26 +487,27 @@ struct RoomMenu: Equatable, Sendable {
 
   /// "Off until Mon Nov 30" (back on that morning), or "Off every morning" until turned back on.
   static func wakeOffWords(_ wake: RoomNow.WakeLights) -> String {
-    guard let until = wake.until, let day = Room.day(until) else { return "Off every morning" }
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "en_US_POSIX")
-    f.timeZone = TimeZone(identifier: "UTC")
-    f.dateFormat = "EEE MMM d"
-    return "Off until \(f.string(from: day))"
+    guard let day = wake.until.flatMap(Room.shortDay) else { return "Off every morning" }
+    return "Off until \(day)"
   }
 
-  /// The times the wake-up time submenus offer: every 15 minutes from 6:00 through noon.
-  static let wakeTimes: [String] = stride(from: 6 * 60, through: 12 * 60, by: 15).map {
-    String(format: "%02d:%02d", $0 / 60, $0 % 60)
+  /// The times a wake-up time list offers: every quarter hour for an hour either side of
+  /// `center` ("HH:MM", 8:00 when there is none) rounded to the nearest quarter hour, kept inside
+  /// the day. Nine rows fit the bar's popup on the screen; a time further off is two picks away.
+  static func wakeTimes(around center: String?) -> [String] {
+    let middle = ((center.flatMap(Room.minutes) ?? 8 * 60) + 7) / 15 * 15
+    let start = min(max(middle - 60, 0), 24 * 60 - 15 - 120)
+    return stride(from: start, through: start + 120, by: 15).map { String(format: "%02d:%02d", $0 / 60, $0 % 60) }
   }
 
   /// "Wake-up time" with the next morning's time and its source under it, and inside: Use sleep
-  /// schedule, then Every morning and Tomorrow only, each a list of times with the one set checked.
+  /// schedule, then Every morning and Tomorrow only, each a short list of times around the one
+  /// set (else the next wake time), that one checked.
   static func wakeTimeMenu(_ wake: RoomNow.WakeTime, enabled: Bool) -> RoomEntry {
     func times(_ checked: String?, tomorrow: Bool) -> [RoomEntry] {
-      // A time set elsewhere (noah room wake at 5:45) is in the list too, checked.
-      var list = wakeTimes
-      if let checked, Room.clockWords(checked) != nil, !list.contains(checked) { list = (list + [checked]).sorted() }
+      var list = wakeTimes(around: checked ?? wake.at)
+      // A time the list can't reach (11:50 pm) is in it anyway, checked.
+      if let checked, Room.minutes(checked) != nil, !list.contains(checked) { list = (list + [checked]).sorted() }
       return list.map { at in
         .item(.init(title: Room.clockWords(at) ?? at, action: .wakeTime(at, tomorrow: tomorrow), enabled: enabled, checked: at == checked))
       }

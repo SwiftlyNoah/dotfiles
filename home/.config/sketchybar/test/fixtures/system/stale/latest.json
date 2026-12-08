@@ -1,0 +1,20 @@
+{
+  "t": "2026-02-10T13:00:00-05:00",
+  "power_w": { "all": 41.5, "sys": 96.2, "cpu": 38.0, "gpu": 3.1, "ane": 0.0 },
+  "cpu_pct": 42.4,
+  "ecpu_pct": 55.0,
+  "pcpu_pct": 38.6,
+  "gpu_pct": 12.0,
+  "gpu_mhz": 444,
+  "mem": { "pressure_pct": 31, "pressure_level": 0, "used_gb": 70.2, "total_gb": 128.0, "swap_gb": 0 },
+  "temp_c": { "cpu": 58.2, "gpu": 49.9 },
+  "fans_rpm": [1200, 1201],
+  "users": {
+    "wren": { "cpu_pct": 30.1, "mem_gb": 40.2 },
+    "juniper": { "cpu_pct": 9.8, "mem_gb": 12.5 }
+  },
+  "top": [
+    { "name": "tidecalc", "user": "wren", "cpu_pct": 22.0 },
+    { "name": "kiteview", "user": "juniper", "cpu_pct": 8.1 }
+  ]
+}

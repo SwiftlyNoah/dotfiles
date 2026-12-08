@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""studio-stats: the Mac Studio's live load, at a glance or as JSON.
+
+  studio-stats              power, CPU, GPU, memory pressure, temperatures, who is using it
+  studio-stats --json       the newest reading as JSON (the format apps/studio-sensors writes)
+  studio-stats --day [DATE] the day's peaks and averages (today by default; DATE is YYYY-MM-DD)
+  studio-stats --watch      redraw every 10 seconds
+
+On the Studio it reads /Users/Shared/studio-sensors. On any other Mac it asks the Studio over
+ssh: the host in $STUDIO_HOST, else `roomHost` from this Mac's local config, else
+`noahs-mac-studio`. From a Mac without these dotfiles the same works by hand:
+
+  ssh <you>@noahs-mac-studio cat /Users/Shared/studio-sensors/latest.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+DIR = Path(os.environ.get("STUDIO_SENSORS_DIR", "/Users/Shared/studio-sensors"))
+STALE_S = 60
+
+
+def studio_host() -> str:
+    if os.environ.get("STUDIO_HOST"):
+        return os.environ["STUDIO_HOST"]
+    try:
+        cfg = json.loads((Path.home() / ".dotfiles/local/config.json").read_text())
+        if cfg.get("roomHost"):
+            return cfg["roomHost"]
+    except (OSError, ValueError):
+        pass
+    return "noahs-mac-studio"
+
+
+def read(name: str) -> str:
+    if DIR.is_dir():
+        return (DIR / name).read_text()
+    out = subprocess.run(
+        ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", studio_host(),
+         "cat " + shlex.quote(str(DIR / name))],
+        capture_output=True, text=True, timeout=20,
+    )
+    if out.returncode != 0:
+        sys.exit(f"studio-stats: could not read {name} from {studio_host()}: "
+                 f"{out.stderr.strip() or 'ssh failed'}")
+    return out.stdout
+
+
+def bar(pct: float, width: int = 12) -> str:
+    n = max(0, min(width, round((pct or 0) / 100 * width)))
+    return "█" * n + "░" * (width - n)
+
+
+def show(rec: dict) -> str:
+    t = dt.datetime.fromisoformat(rec["t"])
+    age = (dt.datetime.now(t.tzinfo) - t).total_seconds()
+    m, p, tc = rec["mem"], rec["power_w"], rec["temp_c"]
+    free = (m["total_gb"] or 0) * (100 - (m["pressure_pct"] or 0)) / 100
+    level = {0: "normal", 1: "warn", 2: "critical"}.get(m["pressure_level"], "?")
+    lines = [
+        f"Mac Studio  {t:%a %H:%M:%S}" + (f"  (stale: {int(age)} s old)" if age > STALE_S else ""),
+        f"  power    {p['all']:>5.1f} W chip, {p['sys']:.0f} W whole Mac",
+        f"  cpu      {bar(rec['cpu_pct'])} {rec['cpu_pct']:>5.1f}%   (P {rec['pcpu_pct']:.0f}%, E {rec['ecpu_pct']:.0f}%)",
+        f"  gpu      {bar(rec['gpu_pct'])} {rec['gpu_pct']:>5.1f}%",
+        f"  memory   {bar(m['pressure_pct'])} {m['pressure_pct']:>4}% pressure ({level}), "
+        f"about {free:.0f} of {m['total_gb']:.0f} GB free to use, swap {m['swap_gb']:.1f} GB",
+        f"  temp     cpu {tc['cpu']:.0f}°C, gpu {tc['gpu']:.0f}°C, fans "
+        + ", ".join(str(r) for r in rec["fans_rpm"]) + " rpm",
+        "  who      " + "   ".join(
+            f"{u} {v['cpu_pct']:.0f}% cpu {v['mem_gb']:.0f} GB"
+            for u, v in sorted(rec["users"].items(), key=lambda kv: -kv[1]["cpu_pct"])),
+        "  busiest  " + ", ".join(f"{x['name']} ({x['user']}, {x['cpu_pct']:.0f}%)" for x in rec["top"]),
+    ]
+    return "\n".join(lines)
+
+
+def day(date: str) -> str:
+    try:
+        text = read(f"{date}.jsonl")
+    except FileNotFoundError:
+        return f"No readings for {date}."
+    rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+    if not rows:
+        return f"No readings for {date}."
+
+    def stat(f):
+        vals = [f(r) for r in rows if f(r) is not None]
+        return max(vals), sum(vals) / len(vals)
+
+    out = [f"Mac Studio, {date}: {len(rows)} readings, {rows[0]['t'][11:16]} to {rows[-1]['t'][11:16]}"]
+    for label, f, unit in (
+        ("power (chip)", lambda r: r["power_w"]["all"], " W"),
+        ("cpu", lambda r: r["cpu_pct"], "%"),
+        ("gpu", lambda r: r["gpu_pct"], "%"),
+        ("memory pressure", lambda r: r["mem"]["pressure_pct"], "%"),
+        ("swap", lambda r: r["mem"]["swap_gb"], " GB"),
+        ("cpu temp", lambda r: r["temp_c"]["cpu"], "°C"),
+    ):
+        peak, avg = stat(f)
+        out.append(f"  {label:<16} peak {peak:6.1f}{unit}   average {avg:6.1f}{unit}")
+    warn = sum(1 for r in rows if (r["mem"]["pressure_level"] or 0) >= 1)
+    out.append(f"  memory pressure above normal in {warn} of {len(rows)} readings")
+    return "\n".join(out)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="The Mac Studio's live load.")
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--json", action="store_true", help="print the newest reading as JSON")
+    g.add_argument("--day", nargs="?", const="today", metavar="DATE", help="a day's peaks and averages")
+    g.add_argument("--watch", action="store_true", help="redraw every 10 seconds")
+    a = ap.parse_args()
+    if a.day:
+        date = dt.date.today().isoformat() if a.day == "today" else a.day
+        try:
+            dt.date.fromisoformat(date)
+        except ValueError:
+            sys.exit("studio-stats: --day takes a date as YYYY-MM-DD")
+        print(day(date))
+    elif a.json:
+        sys.stdout.write(read("latest.json"))
+    elif a.watch:
+        try:
+            while True:
+                text = show(json.loads(read("latest.json")))
+                sys.stdout.write("\033[H\033[2J" + text + "\n")
+                sys.stdout.flush()
+                time.sleep(10)
+        except KeyboardInterrupt:
+            pass
+    else:
+        print(show(json.loads(read("latest.json"))))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except FileNotFoundError as e:
+        sys.exit(f"studio-stats: no sensor log yet ({e.filename}); is the studio-sensors job running?")
