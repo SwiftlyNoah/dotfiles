@@ -25,6 +25,7 @@
   "menuBarApp": true,
   "studioSensors": null,
   "poolStatusItem": true,
+  "herdrLoginSession": true,
   "fanControl": false,
   "sharedAccounts": [],
   "sshOwnKeys": [],

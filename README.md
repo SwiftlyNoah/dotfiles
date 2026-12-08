@@ -248,7 +248,9 @@ fine way to start.
   `cc` starts pool sessions in (`claudePermissionMode`, such as `"auto"`; `null` skips every
   prompt, `-d`), whether to run Noah's Mac, the menu bar app (`menuBarApp`; its room and portal
   are mine), whether Noah's Pool shows its own menu bar item (`poolStatusItem`; `false` leaves
-  it to the bar's pool pill), the dates `mac-update` leaves
+  it to the bar's pool pill), whether herdr's server lives in the login session
+  (`herdrLoginSession`, [Security](#security); `false` for an account nobody logs in to at the screen, where
+  herdr starts its server on demand, over SSH too), the dates `mac-update` leaves
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), the repos `repo-push` keeps pushed (`repoPush`: the
@@ -612,9 +614,10 @@ PASS  Disk space: 75% used
 PASS  Touch ID for sudo: on
 PASS  Commit signing: commit.gpgsign=true, key present
 PASS  Chrome extensions: profile installed
+PASS  herdr server: pid 4242, in the login session, run by the herdr-server login agent
 PASS  Notifications: terminal-notifier may alert (banners)
 
-mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 10/10 pass
+mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 11/11 pass
 ```
 
 The last line is made to be pasted as evidence. It runs every night, and stays quiet unless
@@ -642,6 +645,16 @@ of that:
   hooks and Git LFS keep working.
 - **Agents get shared browsers** with their own Chrome profiles, never my personal one
   (more below).
+- **herdr's server runs in my login session.** Every pane inherits its server's session, and
+  a server herdr starts over SSH (the MacBook's herdr attaching first after a restart) leaves
+  them all without the login keychain, gh or Touch ID for sudo. So the `herdr-server` login
+  agent starts it at login: a crash starts it again, and `herdr server stop` stops it for good.
+  SSH never starts one: before the MacBook's herdr attaches, or plain `herdr` runs,
+  `herdr-server ensure` starts the agent's server, and with nobody logged in at the screen it
+  refuses and says so. If a server runs outside the login session anyway, mac-check fails and
+  each of its panes' prompts says `herdr outside the login session`. A rebuild never restarts
+  it: a change to the agent applies at the next login. A logout stops it, saving the layout,
+  and the next login brings it back.
 
 ## Claude Code
 
@@ -795,6 +808,10 @@ Fork it, then:
 - **`nix` or `claude` not found right after bootstrap**: open a new terminal.
 - **herdr says the Claude integration is outdated** (`herdr integration status`): run
   `herdr integration install claude`.
+- **Inside herdr, gh's token reads as invalid, the keychain says "User interaction is not
+  allowed", or sudo skips Touch ID**: its server runs outside the login session (mac-check's
+  herdr server line says so). Run `herdr server stop` (it ends every pane; herdr brings the
+  layout back), then `herdr` in a new WezTerm window, which starts the login agent's server.
 - **Mac App Store apps**: not managed here. Homebrew's `mas` support kept breaking rebuilds,
   so I install those by hand.
 
@@ -820,8 +837,10 @@ home/
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
   bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, github-setup, claude-setup,
                           mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
-                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, once, repo-push
+                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, herdr-server,
+                          once, repo-push
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
+  lib/herdr-session.zsh   whether the herdr server runs in the login session
   lib/local-config.zsh    reads your own settings
   lib/job-health.zsh      each scheduled job's last result, in ~/.local/state/job-health
   lib/workspace-author.zsh commits as the person a shared account's workspace names
