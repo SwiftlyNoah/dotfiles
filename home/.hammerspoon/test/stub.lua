@@ -82,6 +82,7 @@ function S.load(opts)
     t.line = line()
     W.timers[#W.timers + 1] = t
     function t:start(seconds)
+      self.starts = (self.starts or 0) + 1
       schedule(self, seconds or self.every or self.delay)
       return self
     end
@@ -446,15 +447,6 @@ function S.load(opts)
   }
   W.hs = hs
 
-  -- A camera or microphone, watched the way init.lua watches them.
-  function W.device(kind, uid)
-    local d = { uid = function() return uid end, kind = kind, started = 0 }
-    function d:setPropertyWatcherCallback(fn) self.fn = fn return self end
-    function d:startPropertyWatcher() self.started = self.started + 1 return self end
-    function d:watcherCallback(fn) self.fn = fn return self end
-    function d:watcherStart() self.started = self.started + 1 return self end
-    return d
-  end
   W.cameras, W.mics = opts.cameras or {}, opts.mics or {}
   W.windows = opts.windows or {}
 
@@ -478,6 +470,16 @@ function S.load(opts)
   assert(load(source, "@" .. S.init, "t", env))()
   W.settle()
   return W
+end
+
+-- A camera or microphone, with the watcher methods init.lua calls; `fn` is its callback.
+function S.device(kind, uid)
+  local d = { uid = function() return uid end, kind = kind, started = 0 }
+  function d:setPropertyWatcherCallback(fn) self.fn = fn return self end
+  function d:startPropertyWatcher() self.started = self.started + 1 return self end
+  function d:watcherCallback(fn) self.fn = fn return self end
+  function d:watcherStart() self.started = self.started + 1 return self end
+  return d
 end
 
 -- A Chrome: mine (personal), or a shared browser's (its id: "main" or another). Hidden unless
