@@ -143,6 +143,7 @@ in
       lazygit
       gitleaks # secret scanning, in every repo's pre-commit
       restic # encrypted backups (home/bin/mac-backup)
+      blueutil # Bluetooth power and pairing (home/bin/mac-fix); the bar has the same one
       nodejs_24 # Node: the newest LTS line, for every project
       # python3: the newest release. cryptography is for claude-pool's site tests (scripts/check.sh
       # fails when they skip without it).

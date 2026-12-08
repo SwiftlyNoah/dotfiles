@@ -330,7 +330,7 @@ bar_up() {
 
 bar() {
   local plist=$HOME/Library/LaunchAgents/$bar_job.plist by session
-  integer ago aqua try
+  integer ago aqua try up
   session=$(launchctl managername 2>/dev/null)
   [[ $session == Aqua ]] && aqua=1
   if recent; then
@@ -355,10 +355,10 @@ bar() {
     print -r -- "would wait up to 10 seconds for the bar to answer"
   else
     for try in {1..20}; do
-      bar_up && break
+      bar_up && { up=1; break; }
       pause 0.5
     done
-    if ! bar_up; then
+    if (( ! up )); then
       print -r -- "SketchyBar didn't come back within 10 seconds. Its errors are in ~/Library/Logs/sketchybar/sketchybar.err.log."
       note "SketchyBar didn't come back within 10 s"
       return 1
