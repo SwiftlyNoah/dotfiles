@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Checks this Mac against the device rules a security review sets for every laptop that
 # touches company data (FileVault, a screen lock within 5 minutes, automatic updates, a
-# firewall), plus backups, disk space, Touch ID for sudo, commit signing, and notifications.
+# firewall), plus backups, disk space, Touch ID for sudo, commit signing, the herdr server's
+# session, and notifications.
 #
 # Prints one line per check, then a summary line to paste as evidence. With --notify (the
 # nightly launchd job in home.nix) it also posts a notification when anything fails. Every
@@ -10,6 +11,7 @@ emulate -L zsh
 setopt no_unset pipe_fail
 export PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 source "${0:A:h:h}/lib/job-health.zsh"
+source "${0:A:h:h}/lib/herdr-session.zsh"
 job_health_start mac-check 1440 "$HOME/Library/Logs/mac-check.log" # nightly at 21:00 (home.nix)
 
 readonly MAX_LOCK_MINUTES=5
@@ -99,6 +101,13 @@ check "Commit signing" $signing_ok \
 chrome_ok=$(profiles list 2>/dev/null | grep -q "profileIdentifier: local.dotfiles.chrome-extensions$" && echo 1 || echo 0)
 check "Chrome extensions" $chrome_ok \
   "$( (( chrome_ok )) && echo "profile installed" || echo "profile not installed (open ~/.dotfiles/home/chrome/extensions.mobileconfig, then System Settings > General > Device Management)")"
+
+# herdr: every pane inherits its server's session, so a server started over SSH leaves them all
+# without the login keychain, gh or Touch ID (home/lib/herdr-session.zsh). Where herdr is installed.
+if whence herdr >/dev/null; then
+  herdr_server_state
+  check "herdr server" $(( ! $? )) $REPLY
+fi
 
 # Notifications: the jobs here alert through terminal-notifier, so when macOS mutes it, every
 # other FAIL goes unheard. Its -diagnose reads the permission without posting anything.
