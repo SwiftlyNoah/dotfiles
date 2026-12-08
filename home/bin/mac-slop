@@ -30,7 +30,9 @@
 # ~/coding:~/dev:~/github), MAC_SLOP_DOTFILES (~/.dotfiles), MAC_SLOP_REPORTS
 # (~/Documents/Claude/Mac), MAC_SLOP_STATE (~/.local/state/mac-slop), MAC_SLOP_HM_AGENTS
 # (home-manager's current launch agents) and MAC_SLOP_POOL_PRUNE (claude-pool's
-# prune-check-cache). For tests: MAC_SLOP_PATH (the PATH it runs with), MAC_SLOP_NOW (its clock,
+# prune-check-cache). A repo with no remote that mac-backup keeps off this Mac (in a folder
+# local/config.json's backup sources or bundles name, while mac-backup's last run passed in job
+# health) is not reported. For tests: MAC_SLOP_PATH (the PATH it runs with), MAC_SLOP_NOW (its clock,
 # epoch seconds) and MAC_SLOP_CAP_MB (one cap for every cache).
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
@@ -341,6 +343,9 @@ check_logs() {
     if (( kb > LOG_BIG_MB * 1024 && ${+rotated[$f]} )); then
       finding logs noah $kb "A job log over $LOG_BIG_MB MB, though mac-tidy rotates it" $f \
         "mac-tidy gzips this log every hour once it passes 10 MB, so that is failing: read mac-tidy's job health and the end of ~/Library/Logs/mac-tidy.log."
+    elif (( kb > LOG_BIG_MB * 1024 )) && [[ $f == $HOME/.config/gcloud/logs/* ]]; then
+      finding logs noah $kb "A gcloud command's log over $LOG_BIG_MB MB" $f \
+        "gcloud writes one log per command and deletes it after 30 days (core/max_log_days): delete it now to free the space sooner."
     elif (( kb > LOG_BIG_MB * 1024 )); then
       finding logs noah $kb "A log over $LOG_BIG_MB MB" $f \
         "Read its last lines (a log this size usually repeats one error), fix what writes it, then empty the file."
@@ -382,10 +387,36 @@ check_git() {
   for g in $HOME/me/.git(N/) $HOME/me/*/.git(N/) $HOME/me/*/*/.git(N/); do
     [[ -n $(git -C ${g:h} remote 2>/dev/null) ]] || no_remote+=(${g:h})
   done
+  # A repo mac-backup keeps off this Mac needs no remote.
+  local root
+  local -a only_here
+  backup_roots
+  for g in $no_remote; do
+    for root in $reply; [[ ${g:A} == $root(/*|) ]] && continue 2
+    only_here+=($g)
+  done
   grouped "repo with no remote" "repos with no remote" \
-    "Push it to a private remote, or make sure an off-disk backup holds it." $no_remote
+    "Push it to a private remote, or add its folder to backup.bundles in local/config.json, so mac-backup keeps it off this Mac." $only_here
   grouped "repo with uncommitted changes untouched for $GIT_IDLE_DAYS days" "repos with uncommitted changes untouched for $GIT_IDLE_DAYS days" \
     "Commit, stash or discard them: abandoned work is easy to lose." $dirty
+}
+
+# The folders mac-backup keeps off this Mac, in $reply: the sources (whole folders) and bundles
+# (each repo with no remote in them, as a git bundle) local/config.json names. None unless
+# mac-backup's last run passed in job health no longer ago than its readers allow (twice its
+# cadence, plus 30 minutes), so a backup that stopped or fails covers nothing.
+backup_roots() {
+  local health=${JOB_HEALTH_DIR:-$HOME/.local/state/job-health}/mac-backup.json every p
+  local config=${DOTFILES_LOCAL_CONFIG:-$dotfiles/local/config.json}
+  local -a t
+  reply=()
+  [[ -r $health && -r $config ]] || return
+  every=$(jq -r 'select(.ok == true) | .every_minutes' $health 2>/dev/null)
+  [[ $every == <-> ]] && zstat -A t +mtime -- $health 2>/dev/null && (( t[1] >= now - (2 * every + 30) * 60 )) || return
+  for p in ${(f)"$(jq -r '.backup // {} | ((.sources // [])[] | .path?), (.bundles // [])[] | strings' $config 2>/dev/null)"}; do
+    p=${p/#\~/$HOME}
+    [[ $p == /* ]] && reply+=(${p:A})
+  done
 }
 
 # One finding per folder for repos that share one, so a folder of old projects reads as one line.
@@ -567,7 +598,7 @@ check_caches() {
     cocoapods $HOME/Library/Caches/CocoaPods swiftpm $HOME/Library/Caches/org.swift.swiftpm \
     homebrew $HOME/Library/Caches/Homebrew claude-pool-check $HOME/.cache/claude-pool-check; do
     [[ -d $dir ]] || continue
-    kb_of $dir
+    if [[ $name == uv ]]; then uv_kb $dir; else kb_of $dir; fi
     kb=$REPLY cap=$(( ${MAC_SLOP_CAP_MB:-$cap_mb[$name]} * 1024 ))
     (( kb > cap )) || continue
     human $cap
@@ -577,6 +608,21 @@ check_caches() {
       finding caches noah $kb "$label[$name] are over their $REPLY cap" $dir $advice[$name]
     fi
   done
+}
+
+# uv's cache on disk, in $REPLY. uv clones what it installs in an environment from its archive
+# (copy on write, its default link mode on macOS), so du would count each environment's packages
+# a second time: unless UV_LINK_MODE or ~/.config/uv/uv.toml picks another mode, environments
+# count only by the __pycache__ folders Python writes in them.
+uv_kb() { # cache folder
+  local mode=${UV_LINK_MODE:-}
+  [[ -n $mode ]] || mode=$(sed -n 's/^[[:space:]]*link-mode[[:space:]]*=[[:space:]]*"\([a-z]*\)".*/\1/p' $HOME/.config/uv/uv.toml 2>/dev/null)
+  [[ ${mode:-clone} == clone ]] || { kb_of $1; return; }
+  local -a parts=($1/*(DN))
+  parts=(${parts:#$1/environments-v2})
+  REPLY=$({ (( $#parts )) && du -sk -- $parts; find $1/environments-v2 -type d -name __pycache__ -prune -exec du -sk {} +; } 2>/dev/null |
+    awk '{ s += $1 } END { print s + 0 }')
+  [[ $REPLY == <-> ]] || REPLY=0
 }
 
 # Claude Code: temp folders of jobs that finished over 30 days ago, and versions beyond the newest two.
@@ -604,8 +650,12 @@ check_claude() {
   done
   [[ -L $link ]] && current=${link:A}
   local -a versions=($HOME/.local/share/claude/versions/*(Nn))
+  local -a links
   for v in ${versions[1,-$(( KEEP_CLAUDE_VERSIONS + 1 ))]}; do
     [[ ${v:A} == ${current:-} ]] && continue
+    # A version with another link (Claude Code's own ClaudeCode.app links the one it runs) is in
+    # use, and deleting it would free nothing.
+    [[ -f $v ]] && zstat -A links +nlink -- $v 2>/dev/null && (( links[1] > 1 )) && continue
     kb_of $v
     kb=$REPLY
     if guard $v; then
@@ -935,7 +985,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
       for note_ in $notes; { shown $note_; print -r -- "<li>$REPLY</li>"; }
       print -r -- '</ul></div></section>'
     fi
-    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm and every ~/coding/.swarm* beside it, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names, and it does nothing at all (no file or folder, no branch, no cleaning tool) when it cannot read what is open (lsof) or what launch agents name (plutil and jq). Sizes are on disk; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
+    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm and every ~/coding/.swarm* beside it, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names, and it does nothing at all (no file or folder, no branch, no cleaning tool) when it cannot read what is open (lsof) or what launch agents name (plutil and jq). Sizes are on disk, and uv&#39;s environments count only by their __pycache__ folders, since uv clones the rest from its archive; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
     print -r -- '</main>
 </body>
 </html>'

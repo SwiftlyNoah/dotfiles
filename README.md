@@ -369,7 +369,7 @@ writes to an external disk does the same, once its script is on the app's list.
 `mac-tidy` removes a fixed list. A weekly job, `mac-slop`, looks wider and changes nothing:
 launch agents that can't run, that nothing declares or that keep crashing; logs over 50 MB or
 growing fast; worktrees and branches merged into main, old stashes, uncommitted work left alone
-and repos with no remote; `node_modules`, Pods and virtual environments in idle projects;
+and repos with no remote that `mac-backup` doesn't keep off this Mac; `node_modules`, Pods and virtual environments in idle projects;
 caches over their cap; old Claude Code versions and job temp folders; old DerivedData and
 unavailable simulators; an old Trash and Downloads; and Homebrew packages, npm globals and apps
 the dotfiles don't declare. Each finding gets a size and a one line recommendation in one HTML
