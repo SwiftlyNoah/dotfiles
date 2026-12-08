@@ -26,9 +26,10 @@
 # it, so a broken hold never goes quiet. Dot files in the folder (temp files) are passed over.
 #
 # The daily launchd job in home.nix runs hold check, which leaves its result in job health
-# (home/lib/job-health.zsh, label hold), failing while a hold is past due or unreadable. add,
-# done and extend write that result again, so an alert clears as soon as its hold is done or
-# extended. HOLD_NOW (epoch seconds) sets the clock, for tests.
+# (home/lib/job-health.zsh, label hold), failing while a hold is past due or unreadable, with
+# the names and the days they were due; why and undo stay in the files. add, done and extend
+# write that result again, so an alert clears as soon as its hold is done or extended.
+# HOLD_NOW (epoch seconds) sets the clock, for tests.
 emulate -L zsh
 setopt no_unset pipe_fail
 zmodload -F zsh/datetime b:strftime p:EPOCHSECONDS
