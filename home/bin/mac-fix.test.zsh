@@ -163,10 +163,10 @@ fresh; run audio --dry-run --sudo
 [[ $out == "$dry${nl}would run: sudo killall coreaudiod${nl}"* ]]
 expect "audio --dry-run --sudo shows sudo: the flags go in any order"
 fresh; run bluetooth --dry-run
-[[ $out == "$dry${nl}would run: blueutil --power 0${nl}would run, while Bluetooth reads as off: blueutil --power 1${nl}"* && -z $(calls) ]]
+[[ $out == "$dry${nl}would run: blueutil --power 0${nl}would run, while Bluetooth reads as off: blueutil --power 1" && -z $(calls) ]]
 expect "bluetooth --dry-run shows the power cycle and asks Bluetooth nothing"
 fresh; run bluetooth --sudo --dry-run
-[[ $out == "$dry${nl}would run: sudo killall bluetoothd${nl}would run, while Bluetooth reads as off: blueutil --power 1${nl}"* ]]
+[[ $out == "$dry${nl}would run: sudo killall bluetoothd${nl}would run, while Bluetooth reads as off: blueutil --power 1" ]]
 expect "bluetooth --sudo --dry-run shows the daemon restart in place of the power cycle"
 fresh; run bluetooth pair Test Mouse --dry-run
 [[ $out == *"would look for \"Test Mouse\" in: blueutil --paired --format json"*"blueutil --connect"*"blueutil --inquiry 10"*"blueutil --pair <address>"* && -z $(calls) ]]

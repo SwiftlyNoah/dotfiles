@@ -163,6 +163,7 @@ bluetooth() {
     pause 2
   fi
   power_on || return 1
+  (( dry )) && return
   print -r -- "Bluetooth is on. Devices reconnect within a few seconds."
   (( sudo )) && return
   print -r -- "If one doesn't: mac-fix bluetooth pair <name>. If none do, restart the Bluetooth daemon: mac-fix bluetooth --sudo"
