@@ -150,7 +150,7 @@ bluetooth() {
     *) print -u2 -r -- "usage: mac-fix bluetooth [pair <name>]"; return 2 ;;
   esac
   if ! need blueutil "It comes with the dotfiles (home.nix); ~/.dotfiles/rebuild.sh installs it."; then
-    # The daemon's restart works without it.
+    # The daemon's restart works without it. Without --sudo nothing ran, so the fix fails.
     root killall bluetoothd || return 1
     (( sudo ))
     return
@@ -352,7 +352,7 @@ bar() {
     return 1
   fi
   if (( dry )); then
-    print -r -- "would wait up to 10 seconds for the bar to answer"
+    print -r -- "would wait up to 10 seconds for the bar to come back"
   else
     for try in {1..20}; do
       bar_up && { up=1; break; }
@@ -373,7 +373,7 @@ bar() {
   if state org.nix-community.home.noahs-mac && [[ $REPLY != running ]]; then
     act 20 launchctl kickstart $domain/org.nix-community.home.noahs-mac
   fi
-  hammerspoon $aqua $session
+  hammerspoon $aqua "$session"
 }
 
 # Hammerspoon keeps windows below the band and tells the bar what it can't see itself (privacy,

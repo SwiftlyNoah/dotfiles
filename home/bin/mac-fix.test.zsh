@@ -32,7 +32,7 @@ stub() { # name, body: a zsh script that first records its arguments
 stub launchctl '
 jobs=$STUB_STATE/jobs
 case $1 in
-  managername) print -r -- ${STUB_SESSION:-Aqua} ;;
+  managername) [[ -n ${STUB_SESSION-Aqua} ]] || exit 1; print -r -- ${STUB_SESSION-Aqua} ;;
   print)
     [[ -f $jobs/${2:t} ]] || { print -u2 -r -- "Could not find service \"${2:t}\""; exit 113; }
     print -rl -- "$2 = {" $'\''\tactive count = 1'\'' $'\''\tstate = '\''"$(<$jobs/${2:t})" \
@@ -172,7 +172,7 @@ fresh; run bluetooth pair Test Mouse --dry-run
 [[ $out == *"would look for \"Test Mouse\" in: blueutil --paired --format json"*"blueutil --connect"*"blueutil --inquiry 10"*"blueutil --pair <address>"* && -z $(calls) ]]
 expect "bluetooth pair --dry-run shows each step and asks Bluetooth nothing"
 fresh; run bar --dry-run
-[[ $out == "$dry${nl}would run: launchctl kickstart -k gui/$UID/$bar${nl}would wait up to 10 seconds for the bar to answer${nl}would run: hs -q -t 5 -c 'BarPrivacy.push(true)'" ]]
+[[ $out == "$dry${nl}would run: launchctl kickstart -k gui/$UID/$bar${nl}would wait up to 10 seconds for the bar to come back${nl}would run: hs -q -t 5 -c 'BarPrivacy.push(true)'" ]]
 expect "bar --dry-run shows the restart, the wait and the Hammerspoon nudge"
 [[ $(calls) == "launchctl managername${nl}launchctl print gui/$UID/$bar${nl}launchctl print gui/$UID/$mac${nl}pgrep -xq -U $UID Hammerspoon" ]]
 expect "bar --dry-run only reads launchd and pgrep"
@@ -355,6 +355,9 @@ expect "Background: Hammerspoon that isn't running is started through its login 
 fresh; rm $S/hs-running $S/jobs/$login; STUB_SESSION=Background run bar
 (( st == 0 )) && [[ $out == *"Open it on the Mac." && $(changes) != *open* ]]
 expect "Background: with no login job, it says to open Hammerspoon on the Mac"
+fresh; STUB_SESSION= run bar
+(( st == 0 )) && [[ $(changes) == "launchctl kickstart -k gui/$UID/$bar" && $out == *"launchd's unknown session"*"launchd's unknown session and can't reach it, so I left it alone." ]]
+expect "a session launchctl can't name counts as not the GUI's"
 fresh; STUB_SESSION=Background STUB_STARTS="spawn scheduled" run bar
 (( st == 1 )) && [[ $out == *"didn't come back within 10 seconds"* ]]
 expect "Background: a job that isn't running after 10 seconds fails"
