@@ -123,12 +123,8 @@ for f in $files; do
   lines+=($name$tab$seen[$name])
 done
 
-JOB_HEALTH_STEP="saving $cache"
-mkdir -p $state
-tmp=$(mktemp "$state/.seen.tsv.XXXXXX")
-print -rl -- $lines >$tmp
-mv -f $tmp $cache
-JOB_HEALTH_STEP=
+{ mkdir -p $state && tmp=$(mktemp "$state/.seen.tsv.XXXXXX") && print -rl -- $lines >$tmp && mv -f $tmp $cache } ||
+  job_health_fail "could not save $cache, so the next run reads these reports again"
 
 # One notification per app, its newest report a click away (an .ips opens in Console).
 typeset -A crashes newest

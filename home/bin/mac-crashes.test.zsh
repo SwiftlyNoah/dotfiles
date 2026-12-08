@@ -151,8 +151,8 @@ tool cli-2026-12-08-090000.ips
 run --notify
 check "the first run exits 0" test $rc -eq 0
 check "and posts nothing" test ! -e $STUB_LOG
-check "it remembers each report's kind and name" test "$(sort $seen)" = "cli-2026-12-08-090000.ips${tab}other${tab}cli
-DemosApp-2026-12-06-090000.ips${tab}app${tab}Demo's App
+check "it remembers each report's kind and name" test "$(LC_ALL=C sort $seen)" = "DemosApp-2026-12-06-090000.ips${tab}app${tab}Demo's App
+cli-2026-12-08-090000.ips${tab}other${tab}cli
 simdaemond-2026-12-08-090000.ips${tab}simulator${tab}simdaemond"
 private=($seen(N.f600) $MAC_CRASHES_STATE(N/f700))
 check "in a private file" test $#private -eq 2
@@ -173,7 +173,7 @@ run --notify
 url DemosApp-2026-12-08-100100.ips; demo=$REPLY
 url rawtool-2026-12-08-100200.ips; raw=$REPLY
 check "a run with new app crashes exits 0" test $rc -eq 0
-check "it posts one notification per app, opening its newest report" test "$(sort $STUB_LOG)" = \
+check "it posts one notification per app, opening its newest report" test "$(LC_ALL=C sort $STUB_LOG)" = \
 "-title|Demo's App quit unexpectedly|-message|It crashed 2 times. Click to see the newest report.|-open|$demo|-group|mac-crashes.Demo's App
 -title|rawtool quit unexpectedly|-message|Click to see its crash report.|-open|$raw|-group|mac-crashes.rawtool"
 health "job health names the apps of the last day" \
@@ -232,6 +232,12 @@ check "the rest stay" test "$(wc -l <$seen)" -eq 11
 MAC_CRASHES_PATH=$nojq run --notify
 check "without jq --notify exits 1" test $rc -eq 1
 health "and fails job health" '.ok == false and .summary == "jq isn'"'"'t on PATH, so no crash report was read"'
+
+# A state folder it can't write fails job health.
+: >$tmp/plain
+MAC_CRASHES_STATE=$tmp/plain/state run --notify
+health "seen.tsv that can't be saved fails job health" \
+  '.ok == false and .summary == "could not save '$tmp'/plain/state/seen.tsv, so the next run reads these reports again"'
 
 # No reports folder at all, and the default state folder in ~/.local/state.
 fresh
