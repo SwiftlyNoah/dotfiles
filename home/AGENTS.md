@@ -67,7 +67,7 @@ Anything meant for me goes in `~/Documents/Claude/<project>/` (for example
 
 ## Copying text for me
 
-When I ask you to copy text for me (to my clipboard, the MacBook or my iPhone), pipe it to `clip` with a quoted heredoc (`clip <<'EOF'`): it reaches both Macs, my iPhone takes it from the one I'm at, and each Mac it missed gets a line saying why.
+When I ask you to copy text for me (to my clipboard, the MacBook or my iPhone), give it to `clip` through a quoted heredoc (`clip <<'EOF'`): it copies to both Macs, my iPhone takes it from the one I'm at, and any Mac it misses gets a line saying why.
 
 ## Installing tools
 
