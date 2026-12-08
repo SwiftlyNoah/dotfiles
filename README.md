@@ -170,6 +170,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
 | `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
 | `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
+| `clip` | copy text (the arguments, or stdin) to the clipboard here and on my other Macs (`clip` in my settings) over ssh, so it is on whichever Mac I'm at and my iPhone takes it from there through Universal Clipboard; `--here` or `--mbp` for one Mac, and `clip --check` says which Macs it reaches without touching any clipboard |
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. `vpn connected` gives the same answer as an exit code (0 connected, 1 not, 3 can't tell) in about 15 ms, from one `ifconfig` instead of the Cisco command line, for the menu bar. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
@@ -264,7 +265,9 @@ fine way to start.
   leading `~` for home; it goes to `~/Pictures/Wallpapers/fixed.png`),
   and the ssh host whose noah-os the menu bar's Room section uses on a Mac without its own
   (`roomHost`, such as `studio`; `null` for none), and the tailnet machine whose portal it
-  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own), and
+  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own), the Macs
+  `clip` copies to (`clip`: each a `name`, which is its flag, such as `mbp`, its LocalHostName
+  `host` and its `ssh` host; empty for this Mac alone), and
   the account the sensor log runs as (`studioSensors`: `{ "user": "<account>" }`; `null` for
   no log), and whether the fan job runs (`fanControl`). In an
   account people share, `workspaceAuthors` names each person (`people`: their name, keyed by

@@ -65,6 +65,10 @@ Anything meant for me goes in `~/Documents/Claude/<project>/` (for example
 - Nothing there may be the only copy of anything that matters: I delete freely.
 - When you tell me about a file or folder, give its full path.
 
+## Copying text for me
+
+When I ask you to copy text for me (to my clipboard, the MacBook or my iPhone), pipe it to `clip` with a quoted heredoc (`clip <<'EOF'`): it reaches both Macs, my iPhone takes it from the one I'm at, and each Mac it missed gets a line saying why.
+
 ## Installing tools
 
 Homebrew on this Mac removes anything not declared in `~/.dotfiles/configuration.nix` on

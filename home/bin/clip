@@ -73,7 +73,8 @@ if [[ -z $config_problem ]]; then
   (( ! pipestatus[1] )) || { macs=() mac_host=() mac_ssh=() config_problem="could not read it"; }
 fi
 this=$(scutil --get LocalHostName 2>/dev/null) || this=${HOST%%.*}
-notes() { # what the config left out, after the targets' lines
+notes() { # what the config left out, after the targets' lines, when every Mac was asked for
+  (( $picked[(Ie)all] )) || return 0
   if [[ -n $config_problem ]]; then print -u2 -r -- "clip: only this Mac: clip in local/config.json: $config_problem"
   elif (( ! $#macs )); then print -u2 -r -- "clip: only this Mac: no other Macs in clip in local/config.json"
   fi
@@ -152,7 +153,7 @@ if (( check )); then
     last_line $REPLY "ssh ended with status $code"
     if (( code == 0 )); then print -r -- "clip: $who: ready (pbcopy is $REPLY there)"; worked+=1
     elif (( code == 124 )); then print -u2 -r -- "clip: $who: no answer in $limit s"
-    elif (( code == 255 )); then print -u2 -r -- "clip: $who: not reached: $REPLY"
+    elif (( code == 255 )); then print -u2 -r -- "clip: $who: ssh failed: $REPLY"
     else print -u2 -r -- "clip: $who: reached, but it has no pbcopy"
     fi
   done
