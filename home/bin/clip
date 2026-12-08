@@ -1,0 +1,205 @@
+#!/bin/zsh
+# Copies text to my clipboard on this Mac and on my other Macs, over ssh (Tailscale). My iPhone
+# gets it from the Mac I'm using, through Universal Clipboard.
+#
+#   clip [--here] [--<name>...] [--all] [--] [text...]
+#   clip --check [--here] [--<name>...] [--all]
+#
+# The text is the arguments, joined by spaces, or else stdin, which keeps it out of ps; a quoted
+# heredoc takes any text as it is (clip <<'EOF'). From stdin one final newline, the one a heredoc
+# adds, is dropped; every other byte is copied as given. Up to 1 MB.
+#
+# The Macs are `clip` in local/config.json: each a `name`, which is its flag (--mbp), its
+# LocalHostName (`host`, as in `backup`) and how ssh reaches it (`ssh`, a host or user@host):
+#
+#   "clip": [
+#     { "name": "studio", "host": "Noahs-Mac-Studio", "ssh": "studio" },
+#     { "name": "mbp", "host": "Noahs-MacBook-Pro-3", "ssh": "noahs-macbook" }
+#   ]
+#
+# --here is this Mac, --<name> that Mac (this one, when it is the Mac running clip), and --all
+# this Mac and every Mac in the list. Flags add up. With none, --all: I often talk to one Mac's
+# agents from the other, so the text goes to both, and the iPhone takes it from whichever I'm
+# at. Each Mac gets pbcopy with a UTF-8 locale, so text that is not ASCII arrives whole; the
+# other Macs need only pbcopy and Remote Login, not clip.
+#
+# Each target gets one line: copied, or why not. A Mac that does not answer in 20 seconds
+# (CLIP_TIMEOUT) is given up on. clip --check copies nothing: it says whether pbcopy is here and
+# whether each other Mac answers over ssh with pbcopy there, without touching any clipboard.
+# Exit 0 when at least one target worked, 1 when every one failed, 2 for a usage error, no text,
+# or text over 1 MB. pbcopy, ssh, scutil and jq come from PATH.
+emulate -L zsh
+setopt no_unset pipe_fail no_multibyte # no_multibyte: lengths count bytes
+zmodload zsh/system zsh/zselect
+source "${0:A:h:h}/lib/local-config.zsh"
+
+readonly max=$(( 1 << 20 )) limit=${CLIP_TIMEOUT:-20}
+readonly utf8=en_US.UTF-8 # pbcopy reads its input in the locale's encoding
+[[ $limit == <1-> ]] || { print -u2 -r -- "clip: CLIP_TIMEOUT is a whole number of seconds"; exit 2; }
+readonly ssh_opts=(-T -o BatchMode=yes -o ConnectTimeout=$(( limit < 5 ? limit : 5 ))
+  -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -o ClearAllForwardings=yes -o LogLevel=ERROR)
+
+usage() {
+  local flags=${(j:|:)${(@)macs/#/--}}
+  print -u2 -r -- "clip: ${1:+$1
+}usage: clip [--here|${flags:+$flags|}--all] [--] [text...]   (the text, or stdin)
+       clip --check [--here|${flags:+$flags|}--all]"
+  exit 2
+}
+
+# The Macs from local/config.json, in its order: macs (their names), with each one's
+# LocalHostName and ssh host. A config clip can't use leaves none and says why in config_problem.
+readonly SHAPE='
+  def name: type == "string" and test("^[a-z][a-z0-9-]*$");
+  def host: type == "string" and test("^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$");
+  def dest: type == "string" and test("^([A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$");
+  .clip | if . == null then empty
+  elif type != "array" then "it is not a list"
+  else first(
+    (.[] | objects | keys - ["name", "host", "ssh"] | .[] | "unknown key \(.)"),
+    if any(.[]; type != "object" or (.name | name | not) or (.host | host | not) or (.ssh | dest | not))
+      then "each Mac needs a name (lowercase letters, digits and -), its LocalHostName (host) and its ssh host (ssh)"
+    elif any(.[]; .name | IN("here", "all", "check", "help")) then "here, all, check and help are flags of clip itself"
+    elif (map(.name) | length != (unique | length)) then "two Macs have the same name"
+    else empty end)
+  end'
+typeset -a macs
+typeset -A mac_host mac_ssh
+config_problem=$(local_config $SHAPE 2>&1) || config_problem="could not read it: ${${config_problem%%$'\n'*}:-jq failed}"
+if [[ -z $config_problem ]]; then
+  local_config '.clip[]? | .name, .host, .ssh' | while IFS= read -r name && IFS= read -r host && IFS= read -r dest; do
+    macs+=($name) mac_host[$name]=$host mac_ssh[$name]=$dest
+  done
+  (( ! pipestatus[1] )) || { macs=() mac_host=() mac_ssh=() config_problem="could not read it"; }
+fi
+this=$(scutil --get LocalHostName 2>/dev/null) || this=${HOST%%.*}
+notes() { # what the config left out, after the targets' lines
+  if [[ -n $config_problem ]]; then print -u2 -r -- "clip: only this Mac: clip in local/config.json: $config_problem"
+  elif (( ! $#macs )); then print -u2 -r -- "clip: only this Mac: no other Macs in clip in local/config.json"
+  fi
+}
+
+# The arguments: the targets, --check, and the text.
+typeset -a picked words
+integer check=0
+while (( $# )); do
+  case $1 in
+    --) shift; words=("$@"); break ;;
+    --check) check=1 ;;
+    --here | --all) picked+=(${1#--}) ;;
+    -h | --help) usage ;;
+    --?*) (( ${+mac_host[${1#--}]} )) || usage "no Mac named ${1#--}${config_problem:+ (clip in local/config.json: $config_problem)}"
+      picked+=(${1#--}) ;;
+    -*) usage "unknown option $1" ;;
+    *) words=("$@"); break ;;
+  esac
+  shift
+done
+(( $#picked )) || picked=(all)
+
+# The targets, this Mac first: here (pbcopy on this Mac), then Macs by name (over ssh).
+typeset -a targets
+target() { # here or a name: added once, and the name of this Mac counts as here
+  local t=$1
+  [[ $t == here || ${(L)mac_host[$t]} != ${(L)this} ]] || t=here
+  (( $targets[(Ie)$t] )) || targets+=($t)
+}
+for t in $picked; do
+  if [[ $t == all ]]; then target here; for name in $macs; target $name
+  else target $t
+  fi
+done
+targets=(${(M)targets:#here} ${targets:#here})
+here_name=$this
+for name in $macs; [[ ${(L)mac_host[$name]} == ${(L)this} ]] && here_name=$name
+label() { [[ $1 == here ]] && REPLY="here ($here_name)" || REPLY="$1 ($mac_ssh[$1])"; }
+last_line() { local lines=(${(f)1}); REPLY=${lines[-1]:-$2}; } # output, else what to say
+
+# ssh to a Mac running a command there, with the text as its stdin when given. Its output
+# (stdout and stderr) in REPLY; status 124 when it did not end within $limit seconds.
+remote() { # name, remote command, [text]
+  local dest=$mac_ssh[$1] command=$2
+  REPLY=$(
+    typeset -F SECONDS=0
+    if (( ARGC > 2 )); then ssh $ssh_opts -- $dest $command < <(print -rn -- $3) 2>&1 &
+    else ssh $ssh_opts -- $dest $command </dev/null 2>&1 &
+    fi
+    integer pid=$! watchdog code
+    ( zselect -t $(( limit * 100 )); kill $pid ) >/dev/null 2>&1 &
+    watchdog=$!
+    wait $pid
+    code=$?
+    kill $watchdog 2>/dev/null
+    (( code == 0 || SECONDS < limit )) || code=124
+    exit $code
+  )
+}
+
+integer worked=0 code
+if (( check )); then
+  (( $#words == 0 )) || usage "--check copies nothing, so it takes no text"
+  for t in $targets; do
+    label $t
+    who=$REPLY
+    if [[ $t == here ]]; then
+      if (( $+commands[pbcopy] )); then print -r -- "clip: $who: ready (pbcopy is $commands[pbcopy])"; worked+=1
+      else print -u2 -r -- "clip: $who: no pbcopy on PATH"
+      fi
+      continue
+    fi
+    remote $t 'command -v pbcopy'
+    code=$?
+    last_line $REPLY "ssh ended with status $code"
+    if (( code == 0 )); then print -r -- "clip: $who: ready (pbcopy is $REPLY there)"; worked+=1
+    elif (( code == 124 )); then print -u2 -r -- "clip: $who: no answer in $limit s"
+    elif (( code == 255 )); then print -u2 -r -- "clip: $who: not reached: $REPLY"
+    else print -u2 -r -- "clip: $who: reached, but it has no pbcopy"
+    fi
+  done
+  notes
+  (( worked ))
+  exit
+fi
+
+# The text, from the arguments or else stdin, read whole up to just past 1 MB and a newline.
+text=
+if (( $#words )); then
+  text=${(j: :)words}
+elif [[ -t 0 ]]; then
+  usage "nothing to copy: give the text as arguments or on stdin"
+else
+  code=0
+  while (( $#text <= max + 1 )); do
+    sysread -s 65536 chunk || { code=$?; break; }
+    text+=$chunk
+  done
+  (( code == 0 || code == 5 )) || { print -u2 -r -- "clip: could not read stdin"; exit 2; } # 5: its end
+  text=${text%$'\n'}
+fi
+if (( $#text > max )); then
+  print -u2 -r -- "clip: the text is over 1 MB, the most clip copies, so nothing was copied"
+  exit 2
+fi
+[[ -n $text ]] || usage "nothing to copy: the text is empty"
+
+for t in $targets; do
+  label $t
+  who=$REPLY
+  if [[ $t != here ]]; then
+    who="to $who"
+    remote $t "LC_ALL=$utf8 pbcopy" $text
+    code=$?
+  elif (( $+commands[pbcopy] )); then
+    REPLY=$({ print -rn -- $text | LC_ALL=$utf8 pbcopy } 2>&1)
+    code=$?
+  else
+    REPLY="no pbcopy on PATH" code=127
+  fi
+  last_line $REPLY "status $code"
+  if (( code == 0 )); then print -r -- "clip: copied $#text bytes $who"; worked+=1
+  elif (( code == 124 )); then print -u2 -r -- "clip: could not copy $who: no answer in $limit s"
+  else print -u2 -r -- "clip: could not copy $who: $REPLY"
+  fi
+done
+notes
+(( worked ))
