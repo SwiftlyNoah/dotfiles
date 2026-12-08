@@ -221,7 +221,9 @@ function S.load(opts)
     function app:mainWindow() return a.windows[1] end
     function app:activate() W.front = a return true end
     function app:kill() W.apps[a.pid] = nil end
+    -- Hammerspoon can hand back a watcher only once hs.uielement has loaded; before, it's nil.
     function app:newWatcher(fn)
+      if not W.uielementLoaded then return nil end
       local w = { app = a, fn = fn }
       function w:start(events)
         self.events, self.on = events, true
@@ -325,7 +327,6 @@ function S.load(opts)
     execute = execute,
     task = { new = newTask },
     timer = timers,
-    uielement = { watcher = { applicationShown = "AXApplicationShown", windowCreated = "AXWindowCreated" } },
     application = {
       applicationsForBundleID = function(id)
         local out = {}
@@ -445,6 +446,14 @@ function S.load(opts)
     dockIcon = function() end,
     menuIcon = function() end,
   }
+  -- Loaded on first use, as Hammerspoon loads its modules.
+  local uielement = { watcher = { applicationShown = "AXApplicationShown", windowCreated = "AXWindowCreated" } }
+  setmetatable(hs, { __index = function(_, key)
+    if key == "uielement" then
+      W.uielementLoaded = true
+      return uielement
+    end
+  end })
   W.hs = hs
 
   W.cameras, W.mics = opts.cameras or {}, opts.mics or {}

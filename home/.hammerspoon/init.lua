@@ -259,12 +259,13 @@ local hideLater = hs.timer.delayed.new(0.5, hideUnopened)
 local function hideSoon()
   if not hideLater:running() then hideLater:start() end
 end
+-- Named before any app:newWatcher: loading hs.uielement is what lets that return a watcher.
+local SHOWN = { hs.uielement.watcher.applicationShown, hs.uielement.watcher.windowCreated }
 ShownWatchers = {}
 local function watchShown(app)
   local pid = app:pid()
   if ShownWatchers[pid] then ShownWatchers[pid]:stop() end
-  ShownWatchers[pid] = app:newWatcher(hideSoon)
-    :start({ hs.uielement.watcher.applicationShown, hs.uielement.watcher.windowCreated })
+  ShownWatchers[pid] = app:newWatcher(hideSoon):start(SHOWN)
 end
 local startingUntil = 0
 KeepHidden = hs.timer.new(1, function()
