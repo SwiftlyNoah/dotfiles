@@ -1,0 +1,167 @@
+#!/bin/zsh
+# Crash reports, with my Mac apps told apart from the simulators'. macOS's "quit unexpectedly"
+# dialog can't leave anything out: it shows for every app that crashes, and the iOS simulators'
+# own apps (PosterBoard, and others) crash dozens of times a day while agents run tests. So
+# home.nix turns the dialog off (com.apple.CrashReporter DialogType "none") and this notifies
+# for my Mac apps in its place.
+#
+#   mac-crashes            the crash reports here, counted by kind and process name
+#   mac-crashes --notify   one notification for each Mac app with a new crash report since the
+#                          last run (the launchd job in home.nix, whenever a report lands, and
+#                          nightly), and the last 24 hours in job health (home/lib/job-health.zsh)
+#
+# Each report (ReportCrash's .ips: a JSON header line, then the JSON body) is one of
+#
+#   app         a Mac app that quit unexpectedly: the crashes macOS's dialog was for
+#   simulator   a process of an iOS, tvOS, watchOS or visionOS simulator
+#   other       anything else: a command line tool, a daemon, a fault the process survived, a hang
+#   unreadable  not a report ReportCrash finished writing
+#
+# A simulator's process names its platform in the header (7 iOS, 8 tvOS, 9 watchOS and 12
+# visionOS simulator, Mach-O's numbering), runs in a CoreSimulator device's coalition, or has
+# launchd_sim as its parent. An app's executable is the one at the top of a .app bundle (not a
+# helper app inside another), or it was in the foreground. The header's is_simulated means a
+# "simulated crash", a fault the process survived (ExcUserFault_ reports), not a simulator.
+#
+# --notify keeps each report's kind and name in ${MAC_CRASHES_STATE:-~/.local/state/mac-crashes}/
+# seen.tsv, so each is read once. Its first run takes the reports already there as seen. A report
+# it can't read yet, less than 10 minutes old, waits for the next run, since ReportCrash may
+# still be writing it. For tests: MAC_CRASHES_REPORTS (the reports folder), MAC_CRASHES_PATH (the
+# PATH it runs with) and MAC_CRASHES_SETTLE (seconds to wait before reading, 2 by default).
+emulate -L zsh
+setopt no_unset pipe_fail extended_glob
+zmodload zsh/zselect
+export PATH=${MAC_CRASHES_PATH:-/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin}
+umask 077
+
+readonly reports=${MAC_CRASHES_REPORTS:-$HOME/Library/Logs/DiagnosticReports}
+readonly state=${MAC_CRASHES_STATE:-$HOME/.local/state/mac-crashes}
+readonly settle=${MAC_CRASHES_SETTLE:-2} RETRY_MINUTES=10 tab=$'\t'
+readonly kinds=(app other unreadable simulator) # the order they are listed in
+
+# One report on the input: its kind and name, tab separated. An app is named by its bundle.
+readonly classify_jq='
+  (try input catch null) as $h | (try input catch null) as $b |
+  ($b | if type == "object" then . else {} end) as $p |
+  def bundle: $p.procPath // "" | capture("(?<n>[^/]+)[.]app/Contents/MacOS/[^/]+$").n // null;
+  def named: $h.name // $h.app_name // $p.procName // $stem;
+  if ($h | type) != "object" or ($h.bug_type | type) != "string" then ["unreadable", $stem]
+  elif ($h.platform | tostring | IN("7", "8", "9", "12"))
+    or ($p.coalitionName // "" | startswith("com.apple.CoreSimulator.SimDevice."))
+    or $p.parentProc == "launchd_sim" then ["simulator", named]
+  elif $h.bug_type != "309" or $h.is_simulated == 1 then ["other", named]
+  elif ($b | type) != "object" then ["unreadable", named]
+  elif ($p.procPath // "" | split(".app/") | length) == 2 and bundle != null then ["app", bundle]
+  elif $p.procRole == "Foreground" then ["app", $h.app_name // named]
+  else ["other", named] end
+  | map(tostring | gsub("[[:cntrl:]]"; " ")) | join("\t")'
+
+classify() { # report path: "kind<tab>name" in REPLY
+  local stem=${${1:t}%.ips}
+  REPLY=$(jq -n -r --arg stem $stem $classify_jq $1 2>/dev/null)
+  [[ $REPLY == (${(j:|:)~kinds})$tab?* ]] || REPLY=unreadable$tab$stem
+}
+
+# The reports in $files, oldest first, leaving out any whose name would break a line of seen.tsv.
+list() {
+  files=($reports/*.ips(N.Om))
+  files=(${files:#*[[:cntrl:]]*})
+}
+
+plural() { (( $1 == 1 )) && REPLY="$1 $2" || REPLY="$1 ${3:-$2s}"; }
+
+if [[ $# == 0 ]]; then
+  (( $+commands[jq] )) || { print -u2 -- "mac-crashes: jq isn't on PATH"; exit 1; }
+  list
+  typeset -A count total
+  for f in $files; do
+    classify $f
+    count[$REPLY]=$(( ${count[$REPLY]:-0} + 1 ))
+    total[${REPLY%%$tab*}]=$(( ${total[${REPLY%%$tab*}]:-0} + 1 ))
+  done
+  parts=()
+  for kind in $kinds; (( ${total[$kind]:-0} )) && parts+=("$total[$kind] $kind")
+  plural $#files "crash report"
+  print -r -- "$REPLY in ${reports/#$HOME/~}${parts:+: ${(j:, :)parts}}"
+  for kind in $kinds; do
+    # Most first, then by name.
+    for row in ${(f)"$({ for key in ${(k)count[(I)$kind$tab*]}; print -r -- $count[$key]$tab${key#*$tab} } |
+      sort -t $tab -k1,1nr -k2,2)"}; do
+      printf '%-10s %5d  %s\n' $kind ${row%%$tab*} ${row#*$tab}
+    done
+  done
+  exit 0
+fi
+[[ $# == 1 && $1 == --notify ]] || { print -u2 -- "usage: mac-crashes [--notify]"; exit 2; }
+
+source "${0:A:h:h}/lib/job-health.zsh"
+job_health_start mac-crashes 1440 "$HOME/Library/Logs/mac-crashes.log" # nightly at 21:05, and on each new report (home.nix)
+(( $+commands[jq] )) || { job_health_fail "jq isn't on PATH, so no crash report was read"; exit 1; }
+(( settle > 0 )) && zselect -t $(( settle * 100 ))
+list
+
+typeset -A seen
+readonly cache=$state/seen.tsv
+integer first_run=1
+if [[ -r $cache ]]; then
+  first_run=0
+  for line in ${(f)"$(<$cache)"}; [[ $line == ?*$tab?*$tab* ]] && seen[${line%%$tab*}]=${line#*$tab}
+fi
+
+# Each new report is read once; an unreadable one that may still be being written waits.
+typeset -A writing
+for f in $reports/*.ips(N.mm-$RETRY_MINUTES); writing[${f:t}]=1
+typeset -a new_apps lines
+for f in $files; do
+  name=${f:t}
+  if (( ! ${+seen[$name]} )); then
+    classify $f
+    [[ $REPLY == unreadable$tab* ]] && (( ${+writing[$name]} )) && continue
+    seen[$name]=$REPLY
+    (( ! first_run )) && [[ $REPLY == app$tab* ]] && new_apps+=($f)
+  fi
+  lines+=($name$tab$seen[$name])
+done
+
+JOB_HEALTH_STEP="saving $cache"
+mkdir -p $state
+tmp=$(mktemp "$state/.seen.tsv.XXXXXX")
+print -rl -- $lines >$tmp
+mv -f $tmp $cache
+JOB_HEALTH_STEP=
+
+# One notification per app, its newest report a click away (an .ips opens in Console).
+typeset -A crashes newest
+for f in $new_apps; do
+  app=${seen[${f:t}]#app$tab}
+  crashes[$app]=$(( ${crashes[$app]:-0} + 1 ))
+  newest[$app]=$f
+done
+for app in ${(k)crashes}; do
+  message="Click to see its crash report."
+  (( ${crashes[$app]} > 1 )) && message="It crashed ${crashes[$app]} times. Click to see the newest report."
+  url=file://$(jq -rn --arg p $newest[$app] '$p | split("/") | map(@uri) | join("/")')
+  terminal-notifier -title "$app quit unexpectedly" -message $message -open $url \
+    -group "mac-crashes.$app" >/dev/null 2>&1 ||
+    job_health_fail "could not notify that $app quit unexpectedly (terminal-notifier exited $?)"
+done
+
+# The last 24 hours, for job health.
+typeset -A day
+typeset -a apps unread
+for f in $reports/*.ips(N.mh-24); do
+  (( ${+seen[${f:t}]} )) || continue
+  kind=${seen[${f:t}]%%$tab*}
+  day[$kind]=$(( ${day[$kind]:-0} + 1 ))
+  [[ $kind == app ]] && apps+=(${seen[${f:t}]#app$tab})
+  [[ $kind == unreadable ]] && unread+=(${f:t})
+done
+summary="last 24 h: no app crashes"
+plural $#apps "app crash" "app crashes"
+(( $#apps )) && summary="last 24 h: $REPLY (${(j:, :)${(u)apps}})"
+for kind in other simulator; (( ${day[$kind]:-0} )) && summary+=", $day[$kind] $kind"
+(( first_run )) && summary+="; first run, so the $#lines reports here count as seen"
+job_health_note $summary
+plural $#unread "crash report"
+(( $#unread )) && job_health_fail "can't read $REPLY from the last 24 h: ${(j:, :)unread}"
+exit 0
