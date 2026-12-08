@@ -498,6 +498,7 @@ in
           else
             { StartCalendarInterval = [ job.at ]; }
         )
+        // lib.optionalAttrs (job ? watch) { WatchPaths = [ job.watch ]; }
         // {
           StandardOutPath = "${config.home.homeDirectory}/Library/Logs/${name}.log";
           StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/${name}.log";
@@ -513,6 +514,17 @@ in
               Hour = 21;
               Minute = 0;
             };
+          };
+          # Whenever a crash report lands, and nightly: a notification for each of my Mac apps
+          # that quit unexpectedly, in place of macOS's dialog (com.apple.CrashReporter below),
+          # and never for a simulator's processes.
+          mac-crashes = {
+            args = [ "--notify" ];
+            at = {
+              Hour = 21;
+              Minute = 5;
+            };
+            watch = "${config.home.homeDirectory}/Library/Logs/DiagnosticReports";
           };
           # Hourly: leftovers of builds, browsers and agent sessions that nothing uses any
           # more, and the `copies` in local/config.json to their external disk. Through Mac
@@ -746,6 +758,11 @@ in
         StandardHideWidgets = false;
         StageManagerHideWidgets = false;
       };
+      # No "quit unexpectedly" dialogs. macOS shows one for any app's crash and can't leave out
+      # the simulators' (only Swift Playgrounds' are), whose own apps crash dozens of times a
+      # day; "none" turns them all off, and the mac-crashes job above notifies for my Mac apps
+      # instead. Crash reports are still saved in ~/Library/Logs/DiagnosticReports.
+      "com.apple.CrashReporter".DialogType = "none";
       # A logout, restart or shutdown closes every window, and logging in opens none: no
       # "Reopen windows when logging back in", and apps don't restore their windows either.
       "com.apple.loginwindow" = {

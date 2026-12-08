@@ -148,7 +148,8 @@ server, and its Room section for my noah-os, which yours won't have).
 
 **macOS**: dark mode, fast key repeat, Dock and menu bar hidden (Dock on the left), Finder in
 list view, tap to click, seconds on the clock, screenshots saved to Downloads, Touch ID for
-`sudo`.
+`sudo`, and no "quit unexpectedly" dialogs: a notification names my Mac app that crashed
+instead, never a simulator's process (`mac-crashes`, below).
 
 **Terminal**: zsh with autosuggestions (`Ctrl-F` accepts), the
 [starship](https://starship.rs) prompt, and herdr to run a bunch of agents side by side.
@@ -170,6 +171,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
 | `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
 | `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
+| `mac-crashes` | the crash reports on this Mac, counted by kind (my Mac apps, the simulators', everything else) and process name (below) |
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. `vpn connected` gives the same answer as an exit code (0 connected, 1 not, 3 can't tell) in about 15 ms, from one `ifconfig` instead of the Cisco command line, for the menu bar. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
@@ -621,11 +623,30 @@ The last line is made to be pasted as evidence. It runs every night, and stays q
 something fails. Notifications fail too when macOS has muted terminal-notifier, since every
 job here alerts through it.
 
-Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-update`, `mac-slop`,
+Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-crashes`, `mac-update`, `mac-slop`,
 `repo-push`, `mac-backup`, `agent-browser-doctor`, `once`) also leaves its last result in
 `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`): whether it passed, a
 one-line summary, since when it has been failing, and how often it runs, so anything watching
 the Mac can tell a failing job, or one that stopped, without reading logs.
+
+macOS's "quit unexpectedly" dialogs are off (`com.apple.CrashReporter` in `home.nix`): macOS
+shows one for any app that crashes and can't leave any out, and the iOS simulators' own apps
+(PosterBoard and others) crash dozens of times a day while agents run tests. In their place a
+launchd job, `mac-crashes --notify`, runs whenever a crash report lands in
+`~/Library/Logs/DiagnosticReports`, and nightly: it posts one notification for each of my Mac
+apps with a new report (a click opens it in Console), and none for a simulator's process, a
+command line tool or a daemon. Its job health holds the last day's counts. `mac-crashes`
+counts the reports there by kind and process name:
+
+```text
+$ mac-crashes
+212 crash reports in ~/Library/Logs/DiagnosticReports: 1 app, 9 other, 202 simulator
+app            1  WezTerm
+other          5  swift-frontend
+other          4  node
+simulator    150  intelligencetasksd
+simulator     52  PosterBoard
+```
 
 Three of Objective-See's tools watch what the checks can't: LuLu asks before an app
 connects somewhere new, BlockBlock speaks up when something installs itself to run in the
@@ -818,7 +839,7 @@ home/
   .config/wezterm/        WezTerm
   .config/herdr/          herdr's config and chimes (its runtime files aren't tracked)
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
-  bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, github-setup, claude-setup,
+  bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, mac-crashes, github-setup, claude-setup,
                           mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
                           agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, once, repo-push
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts

@@ -84,9 +84,9 @@ if [[ $# == 0 ]]; then
   plural $#files "crash report"
   print -r -- "$REPLY in ${reports/#$HOME/~}${parts:+: ${(j:, :)parts}}"
   for kind in $kinds; do
-    # Most first, then by name.
+    # Most first, then by name, in any case and any locale.
     for row in ${(f)"$({ for key in ${(k)count[(I)$kind$tab*]}; print -r -- $count[$key]$tab${key#*$tab} } |
-      sort -t $tab -k1,1nr -k2,2)"}; do
+      LC_ALL=C sort -t $tab -k1,1nr -k2,2f)"}; do
       printf '%-10s %5d  %s\n' $kind ${row%%$tab*} ${row#*$tab}
     done
   done
@@ -158,7 +158,7 @@ for f in $reports/*.ips(N.mh-24); do
 done
 summary="last 24 h: no app crashes"
 plural $#apps "app crash" "app crashes"
-(( $#apps )) && summary="last 24 h: $REPLY (${(j:, :)${(u)apps}})"
+(( $#apps )) && summary="last 24 h: $REPLY (${(j:, :)${(@u)apps}})"
 for kind in other simulator; (( ${day[$kind]:-0} )) && summary+=", $day[$kind] $kind"
 (( first_run )) && summary+="; first run, so the $#lines reports here count as seen"
 job_health_note $summary
