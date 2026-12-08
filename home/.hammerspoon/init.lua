@@ -243,6 +243,41 @@ local function agentChromes()
   return found
 end
 
+-- One I haven't opened stays hidden. Chrome un-hides itself when it opens a window (as it
+-- starts, or for an agent's tab) without telling the app watcher, but accessibility hears it:
+-- each shared Chrome is watched for being shown and for a new window, and looked at half a
+-- second later, by when a Dock click or ⌘Tab that showed it has marked it opened (FocusWatcher
+-- below). While one starts it is also looked at every second, and its watcher is started
+-- again once it has settled, since one started too early hears nothing. HideTimer below is
+-- the backstop.
+local function hideUnopened()
+  for name, app in pairs(agentChromes()) do
+    if not opened(name) and not app:isHidden() then app:hide() end
+  end
+end
+local hideLater = hs.timer.delayed.new(0.5, hideUnopened)
+local function hideSoon()
+  if not hideLater:running() then hideLater:start() end
+end
+ShownWatchers = {}
+local function watchShown(app)
+  local pid = app:pid()
+  if ShownWatchers[pid] then ShownWatchers[pid]:stop() end
+  ShownWatchers[pid] = app:newWatcher(hideSoon)
+    :start({ hs.uielement.watcher.applicationShown, hs.uielement.watcher.windowCreated })
+end
+local startingUntil = 0
+KeepHidden = hs.timer.new(1, function()
+  hideUnopened()
+  if os.time() >= startingUntil then KeepHidden:stop() end
+end)
+local function chromeStarted(app)
+  watchShown(app)
+  hs.timer.doAfter(STARTING, function() if app:isRunning() then watchShown(app) end end)
+  startingUntil = os.time() + STARTING
+  if not KeepHidden:running() then KeepHidden:start() end
+end
+
 local watcher = hs.application.watcher
 FocusWatcher = watcher.new(function(_, event, app)
   if event == watcher.activated or event == watcher.deactivated then updateBadge() end
@@ -258,19 +293,15 @@ FocusWatcher = watcher.new(function(_, event, app)
     end
   elseif event == watcher.hidden then
     setOpened(name, false)
+  elseif event == watcher.unhidden then
+    hideSoon()
+  elseif event == watcher.launched then
+    chromeStarted(app)
   elseif event == watcher.terminated then
-    owners[app:pid()] = nil
+    owners[app:pid()], ShownWatchers[app:pid()] = nil, nil
   end
 end):start()
-
--- One I haven't opened stays hidden. Chrome un-hides itself when it opens a window (as it
--- starts, or for an agent's tab) without telling the app watcher, so this looks every
--- second; it asks nothing of Chrome itself, which can be too busy to answer.
-KeepHidden = hs.timer.doEvery(1, function()
-  for name, app in pairs(agentChromes()) do
-    if not app:isHidden() and not opened(name) then app:hide() end
-  end
-end)
+for _, app in pairs(agentChromes()) do chromeStarted(app) end
 
 -- For agent-browser-mode, through the `hs` tool: macOS lets only the app in front (or one
 -- with Hammerspoon's permissions) bring another app forward. True when that browser runs.
