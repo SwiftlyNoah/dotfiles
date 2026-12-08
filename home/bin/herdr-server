@@ -3,9 +3,14 @@
 # login keychain, gh's token and Touch ID for sudo (home/lib/herdr-session.zsh says why).
 #
 #   herdr-server          what the herdr-server login agent (home.nix) runs at login: `herdr
-#                         server` in the foreground, so launchd starts it again after a crash.
-#                         When a server already answers it leaves that one alone and exits 0,
-#                         so there is never a second server, and launchd does not retry.
+#                         server`, waiting for it and exiting with its status, so launchd starts
+#                         it again after a crash but not after `herdr server stop` (status 0).
+#                         The server leads a session of its own, as a server herdr starts itself
+#                         does: herdr reports one that doesn't as not detached, and the MacBook's
+#                         herdr then refuses to attach. A launchd job leads its process group,
+#                         which can't start a session, so the server is a child, and a SIGTERM
+#                         (logout) is passed on to it. When a server already answers it leaves
+#                         that one alone and exits 0, so there is never a second server.
 #   herdr-server ensure   makes sure a server answers before herdr attaches: when none does, it
 #                         starts the login agent (launchctl kickstart, which works from SSH too)
 #                         and waits for its server. Outside the login session with no agent to
@@ -30,7 +35,20 @@ case ${1:-} in
     # launchd gives the job a bare environment, and every pane inherits the server's.
     export LANG=${LANG:-en_US.UTF-8}
     unset XPC_SERVICE_NAME XPC_FLAGS
-    exec herdr server
+    server=
+    setopt no_bg_nice # zsh lowers the priority of what it runs in the background by default
+    trap '[[ -n $server ]] || exit 143; kill -TERM $server 2>/dev/null' TERM HUP INT
+    perl -MPOSIX -e 'POSIX::setsid() or die "herdr-server: setsid: $!\n"; exec @ARGV or die "herdr-server: $!\n"' \
+      herdr server &
+    server=$!
+    wait $server
+    st=$?
+    # A signal ends the wait early; wait again until the server is gone.
+    while kill -0 $server 2>/dev/null; do
+      wait $server
+      st=$?
+    done
+    exit $st
     ;;
   ensure)
     herdr_server_running && exit 0

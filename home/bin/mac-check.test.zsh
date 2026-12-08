@@ -11,7 +11,7 @@ mac_check=${0:A:h}/mac-check
 export JOB_HEALTH_DIR=$(mktemp -d)
 trap 'rm -rf $JOB_HEALTH_DIR' EXIT
 integer fails=0
-tools=(defaults fdesetup pmset sysadminctl tmutil df git profiles scutil terminal-notifier herdr lsof
+tools=(defaults fdesetup pmset sysadminctl tmutil df git profiles scutil terminal-notifier herdr lsof ps python3
   launchctl /usr/libexec/ApplicationFirewall/socketfilterfw)
 
 same() { # want, got
@@ -96,13 +96,10 @@ herdr_line() { # expected herdr server line, then the audit sessions of the serv
     herdr() { [[ $* == "status server --json" ]] && print -r -- '{"running":true,"socket":"/tmp/x.sock"}'; }
     lsof() { [[ $* == "-t -a -c herdr -- /tmp/x.sock" ]] && print 4242; }
     launchctl() {
-      [[ $1 == print ]] || return 64
-      case $2 in
-        gui/<->) print -l -- "$2 = {" "	security context = {" "		asid = $login_asid" ;;
-        pid/4242) print -l -- "$2 = {" "	security context = {" "		asid = $server_asid" ;;
-        *) return 113 ;;
-      esac
+      [[ $1 == print && $2 == gui/<-> ]] || return 113
+      print -l -- "$2 = {" "	security context = {" "		asid = $login_asid"
     }
+    python3() { [[ $1 == -I && $2 == -c && $4 == 4242 ]] && print $server_asid; }
     run_mac_check
   )
   same $want ${(M)${(f)got}:#(PASS|FAIL)  herdr server:*}

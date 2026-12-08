@@ -9,10 +9,14 @@
 #                               with its API socket in $REPLY
 #   herdr_in_login_session pid  returns 0 when the process runs in the login session: its audit
 #                               session is that of the gui/<uid> launchd domain, which exists
-#                               only while someone is logged in at the screen. Reads both with
-#                               launchctl print, which needs no root.
+#                               only while someone is logged in at the screen
 #   herdr_server_state          one line in $REPLY on the default server, returning 1 when it
 #                               runs outside the login session (or can't be found)
+#
+# A process's audit session comes from its task's audit token (task_name_for_pid, which needs no
+# root for this account's own processes), read by Python's ctypes. launchctl print pid/<pid>
+# can't tell it: its security context is that of whoever first asked about the pid, usually the
+# asker. The gui domain's own is right, since loginwindow made it.
 #
 # HERDR_SERVER_LABEL names the login agent's launchd job (home.nix, herdr-server).
 
@@ -26,26 +30,23 @@ herdr_server_running() {
   REPLY=${${json#*\"socket\":\"}%%\"*}
 }
 
-# The asid in a launchctl print's security context, in $REPLY.
-_herdr_asid() {
-  emulate -L zsh
-  setopt extended_glob
-  local line
-  for line in ${(f)"$(launchctl print $1 2>/dev/null)"}; do
-    if [[ $line == [[:space:]]#asid\ =\ (#b)(<->) ]]; then
-      REPLY=$match[1]
-      return 0
-    fi
-  done
-  return 1
-}
-
 herdr_in_login_session() {
   emulate -L zsh
-  local login
-  _herdr_asid gui/$UID || return 1
-  login=$REPLY
-  _herdr_asid pid/$1 && [[ $REPLY == $login ]]
+  setopt extended_glob
+  local line login= asid
+  for line in ${(f)"$(launchctl print gui/$UID 2>/dev/null)"}; do
+    [[ $line == [[:space:]]#asid\ =\ (#b)(<->) ]] && { login=$match[1]; break; }
+  done
+  [[ -n $login ]] || return 1
+  # TASK_AUDIT_TOKEN is task_info flavor 15, and the session is the token's seventh word.
+  asid=$(python3 -I -c '
+import ctypes, sys
+libc = ctypes.CDLL(None)
+me = ctypes.c_uint32.in_dll(libc, "mach_task_self_")
+task, token, count = ctypes.c_uint32(), (ctypes.c_uint32 * 8)(), ctypes.c_uint32(8)
+if libc.task_name_for_pid(me, int(sys.argv[1]), ctypes.byref(task)) or libc.task_info(task, 15, token, ctypes.byref(count)):
+    sys.exit(1)
+print(token[6])' $1 2>/dev/null) && [[ $asid == $login ]]
 }
 
 herdr_server_state() {
@@ -64,8 +65,9 @@ herdr_server_state() {
     return 1
   fi
   if herdr_in_login_session $pid; then
+    # The agent's own process is the server's parent (home/bin/herdr-server).
     agent=$(launchctl print gui/$UID/$HERDR_SERVER_LABEL 2>/dev/null)
-    if [[ $'\n'$agent$'\n' == *$'\n\tpid = '$pid$'\n'* ]]; then
+    if [[ $'\n'$agent$'\n' == *$'\n\tpid = '${$(ps -o ppid= -p $pid 2>/dev/null)// /}$'\n'* ]]; then
       REPLY="pid $pid, in the login session, run by the herdr-server login agent"
     else
       REPLY="pid $pid, in the login session, started from a terminal there"
