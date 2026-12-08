@@ -190,7 +190,7 @@ check "ensure without the agent, in the login session, lets herdr start its own"
   '(( st == 0 )) && [[ -z $out && $(calls) != *kickstart* ]]'
 given pid=100148
 run ensure
-want="herdr-server: no herdr server is running for $USER, and one started from here would run outside the login session, where its panes can't use the login keychain, gh or Touch ID. Log in at the Mac's screen (Screen Sharing works): the herdr-server login agent starts it there, and then this connects."
+want="herdr-server: no herdr server is running for $USERNAME, and one started from here would run outside the login session, where its panes can't use the login keychain, gh or Touch ID. Log in at the Mac's screen (Screen Sharing works): the herdr-server login agent starts it there, and then this connects."
 check "ensure over SSH with no one logged in at the screen refuses, and says what to do" \
   '(( st == 1 )) && [[ $out == $want ]]'
 check "and never starts a server itself" '! called "herdr server" && [[ $(calls) != *kickstart* ]]'

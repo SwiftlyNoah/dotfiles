@@ -63,7 +63,7 @@ case ${1:-} in
       exit 1
     fi
     herdr_in_login_session $$ && exit 0
-    print -u2 -r -- "herdr-server: no herdr server is running for $USER, and one started from here would run outside the login session, where its panes can't use the login keychain, gh or Touch ID. Log in at the Mac's screen (Screen Sharing works): the herdr-server login agent starts it there, and then this connects."
+    print -u2 -r -- "herdr-server: no herdr server is running for $USERNAME, and one started from here would run outside the login session, where its panes can't use the login keychain, gh or Touch ID. Log in at the Mac's screen (Screen Sharing works): the herdr-server login agent starts it there, and then this connects."
     exit 1
     ;;
   *)
