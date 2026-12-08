@@ -270,11 +270,12 @@ end
 local startingUntil = 0
 KeepHidden = hs.timer.new(1, function()
   hideUnopened()
-  if os.time() >= startingUntil then KeepHidden:stop() end
+  if os.time() < startingUntil then return end
+  KeepHidden:stop()
+  for _, app in pairs(agentChromes()) do watchShown(app) end
 end)
 local function chromeStarted(app)
   watchShown(app)
-  hs.timer.doAfter(STARTING, function() if app:isRunning() then watchShown(app) end end)
   startingUntil = os.time() + STARTING
   if not KeepHidden:running() then KeepHidden:start() end
 end
@@ -438,7 +439,8 @@ local function gigabytes(bytes) return string.format("%.0f GB", bytes / 1e9) end
 
 local BACKUP_EVERY = 15
 BackupItem = hs.menubar.new(false, "backup")
-local updateBackup, backupWaiter
+-- The tasks are kept: Hammerspoon ends a task it has let go of.
+local updateBackup, backupWaiter, backupLook
 local backupNext = hs.timer.delayed.new(BACKUP_EVERY, function() updateBackup() end)
 local function waitForBackup()
   if backupWaiter and backupWaiter:isRunning() then return end
@@ -448,7 +450,7 @@ local function waitForBackup()
 end
 local backupWaitLater = hs.timer.delayed.new(BACKUP_EVERY, waitForBackup)
 function updateBackup(heard)
-  hs.task.new("/usr/bin/tmutil", function(_, out)
+  backupLook = hs.task.new("/usr/bin/tmutil", function(_, out)
     local status = hs.plist.readString(out or "") or {}
     if not status.Running then
       BackupItem:removeFromMenuBar()
@@ -479,7 +481,8 @@ function updateBackup(heard)
     end })
     BackupItem:setTitle(title):setMenu(menu):returnToMenuBar()
     if BarBackup then BarBackup(title) end
-  end, { "status", "-X" }):start()
+  end, { "status", "-X" })
+  backupLook:start()
 end
 updateBackup()
 BackupTimer = hs.timer.doEvery(600, function() updateBackup() end)
