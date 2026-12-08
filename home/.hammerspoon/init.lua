@@ -420,25 +420,43 @@ HideTimer = hs.timer.doEvery(30, function()
   end
 end)
 
-
 -- A Time Machine backup's progress in the menu bar ("Backup 17% · 4h 42m left") while one
 -- runs; gone the rest of the time. Clicking it shows the details. Its place, at the left end,
 -- is in home.nix (home.activation.menuBarOrder).
+-- Time Machine tells no app when a backup starts, but backupd posts com.apple.backupd.progress
+-- (a notifyd notification) about twice a second while one runs. So while none runs, `notifyutil
+-- -1` waits for the first of those, costing nothing; while one runs, tmutil is asked every 15
+-- seconds until it says the backup is done. A progress note with no backup running holds off the
+-- next wait for 15 seconds, so it can't spin, and BackupTimer looks every 10 minutes in case a
+-- macOS update renames the notification.
 local function duration(seconds)
   local hours, minutes = math.floor(seconds / 3600), math.floor(seconds % 3600 / 60)
   return hours > 0 and string.format("%dh %dm", hours, minutes) or string.format("%dm", math.max(minutes, 1))
 end
 local function gigabytes(bytes) return string.format("%.0f GB", bytes / 1e9) end
 
+local BACKUP_EVERY = 15
 BackupItem = hs.menubar.new(false, "backup")
-local function updateBackup()
+local updateBackup, backupWaiter
+local backupNext = hs.timer.delayed.new(BACKUP_EVERY, function() updateBackup() end)
+local function waitForBackup()
+  if backupWaiter and backupWaiter:isRunning() then return end
+  backupWaiter = hs.task.new("/usr/bin/notifyutil", function() updateBackup(true) end,
+    { "-1", "com.apple.backupd.progress" })
+  backupWaiter:start()
+end
+local backupWaitLater = hs.timer.delayed.new(BACKUP_EVERY, waitForBackup)
+function updateBackup(heard)
   hs.task.new("/usr/bin/tmutil", function(_, out)
     local status = hs.plist.readString(out or "") or {}
     if not status.Running then
       BackupItem:removeFromMenuBar()
       if BarBackup then BarBackup("") end
+      if heard then backupWaitLater:start() else waitForBackup() end
       return
     end
+    backupWaitLater:stop()
+    backupNext:start()
     local progress = status.Progress or {}
     local percent = tonumber(progress.Percent or status.Percent or -1) or -1
     local left = tonumber(progress.TimeRemaining)
@@ -463,7 +481,7 @@ local function updateBackup()
   end, { "status", "-X" }):start()
 end
 updateBackup()
-BackupTimer = hs.timer.doEvery(15, updateBackup)
+BackupTimer = hs.timer.doEvery(600, function() updateBackup() end)
 
 -- A display plugged in (or switched to a new resolution) gets the Lilac Moon wallpaper on its
 -- own: wallpaper/new-displays.sh builds the size if it's new (about a minute) and sets it.
