@@ -526,12 +526,12 @@ touch $STUB_SERVE/asleep
 mb run
 health mac-backup
 like "asleep, last backup minutes ago: noted, and the run passes" \
-  "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup <->s ago" "$st $ok $REPLY"
+  "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup (<->m )#<->s ago" "$st $ok $REPLY"
 print -r -- "ssh: connect to host serving-mac port 22: No route to host" >$STUB_SERVE/asleep
 mb run
 health mac-backup
 like "away, last backup minutes ago: noted" \
-  "0 ok offsite: serving-mac is not reachable \(No route to host\), last backup <->s ago" "$st $ok $REPLY"
+  "0 ok offsite: serving-mac is not reachable \(No route to host\), last backup (<->m )#<->s ago" "$st $ok $REPLY"
 # A Mac that answers and turns this one away is in trouble, however recent the last backup.
 print -r -- "Connection closed by 100.64.0.2 port 22" >$STUB_SERVE/asleep
 mb run
@@ -597,7 +597,7 @@ yes "  and records when" [ $(( EPOCHSECONDS - $(<$last) )) -lt 600 ]
 kept=$(snapshots_offsite)
 mb catch-up
 health mac-backup-catch-up
-like "catch-up: a backup minutes old is not due" "0 ok nothing due: offsite: last backup <->s ago" "$st $ok $REPLY"
+like "catch-up: a backup minutes old is not due" "0 ok nothing due: offsite: last backup (<->m )#<->s ago" "$st $ok $REPLY"
 same "  and takes no snapshot" "$kept" "$(snapshots_offsite)"
 print $(( EPOCHSECONDS - 19 * 3600 )) >$last
 mb catch-up
@@ -644,7 +644,7 @@ touch $STUB_SERVE/drop
 mb run
 health mac-backup
 like "asleep halfway through, within staleAfterDays: noted" \
-  "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup <->s ago" "$st $ok $REPLY"
+  "0 ok offsite: serving-mac is not reachable \(Operation timed out\), last backup (<->m )#<->s ago" "$st $ok $REPLY"
 rm $STUB_SERVE/drop $STUB_SERVE/asleep
 # Asleep partway through a backup bigger than one waking session: the run counts the Mac as
 # away, what it sent stays there, and a later catch-up, awake, finishes.
@@ -684,7 +684,7 @@ print -r -- "{\"backup\": {\"targets\": [{\"name\": \"disk\", \"repository\": \"
   \"sources\": [{\"path\": \"~/me\"}], \"bundles\": []}}" >$DOTFILES_LOCAL_CONFIG
 mb run
 health mac-backup
-like "a disk not mounted, within staleAfterDays: noted" "0 ok disk: $absent is not mounted, last backup <->s ago" "$st $ok $REPLY"
+like "a disk not mounted, within staleAfterDays: noted" "0 ok disk: $absent is not mounted, last backup (<->m )#<->s ago" "$st $ok $REPLY"
 
 # The config is for one Mac, and every key of it is known and of the right type.
 print -r -- '{"backup": {"host": "Other-Mac", "targets": [{"name": "disk", "repository": "~/disk/restic"}]}}' >$DOTFILES_LOCAL_CONFIG
