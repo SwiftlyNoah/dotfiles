@@ -50,6 +50,13 @@ have_branch() { # branch, repos...: each still has it
 }
 dirs_exist() { local d; for d; [[ -d $d ]] || return 1; }
 called() { [[ -r $tmp/calls && $(<$tmp/calls) == *"$1"* ]]; } # a stub was run with these arguments
+# The size in MB the last run printed before this fixed text, in $mb (0 if none). The disk may
+# give a file more blocks than it holds, more so under load, so tests check a size's range.
+mb_of() {
+  local -a lines=(${(M)${(f)"$(<$tmp/out)"}:#* MB  "$1"*})
+  mb=0
+  [[ ${lines[1]:-} == (#b)[a-z]##\ ##([0-9]##.[0-9])\ MB\ \ * ]] && mb=$match[1]
+}
 recent() { touch -t $(strftime '%Y%m%d%H%M.%S' $(( T - day ))) $@; } # a day old to mac-slop
 fill() { # file, KB: real blocks, so du counts them
   mkdir -p ${1:h} && head -c $(( $2 * 1024 )) /dev/zero >$1
@@ -381,7 +388,8 @@ said_as "a live checkout's merged branches are report only" noah "1 local branch
 not_said "~/me's branches are not looked at" "keep-me  $H/me/mod"
 
 said_as "node_modules in an idle tree goes to --fix" fix "node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
-said "a finding has its size" "1.1 MB  deps    node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
+mb_of "deps    node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
+check "a finding has its size (1100 KB)" '(( mb >= 1.1 && mb < 2 ))'
 said "Pods in an idle tree" "Pods in a tree idle for 60 days  $H/dev/oldjs/ios/Pods"
 said "a virtual environment in an idle tree" "A Python environment in a tree idle for 60 days  $H/dev/oldpy/.venv"
 not_said "node_modules in an active tree" "activejs"
@@ -394,8 +402,11 @@ said_as "node_modules in a tree named like a command is still found" fix "node_m
 not_said "~/medical is never looked at" "medical"
 
 said_as "uv's cache over its cap" fix "uv's cache is over its 1.0 MB cap  $H/.cache/uv"
-said "uv's environments count by their __pycache__ only, the rest being clones of its archive" \
-  "2.5 MB  caches  uv's cache is over its 1.0 MB cap  $H/.cache/uv"
+# Its archive (2 MB) and an environment's __pycache__ (0.5 MB) make 2.5 MB; the environment's
+# package (2 MB more) is a clone of the archive.
+uv_line="caches  uv's cache is over its 1.0 MB cap  $H/.cache/uv"
+mb_of $uv_line
+check "uv's environments count by their __pycache__ only, the rest being clones of its archive" '(( mb >= 2.5 && mb < 4.5 ))'
 said_as "npm's cache over its cap" fix "npm's cache is over its 1.0 MB cap"
 said_as "Puppeteer's browsers are report only" noah "Puppeteer's browsers are over their 1.0 MB cap"
 said_as "Hugging Face models are report only" noah "Hugging Face models are over their 1.0 MB cap"
@@ -570,9 +581,11 @@ check "with lsof and plutil answering, --fix acts again" \
 
 # --- Repos with no remote that mac-backup keeps off this Mac ---
 # ~/me as a source and ~/coding as bundles; ~/dev in neither. They count while mac-backup's
-# last run passed in job health, no older than twice its cadence plus 30 minutes.
+# last run passed in job health, no older than twice its cadence plus 30 minutes. A repo with
+# no commit yet under ~/coding has nothing mac-backup could bundle.
 mkdir -p $D/local
 print -r -- '{"backup": {"sources": [{"path": "~/me"}, "odd"], "bundles": ["~/coding"]}}' >$D/local/config.json
+git init -q -b main $H/coding/fresh/empty
 backup_health() { # ok (true or false), age in hours to mac-slop's clock
   print -r -- "{\"label\": \"mac-backup\", \"ok\": $1, \"every_minutes\": 1440}" >$tmp/health/mac-backup.json
   touch -t $(strftime '%Y%m%d%H%M.%S' $(( T - $2 * 3600 ))) $tmp/health/mac-backup.json
@@ -583,6 +596,7 @@ said "a repo with no remote mac-backup doesn't keep is still reported" "2 repos 
 check "the page says how mac-backup could keep it" '[[ $(<$page) == *"add its folder to backup.bundles in local/config.json"* ]]'
 not_said "a repo with no remote in a backup source is not reported" "A repo with no remote  $H/me/mod"
 not_said "repos with no remote under a backup bundle are not reported" "with no remote: appier, noah-os"
+said "a repo with no commit under a backup bundle is still reported" "A repo with no remote  $H/coding/fresh/empty"
 for ok age what in false 24 "a failing mac-backup" true 50 "a mac-backup that stopped"; do
   backup_health $ok $age
   slop
@@ -591,9 +605,25 @@ for ok age what in false 24 "a failing mac-backup" true 50 "a mac-backup that st
 done
 rm -f $D/local/config.json $tmp/health/mac-backup.json
 
-# --- uv set to copy, not clone: its environments count in full ---
+# --- uv set to copy, not clone: its environments count in full (4.5 MB) ---
 UV_LINK_MODE=copy slop
-said "uv copying into environments counts them in full" "4.5 MB  caches  uv's cache is over its 1.0 MB cap  $H/.cache/uv"
+mb_of $uv_line
+check "uv set to copy by UV_LINK_MODE counts its environments in full" '(( mb >= 4.5 ))'
+mkdir -p $H/.config/uv && print -r -- 'link-mode = "copy"' >$H/.config/uv/uv.toml
+slop
+mb_of $uv_line
+check "uv set to copy by its uv.toml counts its environments in full" '(( mb >= 4.5 ))'
+print -r -- 'link-mode = "clone"' >$H/.config/uv/uv.toml
+slop
+mb_of $uv_line
+check "uv set to clone by its uv.toml counts its environments by their __pycache__ only" '(( mb >= 2.5 && mb < 4.5 ))'
+# Set to link environments into its cache, uv's cache is never pruned.
+print -r -- 'link-mode = "symlink"' >$H/.config/uv/uv.toml
+: >$tmp/calls
+slop --fix
+check "--fix skips uv while its uv.toml links environments into its cache" \
+  '! called "uv cache prune" && [[ $(<$tmp/out) == *"$H/.cache/uv  (--fix: skipped, uv is set to link environments into its cache)"* ]]'
+rm -f $H/.config/uv/uv.toml
 
 # --- A report folder macOS keeps this job out of ---
 mkdir -p $tmp/locked && chmod 500 $tmp/locked

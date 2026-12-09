@@ -30,10 +30,11 @@
 # ~/coding:~/dev:~/github), MAC_SLOP_DOTFILES (~/.dotfiles), MAC_SLOP_REPORTS
 # (~/Documents/Claude/Mac), MAC_SLOP_STATE (~/.local/state/mac-slop), MAC_SLOP_HM_AGENTS
 # (home-manager's current launch agents) and MAC_SLOP_POOL_PRUNE (claude-pool's
-# prune-check-cache). A repo with no remote that mac-backup keeps off this Mac (in a folder
-# local/config.json's backup sources or bundles name, while mac-backup's last run passed in job
-# health) is not reported. For tests: MAC_SLOP_PATH (the PATH it runs with), MAC_SLOP_NOW (its clock,
-# epoch seconds) and MAC_SLOP_CAP_MB (one cap for every cache).
+# prune-check-cache). A repo with no remote that mac-backup keeps off this Mac is not
+# reported: one in a backup source local/config.json names (home/lib/local-config.zsh), or one
+# with a commit under a backup bundles folder, while mac-backup's last run passed in job health.
+# For tests: MAC_SLOP_PATH (the PATH it runs with), MAC_SLOP_NOW (its clock, epoch seconds) and
+# MAC_SLOP_CAP_MB (one cap for every cache).
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload zsh/datetime
@@ -51,6 +52,7 @@ export PATH=${MAC_SLOP_PATH:-$HOME/.npm-global/bin:/etc/profiles/per-user/${USER
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1
 source "${0:A:h:h}/lib/job-health.zsh"
 source "${0:A:h:h}/lib/log-rotate.zsh"
+source "${0:A:h:h}/lib/local-config.zsh"
 job_health_start mac-slop 10080 "$HOME/Library/Logs/mac-slop.log" # weekly, Sundays at 09:30 (home.nix)
 
 readonly LOG_BIG_MB=50 LOG_GROWTH_MB_PER_DAY=10 LOG_IDLE_DAYS=60 GIT_IDLE_DAYS=14 STASH_DAYS=30
@@ -387,12 +389,16 @@ check_git() {
   for g in $HOME/me/.git(N/) $HOME/me/*/.git(N/) $HOME/me/*/*/.git(N/); do
     [[ -n $(git -C ${g:h} remote 2>/dev/null) ]] || no_remote+=(${g:h})
   done
-  # A repo mac-backup keeps off this Mac needs no remote.
+  # A repo mac-backup keeps off this Mac needs no remote: one in a backup source, or one under
+  # a bundles folder that has a ref (mac-backup bundles no repo without one).
   local root
   local -a only_here
   backup_roots
   for g in $no_remote; do
-    for root in $reply; [[ ${g:A} == $root(/*|) ]] && continue 2
+    for root in $backup_sources; [[ ${g:A} == $root(/*|) ]] && continue 2
+    for root in $backup_bundles; do
+      [[ ${g:A} == $root(/*|) && -n $(git -C $g for-each-ref --count=1 2>/dev/null) ]] && continue 2
+    done
     only_here+=($g)
   done
   grouped "repo with no remote" "repos with no remote" \
@@ -401,22 +407,26 @@ check_git() {
     "Commit, stash or discard them: abandoned work is easy to lose." $dirty
 }
 
-# The folders mac-backup keeps off this Mac, in $reply: the sources (whole folders) and bundles
-# (each repo with no remote in them, as a git bundle) local/config.json names. None unless
-# mac-backup's last run passed in job health no longer ago than its readers allow (twice its
-# cadence, plus 30 minutes), so a backup that stopped or fails covers nothing.
+# The folders mac-backup keeps off this Mac, as local/config.json names them: backup_sources
+# (whole folders) and backup_bundles (where each repo with no remote goes in as a git bundle).
+# Both empty unless mac-backup's last run passed in job health no longer ago than its readers
+# allow (twice its cadence, plus 30 minutes), so a backup that stopped or fails covers nothing.
 backup_roots() {
-  local health=${JOB_HEALTH_DIR:-$HOME/.local/state/job-health}/mac-backup.json every p
-  local config=${DOTFILES_LOCAL_CONFIG:-$dotfiles/local/config.json}
+  local health=${JOB_HEALTH_DIR:-$HOME/.local/state/job-health}/mac-backup.json every kind p
   local -a t
-  reply=()
-  [[ -r $health && -r $config ]] || return
+  typeset -ga backup_sources=() backup_bundles=()
+  [[ -r $health ]] || return
   every=$(jq -r 'select(.ok == true) | .every_minutes' $health 2>/dev/null)
   [[ $every == <-> ]] && zstat -A t +mtime -- $health 2>/dev/null && (( t[1] >= now - (2 * every + 30) * 60 )) || return
-  for p in ${(f)"$(jq -r '.backup // {} | ((.sources // [])[] | .path?), (.bundles // [])[] | strings' $config 2>/dev/null)"}; do
-    p=${p/#\~/$HOME}
-    [[ $p == /* ]] && reply+=(${p:A})
-  done
+  local_config '.backup | (.sources[]? | .path? | strings | "S\t\(.)"), (.bundles[]? | strings | "B\t\(.)")' 2>/dev/null |
+    while IFS=$'\t' read -r kind p; do
+      p=$(local_path $p)
+      [[ $p == /* ]] || continue
+      case $kind in
+        S) backup_sources+=(${p:A}) ;;
+        B) backup_bundles+=(${p:A}) ;;
+      esac
+    done
 }
 
 # One finding per folder for repos that share one, so a folder of old projects reads as one line.
@@ -612,17 +622,28 @@ check_caches() {
 
 # uv's cache on disk, in $REPLY. uv clones what it installs in an environment from its archive
 # (copy on write, its default link mode on macOS), so du would count each environment's packages
-# a second time: unless UV_LINK_MODE or ~/.config/uv/uv.toml picks another mode, environments
-# count only by the __pycache__ folders Python writes in them.
+# a second time: unless uv links another way, environments count only by the __pycache__
+# folders Python writes in them.
 uv_kb() { # cache folder
-  local mode=${UV_LINK_MODE:-}
-  [[ -n $mode ]] || mode=$(sed -n 's/^[[:space:]]*link-mode[[:space:]]*=[[:space:]]*"\([a-z]*\)".*/\1/p' $HOME/.config/uv/uv.toml 2>/dev/null)
-  [[ ${mode:-clone} == clone ]] || { kb_of $1; return; }
+  uv_link_mode
+  [[ $REPLY == clone ]] || { kb_of $1; return; }
   local -a parts=($1/*(DN))
   parts=(${parts:#$1/environments-v2})
   REPLY=$({ (( $#parts )) && du -sk -- $parts; find $1/environments-v2 -type d -name __pycache__ -prune -exec du -sk {} +; } 2>/dev/null |
     awk '{ s += $1 } END { print s + 0 }')
   [[ $REPLY == <-> ]] || REPLY=0
+}
+
+# How uv puts packages in environments, in $REPLY: UV_LINK_MODE, else link-mode in its user
+# uv.toml, else in its system one, else clone (its default on macOS).
+uv_link_mode() {
+  local f
+  local -a modes=(${UV_LINK_MODE:-})
+  for f in ${XDG_CONFIG_HOME:-$HOME/.config}/uv/uv.toml /etc/uv/uv.toml; do
+    (( $#modes )) && break
+    modes=(${(f)"$(sed -n 's/^[[:space:]]*link-mode[[:space:]]*=[[:space:]]*"\([a-z-]*\)".*/\1/p' $f 2>/dev/null)"})
+  done
+  REPLY=${modes[1]:-clone}
 }
 
 # Claude Code: temp folders of jobs that finished over 30 days ago, and versions beyond the newest two.
@@ -805,9 +826,8 @@ fix_cache() { # name, folder
       # only entries nothing references, and environments are clones of the cache on macOS,
       # not links into it. So it runs unless uv links instead, or a process has a cache file
       # open (beyond the lock files).
-      if [[ ${UV_LINK_MODE:-} == symlink ]] || grep -Eqs '^[[:space:]]*link-mode[[:space:]]*=[[:space:]]*"symlink"' $HOME/.config/uv/uv.toml; then
-        REPLY="uv is set to link environments into its cache"; return 2
-      fi
+      uv_link_mode
+      [[ $REPLY == symlink ]] && { REPLY="uv is set to link environments into its cache"; return 2; }
       (( open_ok )) || { REPLY="lsof unavailable"; return 2; }
       local -a held=(${${(M)${(f)open_paths}:#${2:A}/*}:#*.lock})
       (( $#held )) && { REPLY="a process has ${held[1]} open"; return 2; }
