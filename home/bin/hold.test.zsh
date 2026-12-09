@@ -93,6 +93,7 @@ refused "now is over" "2026-12-08T12:00 has passed" add t --until 2026-12-08T12:
 refused "February 30 is refused" "2026-02-30 is not a time on this Mac's clock" add t --until 2026-02-30 --why x
 refused "month 13 is refused" "2026-13-01 is not a time" add t --until 2026-13-01 --why x
 refused "a time daylight saving skips is refused" "2027-03-14T02:30 is not a time" add t --until 2027-03-14T02:30 --why x
+refused "a duration past the year 9999 is refused" "999999w ends after the year 9999" add t --until 999999w --why x
 refused "an undo of two lines is refused" "the undo command is one line" add t --until 1d --why x --undo $'a\nb'
 for name in ../x .hidden 'a b' x/y ${(l:65::a:)}; do
   refused "the name '$name' is refused" "a hold's name is" add $name --until 1d --why x
@@ -102,6 +103,8 @@ refused "add needs a why that says something" "usage:" add t --until 1d --why ' 
 refused "add needs --until" "usage:" add t --why x
 refused "add takes no other option" "usage:" add t --until 1d --why x --for 2d
 refused "an option needs its value" "usage:" add t --why x --until
+refused "an option given twice is refused" "usage:" add t --until 1d --until 2d --why x
+refused "check takes only --job" "usage:" check --now
 refused "hold alone shows usage" "usage:"
 refused "an unknown command shows usage" "usage:" pause
 refused "list takes nothing more" "usage:" list x
@@ -141,6 +144,11 @@ check "job health fails with the same summary, a streak starting now" \
   'health ". == {v: 1, label: \"hold\", ok: false, ran_at: .ran_at, summary: \"2 holds past due: a (due 2026-12-09), z (due 2026-12-09)\",
     failing_since: .ran_at, every_minutes: 1440, log: \$log}"'
 first=$(jq -r .failing_since $JOB_HEALTH_DIR/hold.json)
+hold check --job
+check "check --job, launchd's, says the same and exits 0" \
+  '(( st == 0 )) && [[ $out == "hold: 2 holds past due: a (due 2026-12-09), z (due 2026-12-09)" && -z $err ]]'
+check "and job health still fails, the streak going on" \
+  'health ".ok == false and .failing_since == \"$first\" and .summary == \"2 holds past due: a (due 2026-12-09), z (due 2026-12-09)\""'
 hold add d --until 2w --why 'added while others are late'
 check "add still succeeds while another hold is past due" '(( st == 0 ))'
 check "and job health still fails, the streak going on" \
@@ -224,6 +232,16 @@ check "extend refuses an unreadable file" \
   '(( st == 1 )) && [[ $err == "hold: $HOLDS_DIR/not-json.json is not a hold I can read: fix it, or hold done not-json and add it again" ]]'
 hold done not-json
 check "done removes an unreadable file" '(( st == 0 )) && [[ $out == "hold: not-json is done" && ! -e $HOLDS_DIR/not-json.json ]]'
+clear
+
+# A ledger that is not a folder: hold itself fails, so even check --job exits 1, and job health says why.
+print -r -- 'not a folder' >$tmp/plain
+HOLDS_DIR=$tmp/plain hold check --job
+check "a ledger that is a file fails check --job" \
+  '(( st == 1 )) && [[ -z $out && $err == "hold: could not read the folder $tmp/plain" ]]'
+check "and job health" 'health ".ok == false and .summary == \"could not read the folder $tmp/plain\""'
+HOLDS_DIR=$tmp/plain hold list
+check "and list" '(( st == 1 )) && [[ $err == "hold: could not read the folder $tmp/plain" ]]'
 clear
 
 # A ledger folder it can't make: nothing is written, and it says so.

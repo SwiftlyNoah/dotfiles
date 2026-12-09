@@ -530,8 +530,12 @@ in
           };
           # Daily: the temporary holds in home/bin/hold's ledger, failing in job health while
           # one is past its end, so it reaches my phone. It never lifts one or runs its undo.
+          # --job exits 0 while a hold is past due, so launchd's last exit doesn't report it too.
           hold = {
-            args = [ "check" ];
+            args = [
+              "check"
+              "--job"
+            ];
             at = {
               Hour = 9;
               Minute = 0;

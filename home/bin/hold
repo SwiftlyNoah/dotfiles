@@ -9,6 +9,7 @@
 #   hold done <name>                    the hold is over: it leaves the ledger
 #   hold extend <name> --until <when>   a new end
 #   hold check                          one line; exits 1 when a hold is past due or unreadable
+#   hold check --job                    the same, exiting 0 unless hold itself fails (launchd's)
 #
 # <when> is a time from now (90m, 12h, 3d, 2w) or a local date or time: 2026-12-15 means its
 # start, 00:00, so that morning's check raises it; 2026-12-15T17:30 (or with a space) a time.
@@ -25,10 +26,12 @@
 # parse, misses a field, or names another hold) is unreadable: list shows it and check fails on
 # it, so a broken hold never goes quiet. Dot files in the folder (temp files) are passed over.
 #
-# The daily launchd job in home.nix runs hold check, which leaves its result in job health
+# The daily launchd job in home.nix runs hold check --job, which leaves its result in job health
 # (home/lib/job-health.zsh, label hold), failing while a hold is past due or unreadable, with
-# the names and the days they were due; why and undo stay in the files. add, done and extend
-# write that result again, so an alert clears as soon as its hold is done or extended.
+# the names and the days they were due; why and undo stay in the files. It exits 0 all the same,
+# so job health is the one place a past due hold shows, and launchd's last exit status only
+# says whether hold itself ran. add, done and extend write that result again, so an alert
+# clears as soon as its hold is done or extended.
 # HOLD_NOW (epoch seconds) sets the clock, for tests.
 emulate -L zsh
 setopt no_unset pipe_fail
@@ -51,10 +54,10 @@ readonly jq_read='
 typeset -a names unreadable hold
 typeset -A due why undo
 
-die() { print -u2 -- "hold: $1"; exit ${2:-2}; }
+die() { print -u2 -- "hold: $1"; job_health_fail $1; exit ${2:-2}; } # job health only once report started
 usage() {
   die "usage: hold add <name> --until <when> --why <text> [--undo <command>]
-       hold list | hold done <name> | hold extend <name> --until <when> | hold check
+       hold list | hold done <name> | hold extend <name> --until <when> | hold check [--job]
 <when> is 90m, 12h, 3d or 2w from now, a date (2026-12-15, from 00:00) or a time (2026-12-15T17:30)."
 }
 [[ $now == <-> ]] || die "HOLD_NOW is epoch seconds, not: $now"
@@ -82,22 +85,25 @@ epoch_of() {
   REPLY=$(( epoch - ${match[2]}1 * (10#$match[3] * 3600 + 10#$match[4] * 60) ))
 }
 
-# <when> (see the top) as epoch seconds in $REPLY, after now; dies when it isn't one.
+# <when> (see the top), after now, as epoch seconds and the until a hold file holds, in $reply;
+# dies when it isn't one, or when that until would not read back (a year past 9999).
 until_of() {
   local -A unit=(m 60 h 3600 d 86400 w 604800)
   local when=$1 check= epoch
   if [[ $when =~ '^([1-9][0-9]{0,5})([mhdw])$' ]]; then
-    REPLY=$(( now + match[1] * unit[$match[2]] ))
-    return
+    epoch=$(( now + match[1] * unit[$match[2]] ))
+  else
+    [[ $when =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' ]] && when+=T00:00
+    [[ $when =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}$' ]] ||
+      die "--until is 90m, 12h, 3d or 2w, a date like 2026-12-15 or a time like 2026-12-15T17:30, not: $1"
+    when[11]=T
+    strftime -r -s epoch '%Y-%m-%dT%H:%M' $when 2>/dev/null && strftime -s check '%Y-%m-%dT%H:%M' $epoch
+    [[ $check == $when ]] || die "$1 is not a time on this Mac's clock (no such date, or skipped by daylight saving)"
+    (( epoch > now )) || die "$1 has passed"
   fi
-  [[ $when =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' ]] && when+=T00:00
-  [[ $when =~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}$' ]] ||
-    die "--until is 90m, 12h, 3d or 2w, a date like 2026-12-15 or a time like 2026-12-15T17:30, not: $1"
-  when[11]=T
-  strftime -r -s epoch '%Y-%m-%dT%H:%M' $when 2>/dev/null && strftime -s check '%Y-%m-%dT%H:%M' $epoch
-  [[ $check == $when ]] || die "$1 is not a time on this Mac's clock (no such date, or skipped by daylight saving)"
-  (( epoch > now )) || die "$1 has passed"
-  REPLY=$epoch
+  stamp $epoch; local iso=$REPLY
+  epoch_of $iso || die "$1 ends after the year 9999"
+  reply=($epoch $iso)
 }
 
 valid_name() { [[ $1 =~ $name_re ]] || die "a hold's name is letters, digits, dots, dashes and underscores, not: $1"; }
@@ -116,6 +122,7 @@ scan() {
   local file
   local -a keyed
   names=() unreadable=() due=() why=() undo=()
+  [[ ! -e $dir || -d $dir && -r $dir && -x $dir ]] || die "could not read the folder $dir" 1
   for file in $dir/*.json(N); do
     if read_hold $file; then
       keyed+=(${(l:15::0:)hold[1]}/${file:t:r})
@@ -178,7 +185,7 @@ options() { # allowed options (space separated), then the arguments
   shift
   opt=()
   while (( $# )); do
-    (( ${allowed[(Ie)$1]} && $# > 1 )) || usage
+    (( ${allowed[(Ie)$1]} && $# > 1 && ! ${+opt[$1]} )) || usage
     opt[$1]=$2
     shift 2
   done
@@ -191,10 +198,9 @@ add() { # name, options
   options '--until --why --undo' "$@"
   [[ -n ${opt[--until]:-} && -n ${${opt[--why]:-}//[[:space:]]/} ]] || usage
   [[ ${opt[--undo]:-} != *[[:cntrl:]]* ]] || die "the undo command is one line"
-  until_of $opt[--until]; local end=$REPLY
+  until_of $opt[--until]; local end=$reply[1]
   stamp $now; added=$REPLY
-  stamp $end
-  json=$(jq -nc --arg name $name --arg added $added --arg due $REPLY --arg why ${opt[--why]//[[:cntrl:]]/ } \
+  json=$(jq -nc --arg name $name --arg added $added --arg due $reply[2] --arg why ${opt[--why]//[[:cntrl:]]/ } \
     --arg undo "${opt[--undo]:-}" '{v: 1, $name, $added, until: $due, $why, undo: (if $undo == "" then null else $undo end)}') ||
     die "jq could not write the hold" 1
   write $file $json new
@@ -212,9 +218,8 @@ extend() { # name, options
   [[ -n ${opt[--until]:-} ]] || usage
   [[ -e $file ]] || die "no hold named $name" 1
   read_hold $file || die "$file is not a hold I can read: fix it, or hold done $name and add it again" 1
-  until_of $opt[--until]; local end=$REPLY
-  stamp $end
-  json=$(jq -c --arg due $REPLY '.until = $due' $file) || die "could not read $file" 1
+  until_of $opt[--until]; local end=$reply[1]
+  json=$(jq -c --arg due $reply[2] '.until = $due' $file) || die "could not read $file" 1
   write $file $json
   local_time $end; local at=$REPLY
   span $(( end - now ))
@@ -265,9 +270,10 @@ case ${1:-} in
   done) (( $# == 2 )) || usage; finish $2 ;;
   list) (( $# == 1 )) || usage; list ;;
   check)
-    (( $# == 1 )) || usage
+    (( $# == 1 )) || [[ $# == 2 && $2 == --job ]] || usage
     report; integer st=$?
     print -r -- "hold: $REPLY"
+    [[ ${2:-} == --job ]] && st=0
     exit $st
     ;;
   *) usage ;;
