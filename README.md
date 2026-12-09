@@ -482,9 +482,9 @@ in your own settings:
 - **Sources** are folders, each with `exclude` patterns for names inside it, matched in any
   case: here, the secrets in `~/.config` (logins, tokens, keys, gcloud's credentials and
   `configstore`, where firebase-tools keeps its login) and gcloud's rebuildable logs and Python.
-  `bundles` are folders whose git repos with no remote go in as git bundles. Rebuildable
-  folders (node_modules, .venv, caches, build output) stay out everywhere, and `~/medical`
-  always. Sources and bundle folders must be in the home or on a disk in `/Volumes`; one that
+  `bundles` are folders whose git repos with no remote go in as git bundles, once they have a
+  commit, outside `.worktrees`. Rebuildable folders (node_modules, .venv, caches, build output:
+  `home/lib/rebuildable.zsh`) stay out everywhere, and `~/medical` always. Sources and bundle folders must be in the home or on a disk in `/Volumes`; one that
   is `~/medical`, is inside it or holds it (`~`, `/`), under any name (`/System/Volumes/Data`,
   `/.nofollow`, a link), fails the run instead. Hard links and git alternates that point into
   `~/medical` from elsewhere are out of scope: nothing here looks for them. So is a disk image

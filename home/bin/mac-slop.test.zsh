@@ -582,10 +582,13 @@ check "with lsof and plutil answering, --fix acts again" \
 # --- Repos with no remote that mac-backup keeps off this Mac ---
 # ~/me as a source and ~/coding as bundles; ~/dev in neither. They count while mac-backup's
 # last run passed in job health, no older than twice its cadence plus 30 minutes. A repo with
-# no commit yet under ~/coding has nothing mac-backup could bundle.
+# no commit yet under ~/coding has nothing mac-backup could bundle, and mac-backup never looks
+# for repos in a folder it rebuilds (.cache) or in .worktrees.
 mkdir -p $D/local
 print -r -- '{"backup": {"sources": [{"path": "~/me"}, "odd"], "bundles": ["~/coding"]}}' >$D/local/config.json
 git init -q -b main $H/coding/fresh/empty
+new_repo $H/coding/tool/.cache/vendored
+new_repo $H/coding/.worktrees/clone
 backup_health() { # ok (true or false), age in hours to mac-slop's clock
   print -r -- "{\"label\": \"mac-backup\", \"ok\": $1, \"every_minutes\": 1440}" >$tmp/health/mac-backup.json
   touch -t $(strftime '%Y%m%d%H%M.%S' $(( T - $2 * 3600 ))) $tmp/health/mac-backup.json
@@ -597,6 +600,8 @@ check "the page says how mac-backup could keep it" '[[ $(<$page) == *"add its fo
 not_said "a repo with no remote in a backup source is not reported" "A repo with no remote  $H/me/mod"
 not_said "repos with no remote under a backup bundle are not reported" "with no remote: appier, noah-os"
 said "a repo with no commit under a backup bundle is still reported" "A repo with no remote  $H/coding/fresh/empty"
+said "a repo in a folder mac-backup rebuilds is still reported" "A repo with no remote  $H/coding/tool/.cache/vendored"
+said "a repo in .worktrees under a backup bundle is still reported" "A repo with no remote  $H/coding/.worktrees/clone"
 for ok age what in false 24 "a failing mac-backup" true 50 "a mac-backup that stopped"; do
   backup_health $ok $age
   slop

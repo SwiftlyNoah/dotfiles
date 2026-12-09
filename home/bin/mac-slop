@@ -32,9 +32,10 @@
 # (home-manager's current launch agents) and MAC_SLOP_POOL_PRUNE (claude-pool's
 # prune-check-cache). A repo with no remote that mac-backup keeps off this Mac is not
 # reported: one in a backup source local/config.json names (home/lib/local-config.zsh), or one
-# with a commit under a backup bundles folder, while mac-backup's last run passed in job health.
-# For tests: MAC_SLOP_PATH (the PATH it runs with), MAC_SLOP_NOW (its clock, epoch seconds) and
-# MAC_SLOP_CAP_MB (one cap for every cache).
+# with a commit under a backup bundles folder, outside the folders mac-backup leaves out
+# (home/lib/rebuildable.zsh, and .worktrees for bundles), while mac-backup's last run passed in
+# job health. For tests: MAC_SLOP_PATH (the PATH it runs with), MAC_SLOP_NOW (its clock, epoch
+# seconds) and MAC_SLOP_CAP_MB (one cap for every cache).
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload zsh/datetime
@@ -53,6 +54,7 @@ export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1
 source "${0:A:h:h}/lib/job-health.zsh"
 source "${0:A:h:h}/lib/log-rotate.zsh"
 source "${0:A:h:h}/lib/local-config.zsh"
+source "${0:A:h:h}/lib/rebuildable.zsh"
 job_health_start mac-slop 10080 "$HOME/Library/Logs/mac-slop.log" # weekly, Sundays at 09:30 (home.nix)
 
 readonly LOG_BIG_MB=50 LOG_GROWTH_MB_PER_DAY=10 LOG_IDLE_DAYS=60 GIT_IDLE_DAYS=14 STASH_DAYS=30
@@ -395,9 +397,9 @@ check_git() {
   local -a only_here
   backup_roots
   for g in $no_remote; do
-    for root in $backup_sources; [[ ${g:A} == $root(/*|) ]] && continue 2
+    for root in $backup_sources; backed_up $root $g && continue 2
     for root in $backup_bundles; do
-      [[ ${g:A} == $root(/*|) && -n $(git -C $g for-each-ref --count=1 2>/dev/null) ]] && continue 2
+      backed_up $root $g .worktrees && [[ -n $(git -C $g for-each-ref --count=1 2>/dev/null) ]] && continue 2
     done
     only_here+=($g)
   done
@@ -427,6 +429,15 @@ backup_roots() {
         B) backup_bundles+=(${p:A}) ;;
       esac
     done
+}
+
+# Whether mac-backup takes a repo from under one of its folders: the repo is in it, and none of
+# the folders from there down to the repo is one mac-backup leaves out (REBUILDABLE, and any
+# more names given).
+backed_up() { # folder, repo, more names left out
+  local -a below=(${(s:/:)${${2:A}#$1}}) out=($REBUILDABLE ${@[3,-1]})
+  local -a left_out=(${below:*out})
+  [[ ${2:A} == $1(/*|) ]] && (( ! $#left_out ))
 }
 
 # One finding per folder for repos that share one, so a folder of old projects reads as one line.

@@ -69,11 +69,10 @@ zmodload -F zsh/system b:zsystem
 path+=(/etc/profiles/per-user/${USER:-}/bin $HOME/.nix-profile/bin /opt/homebrew/bin /usr/bin /bin /usr/sbin /sbin)
 source "${0:A:h:h}/lib/local-config.zsh"
 source "${0:A:h:h}/lib/job-health.zsh"
+source "${0:A:h:h}/lib/rebuildable.zsh"
 
 readonly SERVICE=mac-backup-restic
 readonly KEEP=(--keep-daily 7 --keep-weekly 5 --keep-monthly 12)
-readonly REBUILDABLE=(node_modules .venv __pycache__ .ruff_cache .pytest_cache .mypy_cache .next .turbo
-  .gradle .build DerivedData .cache Caches)
 readonly CATCH_UP_AFTER=$(( 20 * 3600 )) # a day's backup, give or take when it ran
 readonly DRILL_SAMPLE=100 DRILL_MAX_BYTES=$(( 256 << 20 )) # restores go to the boot disk
 readonly security=${MAC_BACKUP_SECURITY:-/usr/bin/security} tmutil=${MAC_BACKUP_TMUTIL:-/usr/bin/tmutil}
