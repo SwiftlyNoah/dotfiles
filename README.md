@@ -484,13 +484,14 @@ in your own settings:
   `configstore`, where firebase-tools keeps its login) and gcloud's rebuildable logs and Python.
   `bundles` are folders whose git repos with no remote go in as git bundles, once they have a
   commit, outside `.worktrees`. Rebuildable folders (node_modules, .venv, caches, build output:
-  `home/lib/rebuildable.zsh`) stay out everywhere, and `~/medical` always. Sources and bundle folders must be in the home or on a disk in `/Volumes`; one that
-  is `~/medical`, is inside it or holds it (`~`, `/`), under any name (`/System/Volumes/Data`,
-  `/.nofollow`, a link), fails the run instead. Hard links and git alternates that point into
-  `~/medical` from elsewhere are out of scope: nothing here looks for them. So is a disk image
-  made from the home folder itself, and any other copy of `~/medical` kept at a different path on a
-  `/Volumes` disk. A disk in `/Volumes` holds sources only when it is not
-  one of macOS's own (hidden, `com.apple.*`, Recovery) and not a Time Machine destination.
+  `home/lib/rebuildable.zsh`) stay out everywhere, and `~/medical` always. Sources and bundle
+  folders must be in the home or on a disk in `/Volumes`; one that is `~/medical`, is inside it
+  or holds it (`~`, `/`), under any name (`/System/Volumes/Data`, `/.nofollow`, a link), fails
+  the run instead. Hard links and git alternates that point into `~/medical` from elsewhere are
+  out of scope: nothing here looks for them. So is a disk image made from the home folder
+  itself, and any other copy of `~/medical` kept at a different path on a `/Volumes` disk. A disk
+  in `/Volumes` holds sources only when it is not one of macOS's own (hidden, `com.apple.*`,
+  Recovery) and not a Time Machine destination.
 - **Every night** (on `host`, `./rebuild.sh` adds the jobs) `mac-backup run` backs up to each
   target, then keeps 7 daily, 5 weekly and 12 monthly snapshots (a night that missed a source
   or a file keeps them all, so partial snapshots never push out whole ones). **Every hour**
