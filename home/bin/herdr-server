@@ -18,12 +18,27 @@
 #                         start a server there. The zsh startup files run it before an SSH
 #                         client attaches, and the herdr function before plain `herdr`.
 #
-# HERDR_SERVER_WAIT is how many seconds ensure waits for the agent's server (15).
+# HERDR_SERVER_WAIT is how many seconds ensure waits for the agent's server (15), and
+# HERDR_SERVER_PATH the PATH it runs with, for tests.
 emulate -L zsh
 setopt no_unset pipe_fail
+# launchd gives the job a bare PATH, without Homebrew's herdr; every pane inherits it.
+typeset -U path
+export PATH=${HERDR_SERVER_PATH:-/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH}
 zmodload zsh/datetime
 zmodload zsh/zselect
 source "${0:A:h:h}/lib/herdr-session.zsh"
+
+if [[ ${1:-} != (|ensure) ]]; then
+  print -u2 -r -- "Usage: herdr-server [ensure]"
+  exit 2
+fi
+if (( ! $+commands[herdr] )); then
+  # 127, like a shell's command not found: launchd tries the agent again (a Homebrew upgrade
+  # replacing it), and ensure stops herdr from attaching.
+  print -u2 -r -- "herdr-server: herdr not found"
+  exit 127
+fi
 
 case ${1:-} in
   '')
@@ -48,6 +63,11 @@ case ${1:-} in
       wait $server
       st=$?
     done
+    # A server gone before the trap returned leaves the signal's 143 above, and zsh keeps its
+    # status for this wait. One already waited for isn't a child any more (127): st has its status.
+    wait $server 2>/dev/null
+    again=$?
+    (( again == 127 )) || st=$again
     exit $st
     ;;
   ensure)
@@ -65,9 +85,5 @@ case ${1:-} in
     herdr_in_login_session $$ && exit 0
     print -u2 -r -- "herdr-server: no herdr server is running for $USERNAME, and one started from here would run outside the login session, where its panes can't use the login keychain, gh or Touch ID. Log in at the Mac's screen (Screen Sharing works): the herdr-server login agent starts it there, and then this connects."
     exit 1
-    ;;
-  *)
-    print -u2 -r -- "Usage: herdr-server [ensure]"
-    exit 2
     ;;
 esac

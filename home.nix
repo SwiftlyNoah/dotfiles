@@ -69,9 +69,16 @@ let
       variable;
   menuBarApp = (localConfig.menuBarApp or true) != false;
   # herdr's server runs in the login session (home/bin/herdr-server), and SSH never starts one.
-  # `"herdrLoginSession": false` is for an account nobody logs in to at the screen: herdr there
-  # starts its server on demand, from SSH too, as it does on its own.
-  herdrLoginSession = (localConfig.herdrLoginSession or true) != false;
+  # Only the account that manages the Mac's system (its primary user, the flake's `user` in the
+  # darwin switch) does so by default: another account here (the shared arcus one, a friend's,
+  # which apply homeConfigurations) may be reached only over SSH, with nobody logging in at its
+  # screen, and there herdr starts its server on demand, from SSH too, as it does on its own.
+  # `"herdrLoginSession"` true or false in the local config decides it for any account.
+  herdrLoginSession =
+    let
+      setting = localConfig.herdrLoginSession or null;
+    in
+    if setting == null then systemOwner else setting != false;
   # Noah's Pool's own menu bar item; false hides it (the app keeps running, and the Lilac Moon
   # bar's pool pill opens it). Per account, since other pool members keep theirs.
   poolStatusItem = (localConfig.poolStatusItem or true) != false;

@@ -103,8 +103,10 @@ check "Chrome extensions" $chrome_ok \
   "$( (( chrome_ok )) && echo "profile installed" || echo "profile not installed (open ~/.dotfiles/home/chrome/extensions.mobileconfig, then System Settings > General > Device Management)")"
 
 # herdr: every pane inherits its server's session, so a server started over SSH leaves them all
-# without the login keychain, gh or Touch ID (home/lib/herdr-session.zsh). Where herdr is installed.
-if whence herdr >/dev/null; then
+# without the login keychain, gh or Touch ID (home/lib/herdr-session.zsh). Only where herdr is
+# installed and the herdr-server login agent keeps it in the login session (home.nix,
+# herdrLoginSession): an account reached only over SSH has its server there by design.
+if whence herdr >/dev/null && [[ -f $HOME/Library/LaunchAgents/$HERDR_SERVER_LABEL.plist ]]; then
   herdr_server_state
   check "herdr server" $(( ! $? )) $REPLY
 fi

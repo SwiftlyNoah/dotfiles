@@ -2,9 +2,10 @@
 # Checks home/bin/herdr-server and home/lib/herdr-session.zsh: what the login agent runs, ensure
 # before herdr attaches, and the one line mac-check prints on the running server.
 # Run: zsh home/bin/herdr-server.test.zsh
-# Each run is its own zsh -f with PATH set to a temp bin folder holding only stub herdr,
-# launchctl, lsof, ps, perl and python3, so no folder with a real one is on it and a broken stub
-# fails instead of reaching the real herdr server or launchd. The stubs answer from files in a
+# Each run is its own zsh -f with PATH (and HERDR_SERVER_PATH, the PATH herdr-server sets for
+# itself) set to a temp bin folder holding only stub herdr, launchctl, lsof, ps, perl and python3,
+# so no folder with a real one is on it and a broken stub fails instead of reaching the real herdr
+# server or launchd. The stubs answer from files in a
 # temp folder: whether a server answers and how it ends, the audit sessions of the login session
 # and of each process, and the agent's pid.
 emulate -L zsh
@@ -14,8 +15,8 @@ lib=${0:A:h:h}/lib/herdr-session.zsh
 zsh_bin=$(whence -p zsh)
 tmp=$(mktemp -d)
 trap 'rm -rf $tmp' EXIT
-export STUB=$tmp/stub STUB_CALLS=$tmp/calls
-mkdir -p $tmp/bin $STUB
+export STUB=$tmp/stub STUB_CALLS=$tmp/calls HERDR_SERVER_PATH=$tmp/bin
+mkdir -p $tmp/bin $tmp/no-herdr $STUB
 integer fails=0 st
 
 stub() { # name, body
@@ -24,7 +25,8 @@ stub() { # name, body
 }
 # herdr: status answers from $STUB/socket (a server answers on that socket) the way herdr 0.9.5
 # does. server records the environment it would hand its panes, then exits with the status in
-# $STUB/exit (0), or with $STUB/run there runs until a SIGTERM, which it records.
+# $STUB/exit (0), or with $STUB/run there runs until a SIGTERM, which it records, then exits 3
+# (a status of its own, which the agent's 143 from the signal can't pass for).
 stub herdr 'print -r -- "herdr $*" >>$STUB_CALLS
 case $* in
   "status server --json")
@@ -37,7 +39,7 @@ case $* in
     print -r -- "server env: LANG=${LANG-unset} XPC_SERVICE_NAME=${XPC_SERVICE_NAME-unset}" >>$STUB_CALLS
     if [[ -f $STUB/run ]]; then
       zmodload zsh/zselect
-      trap "print -r -- \"server got TERM\" >>\$STUB_CALLS; exit 0" TERM
+      trap "print -r -- \"server got TERM\" >>\$STUB_CALLS; exit 3" TERM
       print -rn -- $$ >$STUB/ready
       while :; do zselect -t 10; done
     fi
@@ -89,6 +91,9 @@ stub lsof 'print -r -- "lsof $*" >>$STUB_CALLS
 [[ $* == "-t -a -c herdr -- "* ]] || exit 64
 [[ -f $STUB/lsof ]] && print -r -- "$(<$STUB/lsof)"
 exit 0'
+
+# The same stubs but herdr.
+for f in $tmp/bin/*(N); [[ ${f:t} == herdr ]] || ln -s $f $tmp/no-herdr/${f:t}
 
 pass() { print -- "ok    $1"; }
 fail() { print -- "FAIL  $1\n      ${2:-}"; fails+=1; }
@@ -163,7 +168,7 @@ kill -TERM $agent
 wait $agent
 st=$?
 check "a SIGTERM to the agent stops the server, and the agent exits with its status" \
-  '(( st == 0 )) && called "server got TERM"'
+  '(( st == 3 )) && called "server got TERM"'
 given socket=$sock lsof=4242 gui=100021 pid.4242=100148
 run
 check "with a server already answering, it starts none and exits 0, so launchd leaves it" \
@@ -196,5 +201,15 @@ check "ensure over SSH with no one logged in at the screen refuses, and says wha
 check "and never starts a server itself" '! called "herdr server" && [[ $(calls) != *kickstart* ]]'
 run sideways
 check "an unknown command is a usage error" '(( st == 2 )) && [[ $out == "Usage: herdr-server [ensure]" ]]'
+
+# Without herdr, either way.
+given gui=100021 pid=100021 job=
+HERDR_SERVER_PATH=$tmp/no-herdr run
+check "the agent without herdr says so plainly, and fails so launchd tries again" \
+  '(( st == 127 )) && [[ $out == "herdr-server: herdr not found" ]] && [[ ! -f $STUB_CALLS ]]'
+given gui=100021 pid=100021 job=
+HERDR_SERVER_PATH=$tmp/no-herdr run ensure
+check "ensure without herdr says so plainly, and fails" \
+  '(( st == 127 )) && [[ $out == "herdr-server: herdr not found" ]] && [[ ! -f $STUB_CALLS ]]'
 
 (( fails == 0 ))

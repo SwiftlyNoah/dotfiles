@@ -249,8 +249,9 @@ fine way to start.
   prompt, `-d`), whether to run Noah's Mac, the menu bar app (`menuBarApp`; its room and portal
   are mine), whether Noah's Pool shows its own menu bar item (`poolStatusItem`; `false` leaves
   it to the bar's pool pill), whether herdr's server lives in the login session
-  (`herdrLoginSession`, [Security](#security); `false` for an account nobody logs in to at the screen, where
-  herdr starts its server on demand, over SSH too), the dates `mac-update` leaves
+  (`herdrLoginSession`, [Security](#security); `null` means yes for the account that manages the
+  Mac's system and no for any other, which may be reached only over SSH: without it, herdr starts
+  its server on demand, over SSH too), the dates `mac-update` leaves
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), the repos `repo-push` keeps pushed (`repoPush`: the
@@ -654,7 +655,8 @@ of that:
   refuses and says so. If a server runs outside the login session anyway, mac-check fails and
   each of its panes' prompts says `herdr outside the login session`. A rebuild never restarts
   it: a change to the agent applies at the next login. A logout stops it, saving the layout,
-  and the next login brings it back.
+  and the next login brings it back. Another account on the Mac gets all this only with
+  `"herdrLoginSession": true` in its settings, since nobody may ever log in at its screen.
 
 ## Claude Code
 
