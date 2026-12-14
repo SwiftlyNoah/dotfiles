@@ -21,7 +21,7 @@
 // 19 reactive multiwide, 21 splash, 22 solid splash, and with Keychron RGB 23 per-key, 24 mixed.
 // Noah's own build (~/coding/q1-firmware) adds 25 Lilac Ripple and 26 Lilac Rings ("lilac" in its
 // version string), and from "lilac2" on the scene effects 27 Glow, 28 Drift, 29 Candle, 30 Ember,
-// 31 Sunrise, 32 Sunset, 33 Rain and 34 Aurora.
+// 31 Sunrise, 32 Sunset, 33 Rain and 34 Aurora, and from "lilac3" on 35 Lilac Burst.
 import Foundation
 import IOKit.hid
 
@@ -41,6 +41,8 @@ struct Preset {
   var lilacEffect: UInt8? = nil
   /// The effect to use on its scene build ("lilac2" in the version string), before lilacEffect.
   var sceneEffect: UInt8? = nil
+  /// The effect to use on its build with Lilac Burst ("lilac3"), before sceneEffect.
+  var burstEffect: UInt8? = nil
   let hue: UInt8
   let sat: UInt8
   let speed: UInt8
@@ -49,12 +51,15 @@ struct Preset {
   var inKeyCycle = true
 }
 
-/// What the keyboard's firmware can show: Keychron's, the Lilac Ripple build, or its scene build.
+/// What the keyboard's firmware can show: Keychron's, the Lilac Ripple build, its scene build, or
+/// the one with Lilac Burst. The version string says which: "lilac" then the build's number (none is 1).
 enum Firmware: Int, Comparable {
-  case stock, lilac, scenes
+  case stock, lilac, scenes, burst
   init(version: String) {
     let v = version.lowercased()
-    self = v.contains("lilac2") ? .scenes : v.contains("lilac") ? .lilac : .stock
+    guard let r = v.range(of: "lilac") else { self = .stock; return }
+    let n = Int(v[r.upperBound...].prefix(while: \.isNumber)) ?? 1
+    self = n >= 3 ? .burst : n == 2 ? .scenes : .lilac
   }
   static func < (a: Firmware, b: Firmware) -> Bool { a.rawValue < b.rawValue }
 }
@@ -117,6 +122,11 @@ let presets: [Preset] = [
          effect: 2, sceneEffect: 33, hue: 150, sat: 255, speed: 18, brightness: 150, inKeyCycle: false),
   Preset(name: "aurora", about: "Aurora: green, teal and purple curtains waving slowly",
          effect: 2, sceneEffect: 34, hue: 110, sat: 255, speed: 18, brightness: 150, inKeyCycle: false),
+  // Party's burst (the room's party easter egg sets it for about 5 s): fireworks bursting from random
+  // keys in saturated rings, white sparks and a full board flash on every beat. On older firmware, the
+  // spectrum wave at a fast pace.
+  Preset(name: "burst", about: "Party: fireworks bursting across the board, white sparks and a flash on every beat",
+         effect: 5, burstEffect: 35, hue: 0, sat: 255, speed: 200, brightness: 200, inKeyCycle: false),
   Preset(name: "gaming", about: "Gaming: teal, a bright flash and rings from every press (a splash on stock firmware)",
          effect: 21, lilacEffect: 25, hue: 130, sat: 255, speed: 128, brightness: 190, inKeyCycle: false),
 ]
@@ -294,7 +304,7 @@ func describe(_ l: Keyboard.Lighting) -> String {
 }
 
 func effect(_ p: Preset, on fw: Firmware) -> UInt8 {
-  (fw >= .scenes ? p.sceneEffect : nil) ?? (fw >= .lilac ? p.lilacEffect : nil) ?? p.effect
+  (fw >= .burst ? p.burstEffect : nil) ?? (fw >= .scenes ? p.sceneEffect : nil) ?? (fw >= .lilac ? p.lilacEffect : nil) ?? p.effect
 }
 
 func lighting(_ p: Preset, on fw: Firmware) -> Keyboard.Lighting {
@@ -312,7 +322,7 @@ func current(_ l: Keyboard.Lighting, on fw: Firmware) -> Preset? {
 /// Two modes that look the same to `current` on some firmware: a mistake in the table above.
 func ambiguousModes() -> [String] {
   var seen: [String: String] = [:], clashes: [String] = []
-  for fw in [Firmware.stock, .lilac, .scenes] {
+  for fw in [Firmware.stock, .lilac, .scenes, .burst] {
     for p in presets where p.effect != 0 {
       let key = "\(fw) \(effect(p, on: fw)) \(p.hue) \(p.sat) \(p.speed)"
       if let other = seen[key] { clashes.append("\(other) and \(p.name) on \(fw) firmware") } else { seen[key] = p.name }

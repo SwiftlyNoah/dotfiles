@@ -119,7 +119,7 @@ test("three quick toggles are one double tap and a fresh first", function()
   same(w.input.capsToggled(true), nil, "the third starts over")
 end)
 
-test("Caps Lock twice, then party: the Party scene in place of the wave", function()
+test("Caps Lock twice, then party: the party burst in place of the wave", function()
   local w = world()
   w.input.capsToggled(true)
   w.input.capsToggled(false)
@@ -129,7 +129,7 @@ test("Caps Lock twice, then party: the Party scene in place of the wave", functi
     w.wait(0.3)
   end
   w.wait(5)
-  same(w.did, { "scene party" })
+  same(w.did, { "effect party" })
   same(w.input.listening(), false)
 end)
 

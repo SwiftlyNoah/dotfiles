@@ -496,7 +496,8 @@ end)
 
 -- The room's lights from the mouse and Caps Lock (room-input.lua says what each press means):
 -- the MX Master's forward and back buttons step through the scenes, both together start the
--- rainbow wave, as does Caps Lock tapped twice; Caps Lock twice and then "party" sets Party.
+-- rainbow wave, as does Caps Lock tapped twice; Caps Lock twice and then "party" plays the party
+-- burst (about 5 s, then the room as it was; the Party scene itself is ⌃⌥P and the menus).
 -- Each runs `noah room` (noah-os) here, or on the local config's roomHost over ssh, as Noah's
 -- Mac does. A scene press while the last is still running is dropped, not queued, as is a wave
 -- while one runs. The buttons arrive as mouse buttons 4 and 5 (Hammerspoon's 3 and 4) when
@@ -544,7 +545,7 @@ local function roomRun(kind, what)
     hs.alert.closeAll()
     if code == 0 then
       if kind == "effect" then
-        hs.alert.show("Rainbow wave", 0.8)
+        hs.alert.show(what == "party" and "Party!" or "Rainbow wave", 0.8)
         return
       end
       -- next and prev answer with the scene they set; without one, no name is better than a wrong one.

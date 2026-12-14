@@ -9,7 +9,8 @@
 --   Caps Lock twice             within DOUBLE_TAP seconds: the rainbow wave. Two toggles cancel,
 --                               so Caps Lock ends as it was (`capsToggled` says what to restore,
 --                               in case a toggle was lost).
---   Caps Lock twice, then party typed: the Party scene in place of the wave. The p must come
+--   Caps Lock twice, then party typed: the party burst in place of the wave (`noah room effect
+--                               party`: about 5 s, then the room as it was). The p must come
 --                               within FIRST_LETTER seconds (else the wave starts), the whole word
 --                               within WORD_WINDOW. Any other key starts the wave at once.
 --
@@ -24,7 +25,7 @@ local M = {
 }
 
 -- `opts`: now() in seconds; after(seconds, fn), returning something with :stop(); and
--- act(kind, what): ("scene", "next" | "prev" | "party") or ("effect", "rainbow").
+-- act(kind, what): ("scene", "next" | "prev") or ("effect", "rainbow" | "party").
 function M.new(opts)
   local self = { now = opts.now, after = opts.after, act = opts.act }
 
@@ -103,7 +104,7 @@ function M.new(opts)
     end
     if typed == M.WORD then
       self.disarm()
-      self.act("scene", "party")
+      self.act("effect", "party")
       return
     end
     armed.typed = typed
