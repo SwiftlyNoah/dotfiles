@@ -55,7 +55,7 @@ end
 local function rows(W)
   local list = {}
   for _, name in ipairs(W.order) do
-    if name:match("^moon%.row%.") then list[#list + 1] = { name = name, label = W.label(name), icon = W.icon(name) } end
+    if name:match("^moon%.row%.") and W.drawing(name) then list[#list + 1] = { name = name, label = W.label(name), icon = W.icon(name) } end
   end
   table.sort(list, function(a, b) return tonumber(a.name:match("%d+$")) < tonumber(b.name:match("%d+$")) end)
   return list
@@ -157,8 +157,9 @@ test("with BAR_TEST=1 every row's click is logged and nothing runs for real", fu
   local done = {}
   local function sweep()
     for _, r in ipairs(rows(W)) do
-      if not done[r.name] and W.items[r.name] then
-        done[r.name] = true
+      -- By label: a slot shows another row once a group opens.
+      if not done[r.label] and W.drawing(r.name) then
+        done[r.label] = true
         click(W, r.name)
         if r.icon == CLOSED then sweep() end
       end

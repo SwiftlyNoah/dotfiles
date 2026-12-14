@@ -1,11 +1,17 @@
--- Controls: what Control Center did, in Lilac Moon, with no permission to grant. A click opens:
+-- Controls: what Control Center did, in Lilac Moon, with no permission to grant. It opens on hover
+-- (a click pins it, menus.lua):
 --   a volume slider (click the speaker to mute), the sound outputs (the one playing marked),
 --   Bluetooth on or off (off takes a second click), and System Settings.
+-- The outputs come from Noah's Mac (apps/noahs-mac, Outputs.swift), which lists the AirPlay
+-- speakers CoreAudio leaves out: opening asks it (noahsmac://outputs) and its rows arrive as
+-- `noah_outputs`, outputs.json in the moon's row format. Until it answers, or without it, they
+-- come from SwitchAudioSource, wired ones only.
 -- The rest of Control Center is in System Settings: Focus, Displays and Wi-Fi have rows here.
 -- It asks macOS only while the popup is open; a volume key moves the slider from the level
 -- SketchyBar sends with it.
 local L = require("lilac")
 local U = require("util")
+local M = require("menus")
 local P = require("items.privacy")
 
 local G = {
@@ -15,12 +21,16 @@ local G = {
   bluetooth = "\u{F00AF}",
   bluetooth_off = "\u{F00B2}",
   settings = "\u{F0493}",
+  more = "\u{F01D8}", -- dots (more)
   volume_off = L.glyph.volume_off,
   volume_low = L.glyph.volume_low,
   volume_mid = L.glyph.volume_mid,
   volume_high = L.glyph.volume_high,
 }
-local OUTPUTS = 4
+local OUTPUTS = 6
+local FILE = U.home .. "/Library/Application Support/Noah's Mac/outputs.json"
+-- How long an answer from Noah's Mac counts: past it, SwitchAudioSource lists the outputs again.
+local FRESH = 120
 
 local controls = sbar.add("item", "controls", L.pill_item({
   position = "right",
@@ -82,24 +92,20 @@ for _, place in ipairs({
   row(place[1], {
     icon = { string = place[2], color = L.c("subtle") },
     label = { string = place[3], color = L.c("subtle") },
-    click_script = U.cmd("open 'x-apple.systempreferences:" .. place[4] .. "'; " .. U.bar
-      .. " --set controls popup.drawing=off"),
-  })
+    click_script = U.cmd("open 'x-apple.systempreferences:" .. place[4] .. "'"),
+  }):subscribe("mouse.clicked", M.close)
 end
 
 row("settings", {
   icon = { string = G.settings, color = L.c("subtle") },
   label = { string = "System Settings…", color = L.c("subtle") },
-  click_script = U.cmd("open -b com.apple.systempreferences; " .. U.bar .. " --set controls popup.drawing=off"),
-})
+  click_script = U.cmd("open -b com.apple.systempreferences"),
+}):subscribe("mouse.clicked", M.close)
 
 sbar.add("event", "noah_controls")
+sbar.add("event", "noah_outputs")
 
--- Rows close the popup through SketchyBar's CLI, so whether it's open is SketchyBar's to say.
-local function open()
-  local drawing = (controls:query().popup or {}).drawing
-  return drawing == true or drawing == "on"
-end
+local function open() return M.is_open(controls.name) end
 
 local function volume_glyph(v, muted)
   if muted or v == 0 then return G.volume_off end
@@ -113,25 +119,53 @@ local function show_volume(v, muted)
 end
 
 -- Output names are often a person's ("Wren's AirPods"): private mode numbers them instead.
-local playing, names = nil, {}
+-- From Noah's Mac (mac, its rows, while heard within FRESH) or SwitchAudioSource (playing, names).
+local playing, names, mac, heard = nil, {}, nil, nil
+local function from_mac() return mac ~= nil and heard ~= nil and os.time() - heard < FRESH end
+
 local function show_outputs()
+  local list = {}
+  if from_mac() then
+    for _, r in ipairs(mac) do
+      if r.kind == "item" and r.link then list[#list + 1] = r end
+    end
+  else
+    for _, name in ipairs(names) do list[#list + 1] = { text = name, checked = name == playing } end
+  end
   for i = 1, OUTPUTS do
-    local name = names[i]
-    if name then
-      local on = name == playing
+    local r = list[i]
+    if r then
+      local on, more = r.checked, r.link and r.link:match("picker") ~= nil
+      local text = more and r.text or P.text(r.text, "Output " .. i)
+      if r.subtitle then text = text .. "  ·  " .. r.subtitle end
       outputs[i]:set({
         drawing = true,
-        icon = { string = on and G.check or G.speaker, color = on and L.c("foam") or L.c("muted") },
-        label = { string = P.text(name, "Output " .. i), color = on and L.c("bright") or L.c("text") },
-        click_script = U.cmd("SwitchAudioSource -t output -s " .. U.quote(name)
+        icon = { string = on and G.check or more and G.more or G.speaker,
+                 color = on and L.c("foam") or L.c("muted") },
+        label = { string = text, color = on and L.c("bright") or more and L.c("subtle") or L.c("text") },
+        -- Noah's Mac's rows are clicked in Lua (below); SwitchAudioSource's switch in the shell.
+        click_script = r.link and "" or U.cmd("SwitchAudioSource -t output -s " .. U.quote(r.text)
           .. " >/dev/null; " .. U.bar .. " --trigger noah_controls"),
       })
     else
       outputs[i]:set({ drawing = false })
     end
   end
+  return list
 end
 P.watch(show_outputs)
+
+for i = 1, OUTPUTS do
+  outputs[i]:subscribe("mouse.clicked", function()
+    if not from_mac() then return end
+    local list = show_outputs()
+    local r = list[i]
+    if not (r and r.link) then return end
+    sbar.exec(U.open(r.link))
+    -- The Sound settings take over from here.
+    if r.link:match("picker") then M.close() end
+  end)
+end
 
 -- SwitchAudioSource's JSON, one device a line: {"name": "…", "type": "output", …}. Escaped quotes
 -- stand aside as \1 while the name is matched, so one inside it doesn't cut it short.
@@ -159,15 +193,16 @@ local function refresh()
       show_volume(tonumber(v) or 0, m == "true")
     end)
   -- A plain first line keeps the output text: SbarLua hands back output that parses as JSON as a
-  -- table instead.
-  sbar.exec("echo outputs; SwitchAudioSource -c -t output -f json 2>/dev/null; echo '--'; "
+  -- table instead. Not while Noah's Mac answers: its list has the AirPlay speakers too.
+  if not from_mac() then sbar.exec("echo outputs; SwitchAudioSource -c -t output -f json 2>/dev/null; echo '--'; "
     .. "SwitchAudioSource -a -t output -f json 2>/dev/null",
     function(out)
       local current, all = tostring(out or ""):match("^outputs\n(.-)%-%-\n(.*)$")
       playing, names = device(current or ""), {}
       for line in (all or ""):gmatch("[^\n]+") do names[#names + 1] = device(line) end
       show_outputs()
-    end)
+    end) end
+  sbar.exec(U.open("noahsmac://outputs"))
   sbar.exec("blueutil --power 2>/dev/null", function(out)
     bt_on = tostring(out or ""):match("^1") ~= nil
     show_bluetooth()
@@ -210,14 +245,14 @@ bluetooth:subscribe("mouse.clicked", function()
   sbar.exec(U.cmd("blueutil --power " .. (bt_on == false and "1" or "0") .. "; " .. U.bar .. " --trigger noah_controls"))
 end)
 
-controls:subscribe("mouse.clicked", function()
-  controls:set({ popup = { drawing = "toggle" } })
-  if open() then refresh() end
-end)
-controls:subscribe("mouse.exited.global", function()
-  armed = false
-  controls:set({ popup = { drawing = false } })
-end)
+U.hover(controls, { controls }, {
+  pin = true,
+  on_open = function() refresh() end,
+  on_close = function()
+    armed = false
+    show_bluetooth()
+  end,
+})
 controls:subscribe("volume_change", function(env)
   local v = tonumber(env.INFO)
   if open() then
@@ -228,4 +263,15 @@ controls:subscribe("volume_change", function(env)
 end)
 controls:subscribe("noah_controls", function()
   if open() then refresh() end
+end)
+-- Read even while shut (it comes only when asked, or as a speaker is found), so the next open
+-- shows it at once.
+controls:subscribe("noah_outputs", function()
+  heard = os.time()
+  U.read_rows(FILE, function(list)
+    if list then
+      mac = list
+      show_outputs()
+    end
+  end)
 end)

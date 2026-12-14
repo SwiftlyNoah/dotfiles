@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let portal = Portal()
   private let room = RoomFeed(cli: RoomCLI.configured())
   private let menuFile = MenuFile()
+  private let outputs = OutputsFeed()
+  private let users = UsersFeed()
   private var barGuard: BarGuard?
   private var roomScenes: RoomScenes?
   private var scenesTriedAt: Date?
@@ -125,6 +127,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self?.updateIcon()
         self?.menuChanged()
       }
+    case "outputs", "output":
+      outputs.handle(url)
+    case "users", "switch-user", "login-window", "users-settings":
+      users.handle(url)
     case "wallpaper":
       guard let frame = query(url, "frame") else { return }
       if frame == "sun" {

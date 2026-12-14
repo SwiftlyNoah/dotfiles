@@ -102,7 +102,8 @@ test("with BAR_TEST=1 nothing reaches outside the bar: every side effect is logg
 end)
 
 test("without BAR_TEST the load asks Noah's Mac, Noah's Pool and Hammerspoon, and clicks name this bar", function()
-  local W = S.load({ env = { BAR_NAME = "sketchybar-x" } })
+  local W = S.load({ env = { BAR_NAME = "sketchybar-x" },
+    rules = { { "SwitchAudioSource", 'outputs\n{"name": "Desk"}\n--\n{"name": "Desk"}\n' } } })
   local ran = {}
   for _, c in ipairs(W.commands) do
     if c.via == "exec" and reaches_out(c.cmd) then ran[#ran + 1] = c end
@@ -110,7 +111,10 @@ test("without BAR_TEST the load asks Noah's Mac, Noah's Pool and Hammerspoon, an
   eq(#ran, 4, "side effects at load")
   assert(find(ran, "^open %-g 'noahsmac://moon'$") and find(ran, "^open %-g 'noahspool://pool'")
     and find(ran, "BarPrivacy%.push%(true%)") and find(ran, "BarFocus%(%)"), "the four load-time asks")
-  assert(W.items["controls.displays"].props.click_script:match("; sketchybar%-x %-%-set controls popup%.drawing=off$"))
+  W.fire("noah_controls") -- nothing while shut
+  W.fire("mouse.clicked", nil, "controls")
+  local switch = W.items["controls.output.1"].props.click_script or ""
+  assert(switch:match("; sketchybar%-x %-%-trigger noah_controls$"), switch)
   eq(W.bar_name, "sketchybar-x", "bar name")
 end)
 
@@ -195,29 +199,214 @@ test("U.age and U.iso read noah-os times with any offset", function()
   eq(U.age("yesterday"), nil, "not a time")
 end)
 
-test("U.hover keeps one popup open across a pill's items, and pins on a click", function()
+-- Two popups on a test bar of their own: a, a pill of two items (a1, a2) with one row, and b,
+-- a pill of one with a row, plus c, a pill with no popup. Returns the world, the opens and closes
+-- each popup saw, and helpers to move the pointer.
+local function menus_world()
   local W = S.load()
   local U = package.loaded.util
-  local a = sbar.add("item", "t.a", { position = "left" })
+  local Mn = package.loaded.menus
+  local a1 = sbar.add("item", "t.a1", { position = "left" })
+  local a2 = sbar.add("item", "t.a2", { position = "left" })
   local b = sbar.add("item", "t.b", { position = "left" })
-  local opened = 0
-  U.hover(a, { a, b }, { pin = true, on_open = function() opened = opened + 1 end })
-  local function shown() return W.items["t.a"].props.popup and W.items["t.a"].props.popup.drawing end
-  W.fire("mouse.entered", nil, "t.a")
-  eq(shown(), true, "open on enter")
-  W.fire("mouse.exited", nil, "t.a")
-  W.fire("mouse.entered", nil, "t.b")
+  local c = sbar.add("item", "t.c", { position = "left" })
+  local log = {}
+  U.hover(a1, { a1, a2 }, { pin = true, on_open = function() log[#log + 1] = "open a" end,
+    on_close = function() log[#log + 1] = "close a" end })
+  U.hover(b, { b }, { pin = true, on_open = function() log[#log + 1] = "open b" end,
+    on_close = function() log[#log + 1] = "close b" end })
+  Mn.row("t.a1", sbar.add("item", "t.a.row", { position = "popup.t.a1" }))
+  Mn.row("t.b", sbar.add("item", "t.b.row", { position = "popup.t.b" }))
+  Mn.neutral({ c })
+  local P = {}
+  function P.shown(name)
+    local p = W.items[name].props.popup
+    return p ~= nil and p.drawing == true
+  end
+  -- The popups on show, by pill: "a", "b", "" or (never) both.
+  function P.open()
+    return (P.shown("t.a1") and "a" or "") .. (P.shown("t.b") and "b" or "")
+  end
+  function P.enter(name) W.fire("mouse.entered", nil, name) end
+  function P.leave(name) W.fire("mouse.exited", nil, name) end
+  function P.away() W.fire("mouse.exited.global", nil, "t.a1") end
+  function P.back() W.fire("mouse.entered.global", nil, "t.a1") end
+  function P.click(name) W.fire("mouse.clicked", nil, name) end
+  return W, log, P
+end
+
+test("hover: a popup opens once the pointer rests on its pill, and a quick sweep across opens nothing", function()
+  local W, log, P = menus_world()
+  P.enter("t.a1")
+  eq(P.open(), "", "not yet")
+  W.advance(0.1)
+  eq(P.open(), "a", "open after a moment")
+  P.leave("t.a1")
   W.advance(1)
-  eq(shown(), true, "still open moving to the next item")
-  W.fire("mouse.exited", nil, "t.b")
+  eq(P.open(), "", "closed after leaving")
+  -- Across a, then b, then off the bar, a few hundredths of a second each.
+  P.enter("t.a1")
+  W.advance(0.03)
+  P.leave("t.a1")
+  P.enter("t.b")
+  W.advance(0.03)
+  P.leave("t.b")
   W.advance(1)
-  eq(shown(), false, "closed after leaving")
-  W.fire("mouse.clicked", nil, "t.a")
+  eq(table.concat(log, ", "), "open a, close a", "a sweep opened something")
+end)
+
+test("hover: one popup across a pill's items, and back in time keeps it", function()
+  local W, log, P = menus_world()
+  P.enter("t.a1")
+  W.advance(0.1)
+  P.leave("t.a1")
+  P.enter("t.a2")
   W.advance(1)
-  eq(shown(), true, "pinned by a click")
-  W.fire("mouse.exited.global", nil, "t.a")
-  eq(shown(), false, "closed by a click outside")
-  eq(opened, 3, "on_open runs")
+  eq(P.open(), "a", "still open on the pill's next item")
+  P.leave("t.a2")
+  W.advance(0.2)
+  P.enter("t.a2")
+  W.advance(1)
+  eq(P.open(), "a", "back within the grace")
+  eq(table.concat(log, ", "), "open a", "no close and reopen")
+end)
+
+test("hover: crossing the gap down into the popup keeps it, and inside it stays open over the corners", function()
+  local W, log, P = menus_world()
+  P.enter("t.a1")
+  W.advance(0.1)
+  -- Down off the pill, over the bar's edge and the gap, into the popup, slowly.
+  P.leave("t.a1")
+  W.advance(0.1)
+  P.away()
+  W.advance(0.15)
+  P.back()
+  W.advance(0.1)
+  P.enter("t.a.row")
+  W.advance(1)
+  eq(P.open(), "a", "closed on the way down")
+  -- Off the row into the popup's empty corner, for as long as it likes.
+  P.leave("t.a.row")
+  W.advance(5)
+  eq(P.open(), "a", "closed in the popup's corner")
+  -- Onto a pill with no popup: closes.
+  P.enter("t.c")
+  W.advance(0.2)
+  eq(P.open(), "", "open over a pill with no popup")
+  eq(table.concat(log, ", "), "open a, close a", "opens and closes")
+end)
+
+test("handoff: with one popup open, the next pill's opens at once, with no gap and never two", function()
+  local W, log, P = menus_world()
+  P.enter("t.a1")
+  W.advance(0.1)
+  P.leave("t.a1")
+  P.enter("t.b")
+  eq(P.open(), "b", "swapped in the same moment")
+  P.leave("t.b")
+  P.enter("t.a2")
+  eq(P.open(), "a", "and back")
+  W.advance(1)
+  eq(table.concat(log, ", "), "open a, close a, open b, close b, open a", "each close before the next open")
+  -- A pinned popup hands its pin on: the next stays open with the pointer gone.
+  P.click("t.a2")
+  P.leave("t.a2")
+  P.enter("t.b")
+  P.leave("t.b")
+  W.advance(1)
+  eq(P.open(), "b", "the pin went with the handoff")
+end)
+
+test("click: pins a hovered popup, a second click closes it until the pointer comes back", function()
+  local W, log, P = menus_world()
+  P.enter("t.b")
+  W.advance(0.1)
+  P.click("t.b")
+  P.leave("t.b")
+  W.advance(1)
+  eq(P.open(), "b", "pinned stays open off the pill")
+  P.enter("t.b")
+  P.click("t.b")
+  eq(P.open(), "", "a second click closes")
+  W.advance(1)
+  eq(P.open(), "", "and hovering on doesn't reopen it")
+  P.leave("t.b")
+  P.enter("t.b")
+  W.advance(0.1)
+  eq(P.open(), "b", "back on the pill reopens it")
+  -- A click before the hover's moment opens and pins at once.
+  P.leave("t.b")
+  W.advance(1)
+  P.enter("t.a1")
+  P.click("t.a1")
+  eq(P.open(), "a", "a click opens at once")
+  eq(table.concat(log, ", "), "open b, close b, open b, close b, open a", "opens and closes")
+end)
+
+test("away: leaving the bar and every popup closes even a pinned one, unless the pointer is back in time", function()
+  local W, log, P = menus_world()
+  P.click("t.a1")
+  P.away()
+  W.advance(0.1)
+  P.back()
+  P.enter("t.a.row")
+  W.advance(1)
+  eq(P.open(), "a", "back in time")
+  P.away()
+  -- SketchyBar sends every item mouse.exited after mouse.exited.global.
+  P.leave("t.a.row")
+  P.leave("t.a1")
+  W.advance(1)
+  eq(P.open(), "", "gone for good")
+end)
+
+test("a row's action closes its popup through the machine, and the next hover opens it again", function()
+  local W, log, P = menus_world()
+  P.enter("t.b")
+  W.advance(0.1)
+  P.enter("t.b.row")
+  package.loaded.menus.close()
+  eq(P.open(), "", "closed by the row")
+  -- Popups closed from outside the machine come back on the next enter all the same.
+  P.leave("t.b.row")
+  P.enter("t.a1")
+  W.advance(0.1)
+  W.items["t.a1"].props.popup.drawing = false
+  P.leave("t.a1")
+  P.enter("t.a2")
+  eq(P.open(), "a", "shown again")
+  eq(table.concat(log, ", "), "open b, close b, open a", "opens and closes")
+end)
+
+test("the bar's popups: every popup's rows count as inside it, and pills with none as neutral", function()
+  local W = S.load({ rules = { { "SwitchAudioSource", 'outputs\n{"name": "Desk"}\n--\n{"name": "Desk"}\n' } } })
+  W.fire("mouse.entered", nil, "controls")
+  W.advance(0.1)
+  eq(W.items.controls.props.popup.drawing, true, "Controls on hover")
+  W.fire("mouse.exited", nil, "controls")
+  W.fire("mouse.entered", nil, "controls.bluetooth")
+  W.advance(1)
+  eq(W.items.controls.props.popup.drawing, true, "kept open in its rows")
+  W.fire("mouse.exited", nil, "controls.bluetooth")
+  W.fire("mouse.entered", nil, "pool")
+  eq(W.items.controls.props.popup.drawing, false, "handed off to the pool")
+  eq(W.items.pool.props.popup.drawing, true, "the pool's open")
+  W.fire("mouse.exited", nil, "pool")
+  W.fire("mouse.entered", nil, "front_app")
+  W.advance(1)
+  eq(W.items.pool.props.popup.drawing, false, "closed over the app in front")
+  W.fire("mouse.entered", nil, "moon")
+  W.advance(0.1)
+  W.fire("mouse.exited", nil, "moon")
+  W.fire("mouse.entered", nil, "moon.row.1")
+  W.advance(1)
+  eq(W.items.moon.props.popup.drawing, true, "the moon's slots are its rows")
+  local open = 0
+  for _, name in ipairs(W.order) do
+    local p = W.items[name].props.popup
+    if p and p.drawing == true then open = open + 1 end
+  end
+  eq(open, 1, "popups open at once")
 end)
 
 test("L.pill_item lays props over the shared pill, its gap on the side away from the edge", function()

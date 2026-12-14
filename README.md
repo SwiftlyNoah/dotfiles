@@ -60,14 +60,17 @@ to the chimes.
 - **A bar of my own in place of the menu bar** ([`home/.config/sketchybar`](home/.config/sketchybar),
   [SketchyBar](https://github.com/FelixKratz/SketchyBar) in Lua): a translucent, blurred Lilac
   Moon band across the top that runs on around the screen as a thin frame with rounded inner
-  corners, so the desktop sits inside it, with pills on the band. The moon (Noah's Mac's, with
-  its menu on a click) and any Focus, the Spaces as colored chips once there are two or more, and
+  corners, so the desktop sits inside it, with pills on the band. Every pill's popup opens as the
+  pointer rests on it and hands off to the next pill's at once, as the system menu bar's menus do,
+  and stays open while the pointer is in it; a click pins one ([`menus.lua`](home/.config/sketchybar/menus.lua)).
+  The moon (Noah's Mac's, with its menu) and any Focus, the Spaces as colored chips once there are two or more, and
   the app in front; in the middle, what's on now or next from my day (tomorrow's first thing once
   it's done), an exam this week and the count of concerns, quieter, and saying how old, when
   noah-os's data is old (hover for the rest); then the alerts that ask me to act, headphones, the VPN,
   Time Machine and anything else only while it has something to say, the account pool (Noah's
-  Pool's panel on a click), the Studio's CPU and memory pressure, Controls (volume, sound output,
-  Bluetooth) and the clock with seconds. It shows names and titles only while
+  Pool's panel on a click), the Studio's CPU and memory pressure, a user switcher (Fast User
+  Switching to another account on the Mac, or the login window, through Noah's Mac), Controls
+  (volume, the sound outputs with AirPlay speakers among them, Bluetooth) and the clock with seconds. It shows names and titles only while
   nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
   macOS's own menu bar and Dock never appear: the menu bar never hides and the bar is drawn
   over it, a solid band that covers it whole (the app menus are ⌘⇧/ and ⌃F2 away), Hammerspoon
@@ -264,7 +267,9 @@ fine way to start.
   leading `~` for home; it goes to `~/Pictures/Wallpapers/fixed.png`),
   and the ssh host whose noah-os the menu bar's Room section uses on a Mac without its own
   (`roomHost`, such as `studio`; `null` for none), and the tailnet machine whose portal it
-  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own), and
+  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own), the
+  AirPlay speakers Controls always lists, for one reached only over a direct link that isn't
+  always announced (`airPlayReceivers`, their names; `[]` for only those found), and
   the account the sensor log runs as (`studioSensors`: `{ "user": "<account>" }`; `null` for
   no log), and whether the fan job runs (`fanControl`). In an
   account people share, `workspaceAuthors` names each person (`people`: their name, keyed by

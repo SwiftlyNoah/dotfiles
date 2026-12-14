@@ -1,0 +1,204 @@
+-- Every popup on the bar opens and closes here, so they all behave as one menu bar:
+--   hover    a pill's popup opens as the pointer rests on it (after OPEN, so a sweep across the
+--            bar opens nothing), and closes LEAVE after the pointer leaves, unless it reached the
+--            popup first, so crossing the gap down to it never closes it.
+--   handoff  with one open, moving onto another pill swaps them at once, with no close and reopen
+--            between, and a popup opened by a click hands its click on: the system menu bar's feel.
+--   inside   once the pointer is in a popup it stays open over the popup's empty corners too, and
+--            closes when the pointer reaches a pill of no popup (after NEUTRAL) or leaves the bar
+--            and every popup (after AWAY, so a slow crossing of the gap doesn't count).
+--   click    pins a hovered popup open (a menu's own pill: the moon, Controls, the Studio); a
+--            second click closes it until the pointer leaves and comes back. A row that does
+--            something closes its popup through M.close().
+-- Only one popup is ever open. The state machine (M.machine) knows nothing of SketchyBar, so the
+-- tests drive it with a clock of their own; M.hover and M.row connect it to the items.
+local M = {}
+
+M.timing = { open = 0.08, leave = 0.3, neutral = 0.15, away = 0.25 }
+
+-- show(name, on) draws or hides name's popup; later(seconds, fn) runs fn after a while.
+function M.machine(show, later)
+  local m = { menus = {}, open = nil, pinned = false, engaged = false, over = nil, held = nil, outside = false }
+  -- Each event takes a ticket; a delayed close runs only if no event came after the one that
+  -- asked for it, so a pointer that came back in time keeps the popup.
+  local ticket = 0
+  local function take()
+    ticket = ticket + 1
+    return ticket
+  end
+
+  local function close()
+    local name = m.open
+    if not name then return end
+    m.open, m.pinned, m.engaged = nil, false, false
+    show(name, false)
+    local spec = m.menus[name]
+    if spec.on_close then spec.on_close() end
+  end
+
+  local function open(name, pinned)
+    if m.open ~= name then
+      close()
+      m.open, m.engaged = name, false
+      local spec = m.menus[name]
+      if spec.on_open then spec.on_open() end
+    end
+    m.pinned = pinned
+    show(name, true)
+  end
+
+  -- Closes the popup open now after `seconds`, if nothing else happened meanwhile and it's still
+  -- neither pinned nor under the pointer.
+  local function close_later(seconds)
+    local mine, name = take(), m.open
+    later(seconds, function()
+      if ticket == mine and m.open == name and not m.pinned and m.over ~= name then close() end
+    end)
+  end
+
+  function m.add(name, spec)
+    m.menus[name] = spec or {}
+  end
+
+  -- The pointer came onto one of name's pills ("pill") or popup rows ("row").
+  function m.enter(name, part)
+    take()
+    m.over, m.outside = name, false
+    if part == "row" then
+      if m.open == name then m.engaged = true end
+      return
+    end
+    if m.held == name then return end
+    if m.open == name then
+      -- Back on the pill: leaving it again closes, unless the pointer goes down into the popup.
+      m.engaged = false
+      show(name, true)
+      return
+    end
+    if m.open then
+      open(name, m.pinned)
+      return
+    end
+    later(M.timing.open, function()
+      if m.over == name and not m.open and m.held ~= name then open(name, false) end
+    end)
+  end
+
+  function m.leave(name, part)
+    if m.over == name then m.over = nil end
+    if part ~= "row" and m.held == name then m.held = nil end
+    if m.open == name and not m.pinned and not m.engaged then
+      close_later(M.timing.leave)
+    else
+      take()
+    end
+  end
+
+  -- The pointer is on a pill with no popup of its own.
+  function m.neutral()
+    m.over, m.outside = nil, false
+    m.held = nil
+    if m.open and not m.pinned then
+      close_later(M.timing.neutral)
+    else
+      take()
+    end
+  end
+
+  -- The pointer left the bar and every popup (mouse.exited.global).
+  function m.away()
+    m.over, m.outside, m.held = nil, true, nil
+    take()
+    if not m.open then return end
+    -- Not by ticket: SketchyBar sends every item a mouse.exited right after this.
+    later(M.timing.away, function()
+      if m.outside then close() end
+    end)
+  end
+
+  -- The pointer is back on the bar or a popup (mouse.entered.global): an item's enter follows, or
+  -- the pointer is on a popup's edge, where it counts as reaching the popup if a row follows soon.
+  function m.back()
+    m.outside = false
+    if m.open and not m.pinned and not m.engaged and m.over ~= m.open then
+      close_later(M.timing.leave)
+    else
+      take()
+    end
+  end
+
+  -- A click on one of name's pills, for a popup that pins.
+  function m.click(name)
+    take()
+    m.over = name
+    if m.open == name and m.pinned then
+      close()
+      m.held = name
+    else
+      m.held = nil
+      open(name, true)
+    end
+  end
+
+  -- Closes whichever popup is open: a row did what it says, or the pill went away.
+  function m.close()
+    take()
+    m.over = nil
+    close()
+  end
+
+  function m.is_open(name) return m.open == name end
+
+  return m
+end
+
+-- The bar's own machine, drawing through SketchyBar. Every item file shares it (require caches it).
+local bar = M.machine(function(name, on) sbar.set(name, { popup = { drawing = on } }) end,
+  function(seconds, fn) sbar.delay(seconds, fn) end)
+M.bar = bar
+local claimed = {}
+
+-- The global events reach every item that subscribes; the machine takes them once per event, and
+-- a second time is harmless, so each popup's pill subscribes.
+local function globals(item)
+  item:subscribe("mouse.exited.global", function() bar.away() end)
+  item:subscribe("mouse.entered.global", function() bar.back() end)
+end
+
+-- One popup for a pill of one or more items (the first is the one whose popup it is). opts.pin
+-- makes a click pin it; on_open runs as it opens (to refresh what it shows), on_close as it closes.
+function M.hover(owner, items, opts)
+  opts = opts or {}
+  bar.add(owner.name, { on_open = opts.on_open, on_close = opts.on_close })
+  for _, item in ipairs(items) do
+    claimed[item.name] = true
+    item:subscribe("mouse.entered", function() bar.enter(owner.name, "pill") end)
+    item:subscribe("mouse.exited", function() bar.leave(owner.name, "pill") end)
+    if opts.pin then item:subscribe("mouse.clicked", function() bar.click(owner.name) end) end
+  end
+  globals(owner)
+end
+
+-- A row of owner's popup (by name): the pointer on it is the pointer in the popup.
+function M.row(owner, item)
+  if claimed[item.name] then return end
+  claimed[item.name] = true
+  item:subscribe("mouse.entered", function() bar.enter(owner, "row") end)
+  item:subscribe("mouse.exited", function() bar.leave(owner, "row") end)
+end
+
+-- The bar's other pills: the pointer on one of them closes a hovered popup (items/init.lua passes
+-- every item on the band, once they all exist).
+function M.neutral(items)
+  for _, item in ipairs(items) do
+    if not claimed[item.name] then
+      claimed[item.name] = true
+      item:subscribe("mouse.entered", function() bar.neutral() end)
+    end
+  end
+end
+
+function M.close() bar.close() end
+function M.is_open(name) return bar.is_open(name) end
+
+return M

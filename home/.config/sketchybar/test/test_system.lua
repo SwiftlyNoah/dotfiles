@@ -315,6 +315,7 @@ test("Controls: asks macOS only while open; a volume key moves the slider from I
   W.fire("volume_change", { INFO = "60" })
   eq(count(W, "osascript", from), 2, "volume read while open")
   W.fire("mouse.exited.global", nil, "controls")
+  W.advance(1)
   W.fire("volume_change", { INFO = "20" })
   W.fire("noah_controls")
   eq(count(W, "osascript", from), 2, "reads once shut")
@@ -391,6 +392,55 @@ test("Controls: Bluetooth goes off only on a second click, and back on in one", 
   eq(W.label("controls.bluetooth"), "Bluetooth · off", "off")
   W.fire("mouse.clicked", nil, "controls.bluetooth")
   eq(last(W, "blueutil %-%-power 1"), "blueutil --power 1; sketchybar --trigger noah_controls", "on in one click")
+end)
+
+test("Controls: Noah's Mac's outputs, AirPlay speakers among them, once it answers; SwitchAudioSource until then", function()
+  local dir = S.home .. "/Library/Application Support/Noah's Mac"
+  assert(os.execute('mkdir -p "' .. dir .. '"'))
+  local f = assert(io.open(dir .. "/outputs.json", "w"))
+  f:write([[{"rows": [
+    {"kind": "item", "text": "Kestrel Desk Speakers", "link": "noahsmac://output?uid=FixtureDeskSpeakers"},
+    {"kind": "item", "text": "Loft", "subtitle": "AirPlay", "checked": true, "link": "noahsmac://output?airplay=Loft"},
+    {"kind": "item", "text": "Marlow's Kitchen", "subtitle": "AirPlay", "link": "noahsmac://output?airplay=Marlow%27s%20Kitchen"},
+    {"kind": "item", "text": "More outputs…", "subtitle": "AirPlay nearby", "link": "noahsmac://output?picker=1"}
+  ]}]])
+  f:close()
+  local W = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG },
+                   rules = { { "SwitchAudioSource", read("outputs.txt") }, { "blueutil", "1\n" } } })
+  local from = #W.commands
+  W.fire("mouse.clicked", nil, "controls")
+  eq(count(W, "SwitchAudioSource", from), 1, "the wired list first")
+  assert(last(W, "noahsmac://outputs"), "Noah's Mac wasn't asked")
+  eq(W.label("controls.output.1"), "Output 1", "SwitchAudioSource's, private")
+  W.fire("noah_outputs")
+  eq(W.label("controls.output.2"), "Output 2  ·  AirPlay", "a speaker, private")
+  W.fire("noah_privacy", { ON = "0" })
+  eq(W.label("controls.output.1"), "Kestrel Desk Speakers", "wired")
+  eq(W.label("controls.output.2"), "Loft  ·  AirPlay", "the AirPlay speaker playing")
+  eq(W.icon("controls.output.2"), "\u{F012C}", "checked")
+  eq(W.label("controls.output.4"), "More outputs…  ·  AirPlay nearby", "the Sound settings")
+  assert(not W.drawing("controls.output.5"), "a row too many")
+  eq(prop(W, "controls.output.3", "click_script"), "", "no shell switch for Noah's Mac's rows")
+  -- A click opens the row's link and keeps the popup; the Sound settings close it.
+  W.fire("mouse.clicked", nil, "controls.output.3")
+  assert(last(W, "noahsmac://output%?airplay=Marlow%%27s%%20Kitchen"), "the speaker's link")
+  eq(prop(W, "controls", "popup", "drawing"), true, "open after picking a speaker")
+  W.fire("mouse.clicked", nil, "controls.output.4")
+  assert(last(W, "noahsmac://output%?picker=1"), "the picker's link")
+  eq(prop(W, "controls", "popup", "drawing"), false, "the Sound settings take over")
+  -- Opened again while Noah's Mac answers: no SwitchAudioSource.
+  W.advance(30)
+  local before = count(W, "SwitchAudioSource", from)
+  W.fire("mouse.clicked", nil, "controls")
+  eq(count(W, "SwitchAudioSource", from), before, "SwitchAudioSource with Noah's Mac answering")
+  eq(W.label("controls.output.2"), "Loft  ·  AirPlay", "its list straight away")
+  W.fire("mouse.clicked", nil, "controls")
+  -- Quiet for longer than FRESH: back to SwitchAudioSource.
+  W.advance(200)
+  W.fire("mouse.clicked", nil, "controls")
+  eq(count(W, "SwitchAudioSource", from), before + 1, "SwitchAudioSource once Noah's Mac is quiet")
+  eq(W.label("controls.output.1"), "Kestrel Desk Speakers", "its list")
+  os.remove(dir .. "/outputs.json")
 end)
 
 S.done()

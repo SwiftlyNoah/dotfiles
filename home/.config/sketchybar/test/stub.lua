@@ -220,7 +220,7 @@ function S.load(opts)
   io.stderr = { write = function(self, ...) W.stderr = W.stderr .. table.concat({ ... }) return self end }
   package.path = real.path
   for name in pairs(package.loaded) do
-    if name == "bar" or name == "lilac" or name == "util" or name == "items" or name:match("^items%.")
+    if name == "bar" or name == "lilac" or name == "util" or name == "menus" or name == "items" or name:match("^items%.")
       or name == "sketchybar" or name == "icon_map" then
       package.loaded[name] = nil
     end
