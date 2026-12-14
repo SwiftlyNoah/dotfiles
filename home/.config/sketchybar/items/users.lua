@@ -1,0 +1,112 @@
+-- The user switcher: Control Center's user menu, in Lilac Moon. A small person on the bar; hover for
+-- this Mac's people, this account checked and the others marked when they're signed in, a click on
+-- one switches to them (Fast User Switching: their session as they left it, or the login prompt),
+-- and the login window and the Users & Groups settings below. Noah's Mac lists the people and makes
+-- the switch (apps/noahs-mac, Users.swift): opening asks it (noahsmac://users), the rows arrive as
+-- `noah_users` (users.json, in the moon's row format), and every row's link goes back to it. No
+-- password passes through here: the login window asks, as it always does.
+-- Other people's names stay off a shared screen: private mode numbers them.
+local L = require("lilac")
+local U = require("util")
+local M = require("menus")
+local P = require("items.privacy")
+
+local FILE = U.home .. "/Library/Application Support/Noah's Mac/users.json"
+local ROWS = 10
+local G = { person = "\u{F0004}", check = "\u{F012C}", login = "\u{F0342}", settings = "\u{F0493}" }
+
+sbar.add("event", "noah_users")
+
+local users = sbar.add("item", "users", L.pill_item({
+  position = "right",
+  icon = { string = G.person, color = L.c("iris"), padding_right = L.inset },
+  label = { drawing = false },
+  popup = { align = "right" },
+}))
+
+local rows, slots, hovered = nil, {}, nil
+
+local function clickable(r) return r and r.kind == "item" and r.enabled ~= false and r.link ~= nil end
+
+local function render()
+  local list = rows or { { kind = "info", text = "Asking Noah's Mac…" } }
+  local person = 0
+  for i = 1, ROWS do
+    local r, slot = list[i], slots[i]
+    if not r then
+      slot:set({ drawing = false })
+    else
+      local opts = {
+        drawing = true,
+        icon = { drawing = true, string = "", color = L.c("muted") },
+        label = { string = r.text, font = L.fonts.row, color = L.c("text"), padding_left = L.join, width = "dynamic" },
+        background = { height = 26, drawing = i == hovered and clickable(r), color = L.c("overlay") },
+      }
+      if r.kind == "section" then
+        opts.icon.drawing = false
+        opts.label.font, opts.label.color, opts.label.padding_left = L.fonts.head, L.c("subtle"), 14
+      elseif r.kind == "info" then
+        opts.label.color = L.c("subtle")
+      elseif r.kind == "separator" then
+        opts.icon.drawing = false
+        opts.label.string, opts.label.width, opts.label.padding_left = " ", 240, 14
+        opts.background = { drawing = true, height = 1, color = L.c("overlay") }
+      else
+        local someone = r.checked or (r.link or ""):match("switch%-user") ~= nil
+        if someone then person = person + 1 end
+        local text = someone and P.text(r.text, r.checked and "This account" or ("Account " .. person)) or r.text
+        if r.subtitle then text = text .. "  ·  " .. r.subtitle end
+        opts.label.string = text
+        if r.checked then
+          opts.icon.string, opts.icon.color, opts.label.color = G.check, L.c("foam"), L.c("bright")
+        elseif someone then
+          opts.icon.string = G.person
+          opts.icon.color = r.subtitle and L.c("foam") or L.c("muted")
+        else
+          opts.icon.string = (r.link or ""):match("login%-window") and G.login or G.settings
+          opts.label.color = L.c("subtle")
+        end
+      end
+      slot:set(opts)
+    end
+  end
+end
+
+local function load()
+  U.read_rows(FILE, function(list)
+    if list then rows = list end
+    render()
+  end)
+end
+
+for i = 1, ROWS do
+  local slot = sbar.add("item", "users.row." .. i, {
+    position = "popup." .. users.name,
+    drawing = false,
+    icon = { width = 30, padding_left = 14, padding_right = 0, font = L.text(13.0) },
+    label = { padding_right = 16 },
+  })
+  slot:subscribe("mouse.clicked", function()
+    local r = rows and rows[i]
+    if not clickable(r) then return end
+    sbar.exec(U.open(r.link))
+    M.close()
+  end)
+  slot:subscribe("mouse.entered", function()
+    hovered = i
+    if clickable(rows and rows[i]) then slot:set({ background = { drawing = true } }) end
+  end)
+  slot:subscribe("mouse.exited", function()
+    if hovered == i then hovered = nil end
+    if clickable(rows and rows[i]) then slot:set({ background = { drawing = false } }) end
+  end)
+  slots[i] = slot
+end
+
+U.hover(users, { users }, {
+  pin = true,
+  on_open = function() sbar.exec(U.open("noahsmac://users")) end,
+})
+users:subscribe("noah_users", load)
+P.watch(render)
+load()

@@ -14,6 +14,7 @@
 -- takes 4 seconds and counts the lanes differently from the app.
 local L = require("lilac")
 local U = require("util")
+local M = require("menus")
 local P = require("items.privacy")
 
 local ASK = 300 -- seconds without an event before the bar asks for one
@@ -148,7 +149,7 @@ end)
 -- A click opens Noah's Pool's panel at the pointer, in place of this popup.
 U.hover(pool, { pool }, { on_open = render })
 pool:subscribe("mouse.clicked", function()
-  pool:set({ popup = { drawing = false } })
+  M.close()
   sbar.exec(U.open("noahspool://menu"))
 end)
 

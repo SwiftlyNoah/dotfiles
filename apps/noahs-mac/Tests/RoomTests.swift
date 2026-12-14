@@ -192,6 +192,7 @@ final class Tester {
     await feedTests()
     await menuExportTests()
     await guardTests()
+    await switcherTests()
   }
 
   func menuTests() async {
