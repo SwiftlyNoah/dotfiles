@@ -490,7 +490,150 @@ end):start()
 -- macOS turns a tap off if it ever answers too slowly: turn it back on.
 LightKeyTimer = hs.timer.doEvery(30, function()
   if not LightKeyTap:isEnabled() then LightKeyTap:start() end
+  if RoomKeyTap and not RoomKeyTap:isEnabled() then RoomKeyTap:start() end
+  if RoomMouseTap and not RoomMouseTap:isEnabled() then RoomMouseTap:start() end
 end)
+
+-- The room's lights from the mouse and Caps Lock (room-input.lua says what each press means):
+-- the MX Master's forward and back buttons step through the scenes, both together start the
+-- rainbow wave, as does Caps Lock tapped twice; Caps Lock twice and then "party" sets Party.
+-- Each runs `noah room` (noah-os) here, or on the local config's roomHost over ssh, as Noah's
+-- Mac does. A scene press while the last is still running is dropped, not queued, as is a wave
+-- while one runs. The buttons arrive as mouse buttons 4 and 5 (Hammerspoon's 3 and 4) when
+-- Logi Options+ leaves them alone, or, as Options+ sends its Back and Forward as swipe gestures
+-- nothing else can tell apart, as the keystrokes ⌃⌥⇧⌘[ and ⌃⌥⇧⌘] that Options+ is set to send
+-- for them. Either way they are kept from the app in front, so a browser doesn't also go back.
+local roomInputPath = hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"):match("^(.*)/") .. "/room-input.lua"
+local NOAH = HOME .. "/coding/noah-os/bin/noah"
+local roomTasks, sceneNames = {}, nil
+
+-- `noah room <args>` here, or on roomHost (the Mac with noah-os) when this Mac has none.
+local function roomCommand(args)
+  if hs.fs.attributes(NOAH) then return NOAH, { "room", table.unpack(args) } end
+  local host = localConfig and localConfig.roomHost
+  if type(host) ~= "string" or host == "" then return nil end
+  return "/usr/bin/ssh", { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host,
+    '"$HOME/coding/noah-os/bin/noah" room ' .. table.concat(args, " ") }
+end
+
+-- The scenes' names ("lilac-moon" is Lilac Moon), from the room's public export, read once.
+local function loadSceneNames()
+  local exe, args = roomCommand({ "export", "--public" })
+  if not exe or sceneNames then return end
+  sceneNames = {}
+  hs.task.new(exe, function(code, out)
+    local export = code == 0 and hs.json.decode(out or "")
+    for _, scene in ipairs(export and export.scenes or {}) do sceneNames[scene.key] = scene.name end
+  end, args):start()
+end
+
+local function sceneName(key)
+  return (sceneNames and sceneNames[key]) or (key:gsub("-", " "):gsub("^%l", string.upper))
+end
+
+-- One `noah room` run per kind ("scene", "effect") at a time.
+local function roomRun(kind, what)
+  if roomTasks[kind] and roomTasks[kind]:isRunning() then return end
+  local exe, args = roomCommand(kind == "scene" and { "scene", what, "--json" } or { "effect", what, "--json" })
+  if not exe then
+    hs.alert.show("No noah room on this Mac", 1.5)
+    return
+  end
+  loadSceneNames()
+  roomTasks[kind] = hs.task.new(exe, function(code, out, err)
+    hs.alert.closeAll()
+    if code == 0 then
+      if kind == "effect" then
+        hs.alert.show("Rainbow wave", 0.8)
+        return
+      end
+      -- next and prev answer with the scene they set; without one, no name is better than a wrong one.
+      local ok, result = pcall(hs.json.decode, out or "")
+      local key = ok and type(result) == "table" and type(result.scene) == "string" and result.scene
+        or (what ~= "next" and what ~= "prev" and what)
+      if key then hs.alert.show("Lights: " .. sceneName(key), 0.8) end
+      return
+    end
+    -- Words only, never what the room said: its answers can carry presence and sleep times.
+    print("noah room " .. kind .. " " .. what .. " exited " .. code .. "\n" .. (err or ""))
+    if code == 4 then
+      hs.alert.show("The room service isn't running", 1.5)
+    elseif code == 2 then
+      hs.alert.show("The room service doesn't know " .. (kind == "effect" and "that effect" or "that scene") .. " yet", 1.5)
+    else
+      hs.alert.show("The lights didn't change", 1.5)
+    end
+  end, args)
+  roomTasks[kind]:start()
+end
+
+local loadedInput, RoomInput = pcall(dofile, roomInputPath)
+if not loadedInput then
+  print("room-input.lua didn't load: " .. tostring(RoomInput))
+else
+  RoomPresses = RoomInput.new({
+    now = hs.timer.secondsSinceEpoch,
+    after = hs.timer.doAfter,
+    act = roomRun,
+  })
+
+  local types, props = hs.eventtap.event.types, hs.eventtap.event.properties
+  local sideButtons = { [3] = "prev", [4] = "next" }
+  RoomMouseTap = hs.eventtap.new({ types.otherMouseDown, types.otherMouseUp }, function(event)
+    local direction = sideButtons[event:getProperty(props.mouseEventButtonNumber)]
+    if not direction then return false end
+    if event:getType() == types.otherMouseDown then RoomPresses.button(direction) end
+    return true
+  end):start()
+
+  -- The chords Logi Options+ sends for the side buttons, and Caps Lock's toggles. While
+  -- Options+ is in front its own keystroke field gets the chord, so it can be recorded there.
+  local capsLock = hs.keycodes.map.capslock or 57
+  local alphaShift = hs.eventtap.event.rawFlagMasks.alphaShift
+  local chords = { [hs.keycodes.map["["]] = "prev", [hs.keycodes.map["]"]] = "next" }
+  local capsOn = hs.hid.capslock.get()
+  local capsQuietUntil = 0
+  RoomKeyTap = hs.eventtap.new({ types.keyDown, types.flagsChanged }, function(event)
+    if event:getType() == types.flagsChanged then
+      if event:getKeyCode() ~= capsLock then return false end
+      local on = (event:rawFlags() & alphaShift) ~= 0
+      -- Only a real change of state is a toggle, and not the one this sets back itself.
+      if on == capsOn then return false end
+      capsOn = on
+      if hs.timer.secondsSinceEpoch() < capsQuietUntil then return false end
+      local restore = RoomPresses.capsToggled(on)
+      if restore ~= nil then
+        hs.timer.doAfter(0.25, function()
+          if hs.hid.capslock.get() ~= restore then
+            capsQuietUntil = hs.timer.secondsSinceEpoch() + 0.5
+            hs.hid.capslock.set(restore)
+          end
+        end)
+      end
+      return false
+    end
+    local held = event:getProperty(props.keyboardEventAutorepeat) == 1
+    local flags = event:getFlags()
+    local direction = chords[event:getKeyCode()]
+    if direction and flags:containExactly({ "cmd", "alt", "ctrl", "shift" }) then
+      local front = hs.application.frontmostApplication()
+      if front and front:bundleID() == "com.logi.optionsplus" then return false end
+      if not held then RoomPresses.button(direction) end
+      return true
+    end
+    if held then return false end
+    -- Only right after a double tap, and never in a password field (macOS keeps those keys
+    -- from every tap anyway while secure input is on).
+    if not RoomPresses.listening() or hs.eventtap.isSecureInputEnabled() then return false end
+    local char
+    if not (flags.cmd or flags.ctrl or flags.alt) then
+      char = event:getCharacters(true)
+      char = char and char:lower():match("^%l$")
+    end
+    RoomPresses.key(char)
+    return false
+  end):start()
+end
 
 -- The Lilac Moon bar (home/.config/sketchybar). Three things it can't do itself:
 -- - Private mode. While anything captures the screen (a Zoom or Meet share, a recording: macOS
@@ -842,8 +985,10 @@ BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
   for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
 end, 1)
 
--- This file is a live link into the dotfiles repo: watch the real file, and reload on a save.
+-- This file is a live link into the dotfiles repo: watch the real file, and reload on a save,
+-- and the same for room-input.lua beside it.
 ConfigWatcher = hs.pathwatcher.new(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"), hs.reload):start()
+RoomInputWatcher = hs.pathwatcher.new(roomInputPath, hs.reload):start()
 hs.autoLaunch(true)
 hs.dockIcon(false)
 hs.menuIcon(false)

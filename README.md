@@ -46,8 +46,10 @@ to the chimes.
   as the print file for the desk mat.
 - **Noah's Mac in the menu bar** (the moon, [`apps/noahs-mac`](apps/noahs-mac)): my room's
   lights and automations, live from noah-os's `noah room` (the moon takes the light bars'
-  color, and fills with amber during wind down), with Focus (⌃⌥F) and Watch (⌃⌥W) from
-  anywhere, the other scenes, Room off, Leaving, Going to bed and an hour's pause; whether
+  color, and fills with amber during wind down), with Focus (⌃⌥F), Watch (⌃⌥W) and Party
+  (⌃⌥P, once the room has it) from anywhere, the other scenes (the fun ones in a family of
+  their own), Room off, Leaving, Going to bed, an hour's pause and the wake-up time (tomorrow
+  half an hour either way or an hour later in one click, any minute through Pick a time); whether
   my portal is up, with Open portal and Copy link (on a Mac that doesn't serve it, the
   portal on the tailnet machine named by `portalHost` in my settings); AirDrop on for 10, 30 or 60 minutes
   (the moon turns into radio waves while it's on); and the wallpaper following the sun or
@@ -173,6 +175,15 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. `vpn connected` gives the same answer as an exit code (0 connected, 1 not, 3 can't tell) in about 15 ms, from one `ifconfig` instead of the Cisco command line, for the menu bar. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
+
+**The room from the mouse and Caps Lock** (Hammerspoon, [`room-input.lua`](home/.hammerspoon/room-input.lua)):
+the MX Master's forward and back buttons step through the room's scenes (`noah room scene next`
+and `prev`), and both pressed together start the rainbow wave across the lights and the keyboard
+(`noah room effect rainbow`). Caps Lock tapped twice starts the wave too, and ends as it was;
+tapped twice and followed by typing `party`, it sets the Party scene instead. Logi Options+ sends
+the side buttons' Back and Forward as swipes nothing else can tell apart, so there they are set to
+the keystrokes ⌃⌥⇧⌘[ and ⌃⌥⇧⌘] (without Options+, they are plain mouse buttons 4 and 5, which
+work too). Either way the press is kept from the app in front, so a browser doesn't go back.
 
 **Apps and tools**:
 
@@ -817,7 +828,8 @@ home/
   .config/git/hooks/      the hooks dispatcher (gitleaks, then the repo's own hooks)
   .config/wezterm/        WezTerm
   .config/herdr/          herdr's config and chimes (its runtime files aren't tracked)
-  .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
+  .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys),
+                          and room-input.lua: the room from the mouse's side buttons and Caps Lock
   bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, github-setup, claude-setup,
                           mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
                           agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, once, repo-push

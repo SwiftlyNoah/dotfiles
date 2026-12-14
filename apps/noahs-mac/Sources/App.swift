@@ -25,7 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var barGuard: BarGuard?
   private var roomScenes: RoomScenes?
   private var scenesTriedAt: Date?
-  private var hotkeysRegistered = false
+  /// The scenes whose hotkeys are taken already.
+  private var hotkeysRegistered: Set<String> = []
   private var iconKey = ""
   /// The native menu's items above Quit while it's open, and what they show.
   private var menuItems: [NSMenuItem] = []
@@ -170,7 +171,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func current() -> Shown {
     let others = MenuExport.Others(portal: portal.status, airDropUntil: AirDrop.openUntil(), airDropUp: AirDrop.isUp,
                                    wallpaper: Wallpaper.current(), frames: Wallpaper.frames)
-    return Shown(room: RoomMenu.build(room.state, now: .now, pageAvailable: roomPage != nil), dots: roomScenes?.dots,
+    return Shown(room: RoomMenu.build(room.state, now: .now, pageAvailable: roomPage != nil, scenes: roomScenes?.scenes),
+                 dots: roomScenes?.dots,
                  others: MenuExport.otherRows(others, now: .now))
   }
 
@@ -238,16 +240,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     scenesTriedAt = .now
     Task {
       if case .ok(let data) = await room.cli.export(), let scenes = RoomScenes.decode(data) { roomScenes = scenes }
+      registerHotkeys()
       updateIcon()
       menuChanged()
     }
   }
 
-  /// ⌃⌥F and ⌃⌥W are taken from every other app only once `noah room` exists on this Mac.
+  /// ⌃⌥F and ⌃⌥W are taken from every other app only once `noah room` exists on this Mac, and
+  /// ⌃⌥P once its export lists the Party scene.
   private func registerHotkeys() {
-    guard !hotkeysRegistered, room.state.cliExists else { return }
-    hotkeysRegistered = true
-    for (key, hotkey) in RoomMenu.hotkeys {
+    guard room.state.cliExists else { return }
+    for key in RoomMenu.topScenes(roomScenes?.scenes) where !hotkeysRegistered.contains(key) {
+      guard let hotkey = RoomMenu.hotkeys[key] else { continue }
+      hotkeysRegistered.insert(key)
       Hotkeys.register(hotkey) { AppDelegate.shared?.run(.scene(key)) }
     }
   }
@@ -264,6 +269,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     guard room.state.cliExists else { return }
+    if case .pickWakeTime(let tomorrow) = action {
+      // After the menu has closed, so the picker's window takes the keys.
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        if let picked = WakePicker.ask(room.state.now?.wakeTime, tomorrow: tomorrow) {
+          run(.wakeTime(picked.at, tomorrow: picked.tomorrow))
+        }
+      }
+      return
+    }
     Task { report(await room.perform(action)) }
   }
 

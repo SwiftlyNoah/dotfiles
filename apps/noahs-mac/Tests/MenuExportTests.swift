@@ -117,7 +117,8 @@ extension Tester {
       let airDrop: [(String, Date?)] = [("AirDrop off", nil), ("AirDrop on", now + 600)]
       for path in fixtures {
         for (state, until) in airDrop {
-          let r = MenuExport.roomRows(menu(.live(room(path))), dots: scenes.dots) + MenuExport.otherRows(
+          // With the fun scenes, so Party's row at the top counts.
+          let r = MenuExport.roomRows(menu(.live(room(path)), scenes: funScenes.scenes), dots: funScenes.dots) + MenuExport.otherRows(
             .init(portal: portal, airDropUntil: until, wallpaper: .frame(3), frames: twelve), now: now, zone: zone)
           let parents = Dictionary(r.compactMap { row in row.id.map { ($0, row.group) } }, uniquingKeysWith: { a, _ in a })
           func chain(_ id: String?) -> Set<String> {
