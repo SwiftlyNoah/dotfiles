@@ -223,7 +223,7 @@ local function menus_world()
     local p = W.items[name].props.popup
     return p ~= nil and p.drawing == true
   end
-  -- The popups on show, by pill: "a", "b", "" or (never) both.
+  -- The popups on show, by pill: "a", "b", "" or, for a moment in a handoff, "ab".
   function P.open()
     return (P.shown("t.a1") and "a" or "") .. (P.shown("t.b") and "b" or "")
   end
@@ -296,15 +296,18 @@ test("hover: crossing the gap down into the popup keeps it, and inside it stays 
   eq(table.concat(log, ", "), "open a, close a", "opens and closes")
 end)
 
-test("handoff: with one popup open, the next pill's opens at once, with no gap and never two", function()
+test("handoff: with one popup open, the next pill's opens at once, and only one stays open", function()
   local W, log, P = menus_world()
   P.enter("t.a1")
   W.advance(0.1)
   P.leave("t.a1")
   P.enter("t.b")
-  eq(P.open(), "b", "swapped in the same moment")
+  eq(P.open(), "ab", "the next drawn at once, the last still up beneath it")
+  W.advance(0.06)
+  eq(P.open(), "b", "swapped within a moment")
   P.leave("t.b")
   P.enter("t.a2")
+  W.advance(0.06)
   eq(P.open(), "a", "and back")
   W.advance(1)
   eq(table.concat(log, ", "), "open a, close a, open b, close b, open a", "each close before the next open")
@@ -315,6 +318,26 @@ test("handoff: with one popup open, the next pill's opens at once, with no gap a
   P.leave("t.b")
   W.advance(1)
   eq(P.open(), "b", "the pin went with the handoff")
+end)
+
+test("handoff: the next popup draws before the last one hides, so no frame shows neither", function()
+  local Mn = package.loaded.menus
+  local calls, timers = {}, {}
+  local m = Mn.machine(function(name, on) calls[#calls + 1] = name .. (on and " on" or " off") end,
+    function(_, fn) timers[#timers + 1] = fn end)
+  m.add("a")
+  m.add("b")
+  m.click("a")
+  m.enter("b", "pill")
+  eq(table.concat(calls, ", "), "a on, b on", "the next is drawn first")
+  for _, fn in ipairs(timers) do fn() end
+  eq(table.concat(calls, ", "), "a on, b on, a off", "then the last hides")
+  -- Back on a before the last one hid: it stays drawn.
+  calls, timers = {}, {}
+  m.enter("a", "pill")
+  m.enter("b", "pill")
+  for _, fn in ipairs(timers) do fn() end
+  eq(table.concat(calls, ", "), "a on, b on, a off", "b, open again, isn't hidden")
 end)
 
 test("click: pins a hovered popup, a second click closes it until the pointer comes back", function()
@@ -420,6 +443,7 @@ test("the bar's popups: every popup's rows count as inside it, and pills with no
   eq(W.items.controls.props.popup.drawing, true, "kept open in its rows")
   W.fire("mouse.exited", nil, "controls.bluetooth")
   W.fire("mouse.entered", nil, "pool")
+  W.advance(0.06)
   eq(W.items.controls.props.popup.drawing, false, "handed off to the pool")
   eq(W.items.pool.props.popup.drawing, true, "the pool's open")
   W.fire("mouse.exited", nil, "pool")

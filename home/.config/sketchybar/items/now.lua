@@ -98,7 +98,7 @@ for i = 1, ROWS do
   rows[i] = sbar.add("item", "now.row." .. i, {
     position = "popup." .. now.name,
     drawing = false,
-    icon = { font = L.fonts.key, color = L.c("subtle"), width = 100, padding_left = 14 },
+    icon = { font = L.fonts.key, color = L.c("subtle"), width = 124, padding_left = 14 },
     label = { font = L.fonts.row, color = L.c("text"), padding_right = 16, max_chars = 64 },
     background = { height = 26 },
   })

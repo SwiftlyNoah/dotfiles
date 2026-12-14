@@ -86,6 +86,14 @@ local function render()
   end
 end
 
+-- Takes slot i's hover highlight off, whatever row it shows now: the row under the pointer can
+-- change (a new list arrives) and stop being one that highlights. A separator's background is
+-- its line, so it keeps it.
+local function unhover(i)
+  local r = (rows or {})[i]
+  if not (r and r.kind == "separator") then slots[i]:set({ background = { drawing = false } }) end
+end
+
 local function load()
   U.read_rows(FILE, function(list)
     if list then rows = list end
@@ -112,14 +120,19 @@ for i = 1, ROWS do
   end)
   slot:subscribe("mouse.exited", function()
     if hovered == i then hovered = nil end
-    if clickable(rows and rows[i]) then slot:set({ background = { drawing = false } }) end
+    unhover(i)
   end)
   slots[i] = slot
 end
 
+-- A popup can close under the pointer with no mouse.exited, so closing takes the highlight off.
 U.hover(users, { users }, {
   pin = true,
   on_open = function() sbar.exec(U.open("noahsmac://users")) end,
+  on_close = function()
+    if hovered then unhover(hovered) end
+    hovered = nil
+  end,
 })
 users:subscribe("noah_users", load)
 P.watch(render)

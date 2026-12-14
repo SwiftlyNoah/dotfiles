@@ -189,6 +189,14 @@ for k = 1, 32 do slot(k) end
 local asked
 U.hover(moon, { moon }, {
   pin = true,
+  -- A popup can close under the pointer with no mouse.exited, so closing takes the highlight off.
+  on_close = function()
+    local k = hovered
+    hovered = nil
+    if k and slots[k] and not (shown[k] and shown[k].kind == "separator") then
+      slots[k]:set({ background = { drawing = false } })
+    end
+  end,
   on_open = function()
     if asked and os.time() - asked < 10 then return end
     asked = os.time()

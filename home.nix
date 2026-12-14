@@ -235,6 +235,10 @@ in
   # keeps macOS's own menu bar and Dock.
   programs.sketchybar = {
     enable = lilacMoon;
+    # Patched so its popups never blink white as they open or close (the patch says how).
+    package = pkgs.sketchybar.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [ ./patches/sketchybar-popup-flash.patch ];
+    });
     configType = "lua";
     sbarLuaPackage = pkgs.sbarlua;
     extraPackages = [
