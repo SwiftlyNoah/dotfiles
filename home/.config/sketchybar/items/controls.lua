@@ -280,13 +280,18 @@ controls:subscribe("noah_controls", function()
   if open() then refresh() end
 end)
 -- Read even while shut (it comes only when asked, or as a speaker is found), so the next open
--- shows it at once.
-controls:subscribe("noah_outputs", function()
-  heard = os.time()
+-- shows it at once; and once as the bar starts, from the list Noah's Mac wrote last, so even the
+-- first open has its rows.
+local function read_mac()
   U.read_rows(FILE, function(list)
     if list then
       mac = list
       show_outputs()
     end
   end)
+end
+controls:subscribe("noah_outputs", function()
+  heard = os.time()
+  read_mac()
 end)
+read_mac()

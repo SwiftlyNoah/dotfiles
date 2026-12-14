@@ -14,8 +14,10 @@ local P = require("items.privacy")
 
 local FILE = U.home .. "/Library/Application Support/Noah's Mac/users.json"
 local ROWS = 10
--- A picture's size in points, and the pixels Noah's Mac draws it with (twice, for Retina).
-local PICTURE, PIXELS = 18, 36
+-- A picture's size in points. SketchyBar draws any image 32 pt tall at scale 1, whatever its
+-- pixels (Noah's Mac draws them at 36, twice this, for Retina); centered on the glyphs' column.
+local PICTURE = 18
+local PICTURE_IMAGE = { drawing = true, scale = PICTURE / 32, padding_left = 10 }
 local G = { person = "\u{F0004}", check = "\u{F012C}", login = "\u{F0342}", settings = "\u{F0493}" }
 
 sbar.add("event", "noah_users")
@@ -64,9 +66,9 @@ local function render()
         -- The account's picture in place of the glyph; others' only while nothing is shared.
         if someone and r.image and (r.checked or not P.private()) then
           opts.icon.string = ""
-          opts.icon.background = { drawing = true, color = 0x00000000, height = PICTURE, corner_radius = PICTURE / 2,
-                                   image = { drawing = true, string = r.image, scale = PICTURE / PIXELS,
-                                             corner_radius = PICTURE / 2 } }
+          local image = { string = r.image }
+          for k, v in pairs(PICTURE_IMAGE) do image[k] = v end
+          opts.icon.background = { drawing = true, color = 0x00000000, image = image }
           -- This account keeps its check, after its name, as a checked scene does in the moon's menu.
           if r.checked then opts.label.string, opts.label.color = text .. "  " .. G.check, L.c("bright") end
         elseif r.checked then

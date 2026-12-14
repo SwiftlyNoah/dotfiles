@@ -26,7 +26,7 @@ local function changes(seen, props, prefix)
       local value = type(v) == "table" and table.concat({ tostring(v.family), tostring(v.style), tostring(v.size) }, ":") or v
       if v == "toggle" or ALWAYS[path] or seen[path] ~= value then
         keep = v
-        seen[path] = v ~= "toggle" and value or nil
+        if v == "toggle" then seen[path] = nil else seen[path] = value end
       end
     end
     if keep ~= nil then

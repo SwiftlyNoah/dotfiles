@@ -6,7 +6,9 @@
 --            between, and a popup opened by a click hands its click on: the system menu bar's feel.
 --   inside   once the pointer is in a popup it stays open over the popup's empty corners too, and
 --            closes when the pointer reaches a pill of no popup (after NEUTRAL) or leaves the bar
---            and every popup (after AWAY, so a slow crossing of the gap doesn't count).
+--            and every popup (after AWAY, so a slow crossing of the gap doesn't count). Rows are
+--            only as wide as their text, so a right-aligned popup is mostly empty under its pill:
+--            the pointer leaving the pill straight into the popup's window counts as inside.
 --   click    pins a hovered popup open (a menu's own pill: the moon, Controls, the Studio); a
 --            second click closes it until the pointer leaves and comes back. A row that does
 --            something closes its popup through M.close().
@@ -18,7 +20,8 @@ M.timing = { open = 0.08, leave = 0.3, neutral = 0.15, away = 0.25 }
 
 -- show(name, on) draws or hides name's popup; later(seconds, fn) runs fn after a while.
 function M.machine(show, later)
-  local m = { menus = {}, open = nil, pinned = false, engaged = false, over = nil, held = nil, outside = false }
+  local m = { menus = {}, open = nil, pinned = false, engaged = false, over = nil, held = nil, outside = false,
+              left = nil }
   -- Each event takes a ticket; a delayed close runs only if no event came after the one that
   -- asked for it, so a pointer that came back in time keeps the popup.
   local ticket = 0
@@ -63,7 +66,7 @@ function M.machine(show, later)
   -- The pointer came onto one of name's pills ("pill") or popup rows ("row").
   function m.enter(name, part)
     take()
-    m.over, m.outside = name, false
+    m.over, m.outside, m.left = name, false, nil
     if part == "row" then
       if m.open == name then m.engaged = true end
       return
@@ -86,6 +89,9 @@ function M.machine(show, later)
 
   function m.leave(name, part)
     if m.over == name then m.over = nil end
+    -- Off the open popup's pill: if the pointer's next stop is a window (back()), it's the popup's.
+    -- Not after away(), whose mouse.exited to every item says nothing about where it went.
+    if part ~= "row" and m.open == name and not m.outside then m.left = name end
     if part ~= "row" and m.held == name then m.held = nil end
     if m.open == name and not m.pinned and not m.engaged then
       close_later(M.timing.leave)
@@ -96,7 +102,7 @@ function M.machine(show, later)
 
   -- The pointer is on a pill with no popup of its own.
   function m.neutral()
-    m.over, m.outside = nil, false
+    m.over, m.outside, m.left = nil, false, nil
     m.held = nil
     if m.open and not m.pinned then
       close_later(M.timing.neutral)
@@ -107,7 +113,7 @@ function M.machine(show, later)
 
   -- The pointer left the bar and every popup (mouse.exited.global).
   function m.away()
-    m.over, m.outside, m.held = nil, true, nil
+    m.over, m.outside, m.held, m.left = nil, true, nil, nil
     take()
     if not m.open then return end
     -- Not by ticket: SketchyBar sends every item a mouse.exited right after this.
@@ -120,6 +126,13 @@ function M.machine(show, later)
   -- the pointer is on a popup's edge, where it counts as reaching the popup if a row follows soon.
   function m.back()
     m.outside = false
+    -- Straight from the open popup's pill into a window: the bar's other windows are its pills,
+    -- so this is the popup, wherever in it the pointer is, on a row or not.
+    if m.open and m.left == m.open then
+      m.left, m.engaged = nil, true
+      take()
+      return
+    end
     if m.open and not m.pinned and not m.engaged and m.over ~= m.open then
       close_later(M.timing.leave)
     else
@@ -130,7 +143,7 @@ function M.machine(show, later)
   -- A click on one of name's pills, for a popup that pins.
   function m.click(name)
     take()
-    m.over = name
+    m.over, m.left = name, nil
     if m.open == name and m.pinned then
       close()
       m.held = name
@@ -143,7 +156,7 @@ function M.machine(show, later)
   -- Closes whichever popup is open: a row did what it says, or the pill went away.
   function m.close()
     take()
-    m.over = nil
+    m.over, m.left = nil, nil
     close()
   end
 

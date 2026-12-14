@@ -397,6 +397,11 @@ end)
 test("Controls: Noah's Mac's outputs, AirPlay speakers among them, once it answers; SwitchAudioSource until then", function()
   local dir = S.home .. "/Library/Application Support/Noah's Mac"
   assert(os.execute('mkdir -p "' .. dir .. '"'))
+  os.remove(dir .. "/outputs.json")
+  S.forget()
+  -- No list from Noah's Mac yet: the bar starts with none.
+  local W = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG },
+                   rules = { { "SwitchAudioSource", read("outputs.txt") }, { "blueutil", "1\n" } } })
   local f = assert(io.open(dir .. "/outputs.json", "w"))
   f:write([[{"rows": [
     {"kind": "item", "text": "Kestrel Desk Speakers", "link": "noahsmac://output?uid=FixtureDeskSpeakers"},
@@ -405,8 +410,7 @@ test("Controls: Noah's Mac's outputs, AirPlay speakers among them, once it answe
     {"kind": "item", "text": "More outputs…", "subtitle": "AirPlay nearby", "link": "noahsmac://output?picker=1"}
   ]}]])
   f:close()
-  local W = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG },
-                   rules = { { "SwitchAudioSource", read("outputs.txt") }, { "blueutil", "1\n" } } })
+  S.forget()
   local from = #W.commands
   W.fire("mouse.clicked", nil, "controls")
   eq(count(W, "SwitchAudioSource", from), 1, "the wired list first")
@@ -447,7 +451,15 @@ test("Controls: Noah's Mac's outputs, AirPlay speakers among them, once it answe
   W.advance(3)
   eq(count(W, "SwitchAudioSource", from), before + 1, "SwitchAudioSource once Noah's Mac is quiet")
   eq(W.label("controls.output.1"), "Kestrel Desk Speakers", "its list")
+  -- A bar started with Noah's Mac's last list on disk opens on it, with no wired list first.
+  W = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG },
+             rules = { { "SwitchAudioSource", read("outputs.txt") }, { "blueutil", "1\n" } } })
+  from = #W.commands
+  W.fire("mouse.clicked", nil, "controls")
+  eq(count(W, "SwitchAudioSource", from), 0, "SwitchAudioSource with a list on disk")
+  eq(W.label("controls.output.4"), "More outputs…  ·  AirPlay nearby", "the list on disk")
   os.remove(dir .. "/outputs.json")
+  S.forget()
 end)
 
 S.done()
