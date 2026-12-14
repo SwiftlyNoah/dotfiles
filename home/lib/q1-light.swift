@@ -264,7 +264,7 @@ final class Keyboard {
     let now = try lighting()
     let applied = l.effect == 0 ? now.effect == 0
       : now.effect == l.effect && now.hue == l.hue && now.sat == l.sat && now.speed == l.speed
-        && now.brightness == l.brightness
+        && now.brightness == stored(l.brightness)
     guard applied else { throw Failure(description: "The keyboard reads back \(describe(now)), not \(describe(l)).") }
   }
 }
@@ -275,7 +275,7 @@ extension Keyboard {
     _ = try send([0x07, 0x03, 0x01, wire(b)], match: 3)
     _ = try send([0x09, 0x03], match: 2)
     let now = try send([0x08, 0x03, 0x01])[3]
-    guard now == b else { throw Failure(description: "The keyboard reads back brightness \(now), not \(b).") }
+    guard now == stored(b) else { throw Failure(description: "The keyboard reads back brightness \(now), not \(b).") }
   }
 }
 
@@ -283,6 +283,9 @@ extension Keyboard {
 func wire(_ b: UInt8) -> UInt8 {
   UInt8((0...255).first { ($0 * 255) >> 8 >= Int(b) } ?? 255)
 }
+
+/// What the firmware keeps for brightness `b`: `b` itself, except 255, which it can't store and keeps as 254.
+func stored(_ b: UInt8) -> UInt8 { UInt8((Int(wire(b)) * 255) >> 8) }
 
 func hex(_ bytes: [UInt8]) -> String { bytes.map { String(format: "%02x", $0) }.joined(separator: " ") }
 
