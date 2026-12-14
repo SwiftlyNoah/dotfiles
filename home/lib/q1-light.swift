@@ -19,6 +19,9 @@
 // firmware's (app/src/rgb/rgb_matrix_conf.h), which Keychron's Launcher JSON for this board
 // (q1ultra_via_20250915.json) lists the same way: 0 off, 1 solid, 2 breathing, 5 cycle left right,
 // 19 reactive multiwide, 21 splash, 22 solid splash, and with Keychron RGB 23 per-key, 24 mixed.
+// Noah's own build (~/coding/q1-firmware) adds 25 Lilac Ripple and 26 Lilac Rings ("lilac" in its
+// version string), and from "lilac2" on the scene effects 27 Glow, 28 Drift, 29 Candle, 30 Ember,
+// 31 Sunrise, 32 Sunset, 33 Rain and 34 Aurora.
 import Foundation
 import IOKit.hid
 
@@ -36,10 +39,24 @@ struct Preset {
   /// The effect to use instead on Noah's own firmware build (~/coding/q1-firmware), which reports
   /// "lilac" in its version string.
   var lilacEffect: UInt8? = nil
+  /// The effect to use on its scene build ("lilac2" in the version string), before lilacEffect.
+  var sceneEffect: UInt8? = nil
   let hue: UInt8
   let sat: UInt8
   let speed: UInt8
   let brightness: UInt8
+  /// In the lighting key's cycle (Fn+Q, Fn+A); the room's scene modes are set by name only.
+  var inKeyCycle = true
+}
+
+/// What the keyboard's firmware can show: Keychron's, the Lilac Ripple build, or its scene build.
+enum Firmware: Int, Comparable {
+  case stock, lilac, scenes
+  init(version: String) {
+    let v = version.lowercased()
+    self = v.contains("lilac2") ? .scenes : v.contains("lilac") ? .lilac : .stock
+  }
+  static func < (a: Firmware, b: Firmware) -> Bool { a.rawValue < b.rawValue }
 }
 
 let purpleHue: UInt8 = 183
@@ -70,7 +87,42 @@ let presets: [Preset] = [
   // Cycle pinwheel: the spectrum laid round the board's center, turning once about every 8 s.
   Preset(name: "pinwheel", about: "RGB: the spectrum round the center, turning slowly", effect: 10, hue: 0, sat: 255, speed: 16, brightness: 132),
   Preset(name: "off", about: "all LEDs off", effect: 0, hue: purpleHue, sat: 255, speed: 0, brightness: 0),
+
+  // The room's scene modes (~/me/room/room.yaml sets one per scene), out of the key's cycle. Each
+  // names its stock fallback first: the closest a single color can get (solid or a slow breath),
+  // with a hue, saturation or speed of its own so `status` can still tell the modes apart. The scene
+  // effects ignore hue and saturation (they have their own palettes) except Glow, whose color they set.
+  // Hues are the firmware's 0 to 255 (183 is the purple, 150 a cool blue, 20 amber, 130 teal).
+  Preset(name: "focus", about: "Focus: a calm cool white, still until you type; keys glow softly as you press them",
+         effect: 1, sceneEffect: 27, hue: 150, sat: 40, speed: 128, brightness: 90, inKeyCycle: false),
+  Preset(name: "bright", about: "Bright: crisp white, keys glowing as you type",
+         effect: 1, sceneEffect: 27, hue: 150, sat: 12, speed: 128, brightness: 170, inKeyCycle: false),
+  Preset(name: "dusk", about: "Evening: a warmer, pinker lilac (keys flash and ripple on the Lilac Ripple firmware)",
+         effect: 1, lilacEffect: 25, hue: 196, sat: 240, speed: 128, brightness: 120, inKeyCycle: false),
+  Preset(name: "call", about: "Call: a quiet soft lilac, keys glowing faintly as you type (no rings on camera)",
+         effect: 1, sceneEffect: 27, hue: 190, sat: 200, speed: 128, brightness: 70, inKeyCycle: false),
+  Preset(name: "watch", about: "Watch: a faint steady amber under the screen",
+         effect: 1, hue: 18, sat: 230, speed: 128, brightness: 18, inKeyCycle: false),
+  Preset(name: "drift", about: "Lilac Moon: deep purple and rose flowing slowly across the board",
+         effect: 2, sceneEffect: 28, hue: 200, sat: 255, speed: 30, brightness: 120, inKeyCycle: false),
+  Preset(name: "candle", about: "Wind down: warm amber candlelight, breathing slowly with a soft flicker",
+         effect: 2, sceneEffect: 29, hue: 20, sat: 255, speed: 24, brightness: 110, inKeyCycle: false),
+  Preset(name: "ember", about: "Last call: faint coals, each key glowing deep red to orange on its own",
+         effect: 2, sceneEffect: 30, hue: 6, sat: 255, speed: 16, brightness: 45, inKeyCycle: false),
+  Preset(name: "sunrise", about: "Wake: light rising from the bottom row to the top, red to gold to a pale warm top",
+         effect: 1, sceneEffect: 31, hue: 24, sat: 210, speed: 128, brightness: 150, inKeyCycle: false),
+  Preset(name: "sunset", about: "Sunset: magenta and pink above, coral and orange below, swaying",
+         effect: 1, sceneEffect: 32, hue: 250, sat: 230, speed: 128, brightness: 140, inKeyCycle: false),
+  Preset(name: "rain", about: "Rainy day: blue drops falling down a dark navy board",
+         effect: 2, sceneEffect: 33, hue: 150, sat: 255, speed: 18, brightness: 150, inKeyCycle: false),
+  Preset(name: "aurora", about: "Aurora: green, teal and purple curtains waving slowly",
+         effect: 2, sceneEffect: 34, hue: 110, sat: 255, speed: 18, brightness: 150, inKeyCycle: false),
+  Preset(name: "gaming", about: "Gaming: teal, a bright flash and rings from every press (a splash on stock firmware)",
+         effect: 21, lilacEffect: 25, hue: 130, sat: 255, speed: 128, brightness: 190, inKeyCycle: false),
 ]
+
+/// The lighting key's modes, in order.
+let keyCycle = presets.filter(\.inKeyCycle)
 
 // The lighting keys this tool takes over (layer 1 is the Mac layer's Fn layer, rows and columns
 // as in Keychron's JSON): Fn+Q steps the effect forward, Fn+A back. They send F19 and F20, which
@@ -238,14 +290,32 @@ func describe(_ l: Keyboard.Lighting) -> String {
   "effect \(l.effect), hue \(l.hue), sat \(l.sat), speed \(l.speed), brightness \(l.brightness)"
 }
 
-func lighting(_ p: Preset, lilac: Bool) -> Keyboard.Lighting {
-  .init(effect: lilac ? p.lilacEffect ?? p.effect : p.effect, hue: p.hue, sat: p.sat, speed: p.speed, brightness: p.brightness)
+func effect(_ p: Preset, on fw: Firmware) -> UInt8 {
+  (fw >= .scenes ? p.sceneEffect : nil) ?? (fw >= .lilac ? p.lilacEffect : nil) ?? p.effect
 }
 
-/// Which preset the keyboard is showing: each has its own effect, so the effect tells, whatever
-/// the knob has since done to its brightness.
-func current(_ l: Keyboard.Lighting, lilac: Bool) -> Int? {
-  presets.firstIndex { (lilac ? $0.lilacEffect ?? $0.effect : $0.effect) == l.effect }
+func lighting(_ p: Preset, on fw: Firmware) -> Keyboard.Lighting {
+  .init(effect: effect(p, on: fw), hue: p.hue, sat: p.sat, speed: p.speed, brightness: p.brightness)
+}
+
+/// Which preset the keyboard is showing, whatever the knob has since done to its brightness: the
+/// one with its effect, hue, saturation and speed, or else the key cycle's mode with its effect
+/// (each has its own, so a color changed in Keychron's app still reads as that mode).
+func current(_ l: Keyboard.Lighting, on fw: Firmware) -> Preset? {
+  presets.first { effect($0, on: fw) == l.effect && $0.hue == l.hue && $0.sat == l.sat && $0.speed == l.speed }
+    ?? keyCycle.first { effect($0, on: fw) == l.effect }
+}
+
+/// Two modes that look the same to `current` on some firmware: a mistake in the table above.
+func ambiguousModes() -> [String] {
+  var seen: [String: String] = [:], clashes: [String] = []
+  for fw in [Firmware.stock, .lilac, .scenes] {
+    for p in presets where p.effect != 0 {
+      let key = "\(fw) \(effect(p, on: fw)) \(p.hue) \(p.sat) \(p.speed)"
+      if let other = seen[key] { clashes.append("\(other) and \(p.name) on \(fw) firmware") } else { seen[key] = p.name }
+    }
+  }
+  return clashes
 }
 
 // MARK: The original settings, to go back to
@@ -293,13 +363,17 @@ usage: q1-light set <mode> | <mode> | next | prev | brightness <0-100> | status 
                 | modes [--json] | bind | unbind | restore
 
 modes, in the lighting key's order:
-\(presets.map { "  \($0.name.padding(toLength: 9, withPad: " ", startingAt: 0))\($0.about)" }.joined(separator: "\n"))
+\(keyCycle.map { "  \($0.name.padding(toLength: 9, withPad: " ", startingAt: 0))\($0.about)" }.joined(separator: "\n"))
+
+the room's scene modes (by name only; on Keychron's firmware each falls back to a still or
+breathing color, on the Lilac scene firmware it has its own effect):
+\(presets.filter { !$0.inKeyCycle }.map { "  \($0.name.padding(toLength: 9, withPad: " ", startingAt: 0))\($0.about)" }.joined(separator: "\n"))
 
   set <mode>          that mode (`q1-light <mode>` is the same)
-  next, prev          the mode after (before) the one showing; any other effect goes to \(presets[0].name)
+  next, prev          the key cycle's mode after (before) the one showing; anything else goes to \(keyCycle[0].name)
   brightness <0-100>  the brightness in percent, keeping the mode (the next mode change sets its own)
   status [--json]     firmware, lighting, which mode it is, and what Fn+Q and Fn+A do
-  modes [--json]      the modes, in order
+  modes [--json]      the modes, the key cycle's first
   bind                Fn+Q and Fn+A send F19 and F20 (Hammerspoon: next and prev)
   unbind              back to the keyboard's own effect keys (RGB_MOD, RGB_RMOD)
   restore             the lighting and keys the keyboard had before q1-light first changed them
@@ -323,13 +397,15 @@ func usageError() -> Never {
 }
 
 func run(_ args: [String]) throws {
+  let clashes = ambiguousModes()
+  guard clashes.isEmpty else { throw Failure(description: "modes that read back the same: \(clashes.joined(separator: ", "))") }
   guard let command = args.first else { print(usage); return }
   let json = args.dropFirst().contains("--json")
   if ["-h", "--help", "help"].contains(command) { print(usage); return }
   if command == "modes" {
     guard args.count == 1 || (args.count == 2 && json) else { usageError() }
     if json {
-      printJSON(presets.map { ["name": $0.name, "about": $0.about] })
+      printJSON(presets.map { ["name": $0.name, "about": $0.about, "inKeyCycle": $0.inKeyCycle] as [String: Any] })
     } else {
       presets.forEach { print($0.name) }
     }
@@ -365,11 +441,11 @@ func run(_ args: [String]) throws {
     throw Failure(description: "Unexpected protocol version \(String(format: "0x%04x", version)) (expected 0x000c, Keychron's ZMK launcher). Not touching it.")
   }
   let firmware = try kb.firmware()
-  let lilac = firmware.lowercased().contains("lilac")
+  let fw = Firmware(version: firmware)
 
   func show(_ l: Keyboard.Lighting) {
-    if let i = current(l, lilac: lilac) {
-      print("\(presets[i].name): \(describe(l))")
+    if let p = current(l, on: fw) {
+      print("\(p.name): \(describe(l))")
     } else {
       print("not one of q1-light's modes: \(describe(l))")
     }
@@ -384,9 +460,10 @@ func run(_ args: [String]) throws {
       keys[b.name] = code == b.ours ? "q1-light" : code == b.stock ? "stock" : String(format: "0x%04x", code)
     }
     if json {
-      let mode = current(l, lilac: lilac).map { presets[$0].name }
+      let mode = current(l, on: fw)?.name
       printJSON([
-        "connected": true, "product": kb.product, "firmware": firmware, "lilacFirmware": lilac,
+        "connected": true, "product": kb.product, "firmware": firmware, "lilacFirmware": fw >= .lilac,
+        "sceneFirmware": fw >= .scenes,
         "mode": mode as Any? ?? NSNull(), "on": l.effect != 0,
         "effect": l.effect, "hue": l.hue, "sat": l.sat, "speed": l.speed, "brightness": l.brightness,
         "brightnessPercent": Int((Double(l.brightness) * 100 / 255).rounded()),
@@ -402,10 +479,11 @@ func run(_ args: [String]) throws {
     }
   case "next", "prev":
     let now = try kb.lighting()
-    let step = command == "next" ? 1 : presets.count - 1
-    let i = current(now, lilac: lilac).map { ($0 + step) % presets.count } ?? 0
+    let step = command == "next" ? 1 : keyCycle.count - 1
+    let showing = current(now, on: fw)
+    let i = keyCycle.firstIndex { $0.name == showing?.name }.map { ($0 + step) % keyCycle.count } ?? 0
     try saveOriginal(kb)
-    try kb.apply(lighting(presets[i], lilac: lilac))
+    try kb.apply(lighting(keyCycle[i], on: fw))
     show(try kb.lighting())
   case "brightness":
     try saveOriginal(kb)
@@ -431,7 +509,7 @@ func run(_ args: [String]) throws {
     show(try kb.lighting())
   default:
     try saveOriginal(kb)
-    try kb.apply(lighting(preset!, lilac: lilac))
+    try kb.apply(lighting(preset!, on: fw))
     show(try kb.lighting())
   }
 }
