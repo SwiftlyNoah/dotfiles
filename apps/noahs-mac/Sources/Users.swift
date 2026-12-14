@@ -1,13 +1,20 @@
-// Fast User Switching, as Control Center's user menu does it: the Mac's people (Open Directory's
-// local node), which of them are signed in (the console sessions in utmpx), and a switch to one of
-// them or to the login window. The switch is the login window's own: login.framework's
-// SACSwitchToUser and SACSwitchToLoginWindow, the calls the old CGSession tool made and Control
-// Center still makes, looked up when used so a macOS without them only loses the switch. Nothing
-// here asks for, sees or keeps a password: the login window asks, as it always does.
+// Fast User Switching, as far as an app may do it: the Mac's people (Open Directory's local node)
+// with their account pictures, which of them are signed in (the console sessions in utmpx), and the
+// switch to the login window, every session kept running.
+//
+// Straight to one person's session isn't for apps: login.framework's SACSwitchToUser reaches the
+// login window's SessionAgent over its private interface, which takes only callers holding the
+// com.apple.private.sessionagent.spi entitlement (Control Center has it; an app of ours can't, as
+// macOS kills any binary that claims a private entitlement without Apple's signature). Without it
+// the call fails with 22 (EINVAL) before the login window hears it. SACSwitchToLoginWindow is on
+// the public interface: the login window comes up (on this account, as macOS's own "Login
+// Window…" does), and the person is picked there. Nothing here asks for, sees or keeps a password.
 //
 // The bar draws the list (items/users.lua) from users.json, rows like the moon's menu
-// (MenuExport.swift), and every row's noahsmac:// link comes back here (App.swift).
+// (MenuExport.swift), the pictures as small round PNGs in the bar's cache, and every row's
+// noahsmac:// link comes back here (App.swift).
 import AppKit
+import ImageIO
 import OpenDirectory
 
 struct Account: Equatable, Sendable {
@@ -15,6 +22,8 @@ struct Account: Equatable, Sendable {
   var fullName: String
   var uid: uid_t
   var signedIn = false
+  /// The account's picture as Open Directory keeps it (JPEGPhoto), or the file its Picture names.
+  var picture: Data?
 }
 
 enum Users {
@@ -28,6 +37,7 @@ enum Users {
     var fullName: String?
     var shell: String?
     var hidden: String?
+    var picture: Data?
   }
 
   /// The people among the records: uid 500 and up, no service account (an underscore name, a shell
@@ -39,7 +49,7 @@ enum Users {
       guard let uid = uid_t(r.uid), uid >= 500, uid < 0xFFFF_FFFE, !r.name.hasPrefix("_"),
             !noLogin.contains(r.shell ?? ""), !["1", "yes", "true"].contains(r.hidden?.lowercased() ?? "") else { return nil }
       let full = r.fullName.flatMap { $0.isEmpty ? nil : $0 } ?? r.name
-      return Account(name: r.name, fullName: full, uid: uid, signedIn: console.contains(r.name))
+      return Account(name: r.name, fullName: full, uid: uid, signedIn: console.contains(r.name), picture: r.picture)
     }
     return list.sorted { $0.fullName.localizedCaseInsensitiveCompare($1.fullName) == .orderedAscending }
   }
@@ -52,16 +62,18 @@ enum Users {
 
   /// The rows the bar draws: this account first, checked; every other person, with whether they
   /// are signed in; then the login window and the Users & Groups settings.
-  static func rows(_ accounts: [Account], me: String) -> [MenuRow] {
+  /// `pictures` are the PNGs drawn from the accounts' pictures, by short name.
+  static func rows(_ accounts: [Account], me: String, pictures: [String: String] = [:]) -> [MenuRow] {
     var rows = [MenuRow(kind: "section", text: "Switch user")]
     let mine = accounts.filter { $0.name == me }
     let others = accounts.filter { $0.name != me }
     for a in mine {
-      rows.append(MenuRow(kind: "item", text: a.fullName, subtitle: "this account", checked: true, enabled: false))
+      rows.append(MenuRow(kind: "item", text: a.fullName, subtitle: "this account", checked: true, enabled: false,
+                          image: pictures[a.name]))
     }
     for a in others {
       rows.append(MenuRow(kind: "item", text: a.fullName, subtitle: a.signedIn ? "signed in" : nil,
-                          link: link(a.name)))
+                          link: link(a.name), image: pictures[a.name]))
     }
     if others.isEmpty { rows.append(MenuRow(kind: "info", text: "No other accounts on this Mac")) }
     rows.append(MenuRow(kind: "separator"))
@@ -96,7 +108,8 @@ enum Users {
 
   static func records() -> [Record] {
     let wanted = [kODAttributeTypeRecordName, kODAttributeTypeUniqueID, kODAttributeTypeFullName,
-                  kODAttributeTypeUserShell, "dsAttrTypeNative:IsHidden"]
+                  kODAttributeTypeUserShell, "dsAttrTypeNative:IsHidden", kODAttributeTypeJPEGPhoto,
+                  kODAttributeTypePicture]
     guard let node = try? ODNode(session: ODSession.default(), type: ODNodeType(kODNodeTypeLocalNodes)),
           let query = try? ODQuery(node: node, forRecordTypes: kODRecordTypeUsers, attribute: nil,
                                    matchType: ODMatchType(kODMatchAny), queryValues: nil,
@@ -110,8 +123,12 @@ enum Users {
     }
     return found.compactMap { r in
       guard let name = r.recordName, let uid = first(r, kODAttributeTypeUniqueID) else { return nil }
+      // The picture Users & Groups shows: the photo stored in the record, else the file it names.
+      let photo = (try? r.values(forAttribute: kODAttributeTypeJPEGPhoto))?.first as? Data
+      let file = first(r, kODAttributeTypePicture).flatMap { FileManager.default.contents(atPath: $0) }
       return Record(name: name, uid: uid, fullName: first(r, kODAttributeTypeFullName),
-                    shell: first(r, kODAttributeTypeUserShell), hidden: first(r, "dsAttrTypeNative:IsHidden"))
+                    shell: first(r, kODAttributeTypeUserShell), hidden: first(r, "dsAttrTypeNative:IsHidden"),
+                    picture: photo ?? file)
     }
   }
 
@@ -128,51 +145,83 @@ enum Users {
     return out
   }
 
+  // MARK: Pictures
+
+  /// The bar's cache, where the pictures go as PNGs it can draw.
+  static let pictures = FileManager.default.homeDirectoryForCurrentUser
+    .appending(path: "Library/Caches/sketchybar/users")
+
+  /// Each account's picture as a round PNG of `pixels` (the bar draws it at half that, for Retina),
+  /// by short name. A file's name carries a hash of the picture, so a new picture is a new path
+  /// and the bar, which draws a path it has seen from memory, shows the new one. Old ones go.
+  static func cachePictures(_ accounts: [Account], in dir: URL = pictures, pixels: Int = 36) -> [String: String] {
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    var out: [String: String] = [:]
+    var keep = Set<String>()
+    for a in accounts {
+      guard let data = a.picture, !data.isEmpty else { continue }
+      let file = dir.appending(path: "\(a.name)-\(fingerprint(data)).png")
+      if !FileManager.default.fileExists(atPath: file.path) {
+        guard let png = round(data, pixels: pixels) else { continue }
+        do { try png.write(to: file, options: .atomic) } catch {
+          logLine("users: couldn't write \(file.path) (\(error.localizedDescription))")
+          continue
+        }
+      }
+      out[a.name] = file.path
+      keep.insert(file.lastPathComponent)
+    }
+    for old in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where !keep.contains(old) {
+      try? FileManager.default.removeItem(at: dir.appending(path: old))
+    }
+    return out
+  }
+
+  /// FNV-1a, enough to tell one picture from the next.
+  static func fingerprint(_ data: Data) -> String {
+    var h: UInt64 = 0xcbf2_9ce4_8422_2325
+    for byte in data { h = (h ^ UInt64(byte)) &* 0x100_0000_01b3 }
+    return String(h, radix: 16)
+  }
+
+  /// The picture filling a circle of `pixels` across (cropped to its middle square), as PNG.
+  static func round(_ data: Data, pixels: Int) -> Data? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    let side = CGFloat(min(image.width, image.height))
+    let crop = CGRect(x: (CGFloat(image.width) - side) / 2, y: (CGFloat(image.height) - side) / 2, width: side, height: side)
+    guard let square = image.cropping(to: crop) else { return nil }
+    let bounds = CGRect(x: 0, y: 0, width: pixels, height: pixels)
+    context.interpolationQuality = .high
+    context.addEllipse(in: bounds)
+    context.clip()
+    context.draw(square, in: bounds)
+    guard let round = context.makeImage() else { return nil }
+    let out = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImage(destination, round, nil)
+    return CGImageDestinationFinalize(destination) ? out as Data : nil
+  }
+
   // MARK: The switch
 
   nonisolated(unsafe) private static let login = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY)
-
-  private static func call<T>(_ name: String, as: T.Type) -> T? {
-    guard let login, let symbol = dlsym(login, name) else { return nil }
-    return unsafeBitCast(symbol, to: T.self)
-  }
-
-  /// A key login.framework exports (LFCFUserNameKey and the like), or its known value.
-  private static func key(_ symbol: String, _ fallback: String) -> String {
-    guard let login, let pointer = dlsym(login, symbol) else { return fallback }
-    return (pointer.assumingMemoryBound(to: CFString?.self).pointee as String?) ?? fallback
-  }
 
   /// To the login window, with every session kept running. False when macOS refused or has no
   /// such call.
   @discardableResult
   static func loginWindow() -> Bool {
     typealias Call = @convention(c) () -> Int32
-    guard let switchTo = call("SACSwitchToLoginWindow", as: Call.self) else {
+    guard let login, let symbol = dlsym(login, "SACSwitchToLoginWindow") else {
       logLine("users: this macOS has no SACSwitchToLoginWindow")
       return false
     }
-    let result = switchTo()
+    let result = unsafeBitCast(symbol, to: Call.self)()
     if result != 0 { logLine("users: the login window refused the switch (\(result))") }
     return result == 0
-  }
-
-  /// Straight to `account`'s session, or its login prompt when it isn't signed in. SACSwitchToUser
-  /// takes the user's attributes as a dictionary; when it refuses, the login window comes up
-  /// instead, with every account on it, so the click still gets there in one more.
-  static func switchTo(_ account: Account) {
-    typealias Call = @convention(c) (CFDictionary) -> Int32
-    if let switchTo = call("SACSwitchToUser", as: Call.self) {
-      let attributes: NSDictionary = [
-        key("LFCFUserNameKey", "UserName"): account.name,
-        key("LFCFUserIDKey", "UserID"): NSNumber(value: account.uid),
-        key("LFCFUserLongNameKey", "UserLongName"): account.fullName,
-      ]
-      let result = switchTo(attributes)
-      if result == 0 { return }
-      logLine("users: switching to \(account.name) was refused (\(result)); showing the login window")
-    }
-    loginWindow()
   }
 }
 
@@ -185,13 +234,16 @@ final class UsersFeed {
   func handle(_ url: URL) {
     switch url.host {
     case "users":
-      file.publish(Users.rows(Users.current(), me: NSUserName()), force: true)
+      let accounts = Users.current()
+      file.publish(Users.rows(accounts, me: NSUserName(), pictures: Users.cachePictures(accounts)), force: true)
     case "switch-user":
       guard let account = Users.target(url, among: Users.current(), me: NSUserName()) else {
         logLine("users: a link named an account that isn't another person on this Mac; ignored")
         return
       }
-      Users.switchTo(account)
+      // Their session or login prompt is one click from here: see the top of this file.
+      logLine("users: to the login window for \(account.name)")
+      Users.loginWindow()
     case "login-window":
       Users.loginWindow()
     case "users-settings":

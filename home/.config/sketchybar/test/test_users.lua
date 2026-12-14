@@ -73,7 +73,7 @@ test("private mode numbers the people and keeps every name off the bar", functio
   W.advance(0.1)
   local text = rows(W)
   for _, name in ipairs(NAMES) do assert(not text:find(name, 1, true), "a name while private: " .. text) end
-  eq(text, "Switch user | This account  ·  this account | Account 2  ·  signed in | Account 3 |   | "
+  eq(text, "Switch user | This account | Account 2  ·  signed in | Account 3 |   | "
     .. "Login Window… | Users & Groups Settings…", "rows")
 end)
 
@@ -109,6 +109,36 @@ test("before Noah's Mac has written a list, the popup says it's asking, and its 
   W.fire("noah_privacy", { ON = "0" })
   W.fire("noah_users")
   assert(rows(W):find("Juniper Kestrel", 1, true), rows(W))
+end)
+
+test("account pictures stand in for the glyph; while private only this account's shows", function()
+  write([[{"rows": [
+    {"kind": "section", "text": "Switch user"},
+    {"kind": "item", "text": "Wren Marlow", "subtitle": "this account", "checked": true, "enabled": false, "image": "/cache/wren-1.png"},
+    {"kind": "item", "text": "Juniper Kestrel", "subtitle": "signed in", "link": "noahsmac://switch-user?name=juniper", "image": "/cache/juniper-2.png"},
+    {"kind": "item", "text": "Harbor Kiosk", "link": "noahsmac://switch-user?name=kiosk"}
+  ]}]])
+  S.forget()
+  local W = load()
+  local function picture(i)
+    local bg = (W.items["users.row." .. i].props.icon or {}).background or {}
+    return bg.drawing == true and bg.image and bg.image.string or nil
+  end
+  W.fire("noah_privacy", { ON = "0" })
+  W.fire("mouse.entered", nil, "users")
+  W.advance(0.1)
+  eq(picture(2), "/cache/wren-1.png", "this account's picture")
+  eq(W.label("users.row.2"), "Wren Marlow  ·  this account  \u{F012C}", "its check after the name")
+  eq(picture(3), "/cache/juniper-2.png", "another's picture")
+  eq(W.icon("users.row.3"), "", "no glyph over the picture")
+  eq(picture(4), nil, "no picture, the glyph")
+  eq(W.icon("users.row.4"), "\u{F0004}", "the person glyph")
+  W.fire("noah_privacy", { ON = "1" })
+  eq(picture(2), "/cache/wren-1.png", "this account's picture while private")
+  eq(picture(3), nil, "another's picture while private")
+  eq(W.icon("users.row.3"), "\u{F0004}", "the glyph in its place")
+  write(USERS)
+  S.forget()
 end)
 
 S.done()

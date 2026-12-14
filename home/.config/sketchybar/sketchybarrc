@@ -17,6 +17,8 @@ package.path = config .. "?.lua;" .. config .. "?/init.lua;"
   .. os.getenv("HOME") .. "/.config/sketchybar-app-font/?.lua;" .. package.path
 
 sbar = require("sketchybar")
+-- Subscriptions that add up and sets that send only what changed (api.lua).
+require("api").install(sbar)
 local U = require("util")
 sbar.set_bar_name(U.bar) -- the bar running this file, so a test bar only ever talks to itself
 

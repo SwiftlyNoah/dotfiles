@@ -1,11 +1,12 @@
 -- The user switcher: Control Center's user menu, in Lilac Moon. A small person on the bar; hover for
--- this Mac's people, this account checked and the others marked when they're signed in, a click on
--- one switches to them (Fast User Switching: their session as they left it, or the login prompt),
--- and the login window and the Users & Groups settings below. Noah's Mac lists the people and makes
--- the switch (apps/noahs-mac, Users.swift): opening asks it (noahsmac://users), the rows arrive as
--- `noah_users` (users.json, in the moon's row format), and every row's link goes back to it. No
--- password passes through here: the login window asks, as it always does.
--- Other people's names stay off a shared screen: private mode numbers them.
+-- this Mac's people, each with their account picture, this account checked and the others marked
+-- when they're signed in; a click on one goes to the login window (Fast User Switching, every
+-- session kept running), where their picture is one click away; the login window and the Users &
+-- Groups settings below. Noah's Mac lists the people and makes the switch (apps/noahs-mac,
+-- Users.swift): opening asks it (noahsmac://users), the rows arrive as `noah_users` (users.json,
+-- in the moon's row format, the pictures as round PNGs in the bar's cache), and every row's link
+-- goes back to it. No password passes through here: the login window asks, as it always does.
+-- Other people stay off a shared screen: private mode numbers them and leaves their pictures out.
 local L = require("lilac")
 local U = require("util")
 local M = require("menus")
@@ -13,6 +14,8 @@ local P = require("items.privacy")
 
 local FILE = U.home .. "/Library/Application Support/Noah's Mac/users.json"
 local ROWS = 10
+-- A picture's size in points, and the pixels Noah's Mac draws it with (twice, for Retina).
+local PICTURE, PIXELS = 18, 36
 local G = { person = "\u{F0004}", check = "\u{F012C}", login = "\u{F0342}", settings = "\u{F0493}" }
 
 sbar.add("event", "noah_users")
@@ -38,7 +41,7 @@ local function render()
     else
       local opts = {
         drawing = true,
-        icon = { drawing = true, string = "", color = L.c("muted") },
+        icon = { drawing = true, string = "", color = L.c("muted"), background = { drawing = false } },
         label = { string = r.text, font = L.fonts.row, color = L.c("text"), padding_left = L.join, width = "dynamic" },
         background = { height = 26, drawing = i == hovered and clickable(r), color = L.c("overlay") },
       }
@@ -55,9 +58,18 @@ local function render()
         local someone = r.checked or (r.link or ""):match("switch%-user") ~= nil
         if someone then person = person + 1 end
         local text = someone and P.text(r.text, r.checked and "This account" or ("Account " .. person)) or r.text
-        if r.subtitle then text = text .. "  ·  " .. r.subtitle end
+        -- "This account  ·  this account" says it twice: while private the name already says it.
+        if r.subtitle and not (r.checked and P.private()) then text = text .. "  ·  " .. r.subtitle end
         opts.label.string = text
-        if r.checked then
+        -- The account's picture in place of the glyph; others' only while nothing is shared.
+        if someone and r.image and (r.checked or not P.private()) then
+          opts.icon.string = ""
+          opts.icon.background = { drawing = true, color = 0x00000000, height = PICTURE, corner_radius = PICTURE / 2,
+                                   image = { drawing = true, string = r.image, scale = PICTURE / PIXELS,
+                                             corner_radius = PICTURE / 2 } }
+          -- This account keeps its check, after its name, as a checked scene does in the moon's menu.
+          if r.checked then opts.label.string, opts.label.color = text .. "  " .. G.check, L.c("bright") end
+        elseif r.checked then
           opts.icon.string, opts.icon.color, opts.label.color = G.check, L.c("foam"), L.c("bright")
         elseif someone then
           opts.icon.string = G.person

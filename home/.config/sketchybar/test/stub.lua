@@ -40,6 +40,8 @@ S.merge = merge
 -- The real thing, for the read-only commands a test may run, and only on fixture files. The
 -- fixtures don't change during a run, so each command runs once.
 local ran = {}
+-- For a test that rewrites a fixture: the commands run again.
+function S.forget() ran = {} end
 local function run_real(cmd)
   if not ran[cmd] then
     for path in cmd:gmatch("'(/[^']*)'") do
@@ -83,11 +85,11 @@ function S.load(opts)
   local function handle(name)
     local h = { name = name }
     function h:set(props) set(name, props) end
+    -- As SbarLua does: one function per item and event, a later subscribe replacing it (api.lua
+    -- makes them add up).
     function h:subscribe(events, fn)
       for _, e in ipairs(type(events) == "table" and events or { events }) do
-        local subs = W.items[name].subs
-        subs[e] = subs[e] or {}
-        table.insert(subs[e], fn)
+        W.items[name].subs[e] = { fn }
       end
     end
     function h:push(values) W.items[name].pushed[#W.items[name].pushed + 1] = values end
@@ -220,7 +222,7 @@ function S.load(opts)
   io.stderr = { write = function(self, ...) W.stderr = W.stderr .. table.concat({ ... }) return self end }
   package.path = real.path
   for name in pairs(package.loaded) do
-    if name == "bar" or name == "lilac" or name == "util" or name == "menus" or name == "items" or name:match("^items%.")
+    if name == "bar" or name == "lilac" or name == "util" or name == "menus" or name == "api" or name == "items" or name:match("^items%.")
       or name == "sketchybar" or name == "icon_map" then
       package.loaded[name] = nil
     end

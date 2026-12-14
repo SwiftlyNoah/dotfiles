@@ -142,11 +142,11 @@ end
 
 -- Rows in the format Noah's Mac writes (apps/noahs-mac, MenuExport.swift: menu.json, users.json,
 -- outputs.json), read with jq and handed to fn as a list of tables: kind, text, subtitle, checked,
--- enabled, link, dots, hotkey, id, group. A file that's there but doesn't read gives nil and "X";
--- an empty or missing one, nil and "none".
+-- enabled, link, dots, hotkey, id, group, image (a picture's path). A file that's there but
+-- doesn't read gives nil and "X"; an empty or missing one, nil and "none".
 local ROW_FIELDS = [[.rows[] | [.kind, .text, (.subtitle // ""), (.checked | tostring), (.enabled | tostring),
   (.link // ""), ((.dots // [])[0] // ""), ((.dots // [])[1] // ""), (.hotkey // ""), (.id // ""),
-  (.group // "")] | @tsv]]
+  (.group // ""), (.image // "")] | @tsv]]
 
 local function blank(s) return s ~= "" and s or nil end
 
@@ -162,6 +162,7 @@ function M.read_rows(path, fn)
           kind = f[1], text = f[2] or "", subtitle = blank(f[3] or ""), checked = f[4] == "true",
           enabled = f[5] ~= "false", link = blank(f[6] or ""), dots = first and { first, second } or nil,
           hotkey = blank(f[9] or ""), id = blank(f[10] or ""), group = blank(f[11] or ""),
+          image = blank(f[12] or ""),
         }
       end
       if #list == 0 then return fn(nil, "none") end

@@ -65,13 +65,16 @@ to the chimes.
   corners, so the desktop sits inside it, with pills on the band. Every pill's popup opens as the
   pointer rests on it and hands off to the next pill's at once, as the system menu bar's menus do,
   and stays open while the pointer is in it; a click pins one ([`menus.lua`](home/.config/sketchybar/menus.lua)).
+  Nothing redraws that didn't change: every set sends only what changed, and every subscription
+  adds to the others ([`api.lua`](home/.config/sketchybar/api.lua)).
   The moon (Noah's Mac's, with its menu) and any Focus, the Spaces as colored chips once there are two or more, and
   the app in front; in the middle, what's on now or next from my day (tomorrow's first thing once
   it's done), an exam this week and the count of concerns, quieter, and saying how old, when
   noah-os's data is old (hover for the rest); then the alerts that ask me to act, headphones, the VPN,
   Time Machine and anything else only while it has something to say, the account pool (Noah's
-  Pool's panel on a click), the Studio's CPU and memory pressure, a user switcher (Fast User
-  Switching to another account on the Mac, or the login window, through Noah's Mac), Controls
+  Pool's panel on a click), the Studio's CPU and memory pressure, a user switcher (this Mac's accounts
+  with their pictures, and Fast User Switching to the login window, through Noah's Mac: going
+  straight to one account takes an entitlement only Apple's Control Center has), Controls
   (volume, the sound outputs with AirPlay speakers among them, Bluetooth) and the clock with seconds. It shows names and titles only while
   nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
   macOS's own menu bar and Dock never appear: the menu bar never hides and the bar is drawn

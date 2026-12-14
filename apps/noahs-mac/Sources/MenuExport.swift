@@ -22,6 +22,8 @@ struct MenuRow: Encodable, Equatable {
   var hotkey: String?
   var id: String?
   var group: String?
+  /// A picture drawn in place of the row's glyph: a PNG's path (the user switcher's accounts).
+  var image: String?
 }
 
 /// One of the wallpaper's times of day (wallpaper/frames.py, through frames.json).

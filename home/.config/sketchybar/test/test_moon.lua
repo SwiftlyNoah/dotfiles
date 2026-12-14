@@ -184,4 +184,36 @@ test("with BAR_TEST=1 every row's click is logged and nothing runs for real", fu
   assert(not opened["noahsmac://room?do=open-page"], "a disabled row opened its link")
 end)
 
+test("a row's own hover and the popup's both run: the moon's and the users' popups stay open under the pointer", function()
+  -- SbarLua keeps one function per item and event (the stub too); api.lua makes them add up.
+  local W = S.load()
+  for _, menu in ipairs({ { "moon", "moon.row.3" }, { "users", "users.row.1" } }) do
+    local pill, row = menu[1], menu[2]
+    W.fire("mouse.entered", nil, pill)
+    W.advance(0.1)
+    eq(W.items[pill].props.popup.drawing, true, pill .. " on hover")
+    W.fire("mouse.exited", nil, pill)
+    W.fire("mouse.entered.global", nil, pill)
+    W.fire("mouse.entered", nil, row)
+    W.advance(1)
+    eq(W.items[pill].props.popup.drawing, true, pill .. " kept open with the pointer in it")
+    W.fire("mouse.exited", nil, row)
+    W.fire("mouse.exited.global", nil, pill)
+    W.advance(1)
+    eq(W.items[pill].props.popup.drawing, false, pill .. " closed once the pointer left")
+  end
+  -- And the row's own hover still highlights it: the first row of the moon's that does something.
+  W.fire("mouse.entered", nil, "moon")
+  W.advance(0.1)
+  local lit
+  for k = 1, 32 do
+    local row = "moon.row." .. k
+    W.fire("mouse.entered", nil, row)
+    if (W.items[row].props.background or {}).drawing == true then lit = row break end
+    W.fire("mouse.exited", nil, row)
+  end
+  assert(lit, "no moon row lit under the pointer")
+  eq(W.items.moon.props.popup.drawing, true, "and the moon's still open")
+end)
+
 S.done()

@@ -4,8 +4,9 @@
 --   Bluetooth on or off (off takes a second click), and System Settings.
 -- The outputs come from Noah's Mac (apps/noahs-mac, Outputs.swift), which lists the AirPlay
 -- speakers CoreAudio leaves out: opening asks it (noahsmac://outputs) and its rows arrive as
--- `noah_outputs`, outputs.json in the moon's row format. Until it answers, or without it, they
--- come from SwitchAudioSource, wired ones only.
+-- `noah_outputs`, outputs.json in the moon's row format. Its last list shows at once while it's
+-- asked again, so the rows never jump as the popup opens; before its first answer, or when it
+-- doesn't answer within a few seconds, they come from SwitchAudioSource, wired ones only.
 -- The rest of Control Center is in System Settings: Focus, Displays and Wi-Fi have rows here.
 -- It asks macOS only while the popup is open; a volume key moves the slider from the level
 -- SketchyBar sends with it.
@@ -29,8 +30,8 @@ local G = {
 }
 local OUTPUTS = 6
 local FILE = U.home .. "/Library/Application Support/Noah's Mac/outputs.json"
--- How long an answer from Noah's Mac counts: past it, SwitchAudioSource lists the outputs again.
-local FRESH = 120
+-- How long Noah's Mac has to answer before SwitchAudioSource lists the outputs instead.
+local ANSWER = 3
 
 local controls = sbar.add("item", "controls", L.pill_item({
   position = "right",
@@ -119,9 +120,13 @@ local function show_volume(v, muted)
 end
 
 -- Output names are often a person's ("Wren's AirPods"): private mode numbers them instead.
--- From Noah's Mac (mac, its rows, while heard within FRESH) or SwitchAudioSource (playing, names).
-local playing, names, mac, heard = nil, {}, nil, nil
-local function from_mac() return mac ~= nil and heard ~= nil and os.time() - heard < FRESH end
+-- From Noah's Mac (mac, its rows, unless it was asked and didn't answer within ANSWER) or
+-- SwitchAudioSource (playing, names).
+local playing, names, mac, heard, asked = nil, {}, nil, nil, nil
+local function from_mac()
+  local unanswered = asked ~= nil and (heard or 0) < asked and os.time() - asked >= ANSWER
+  return mac ~= nil and not unanswered
+end
 
 local function show_outputs()
   local list = {}
@@ -194,15 +199,25 @@ local function refresh()
     end)
   -- A plain first line keeps the output text: SbarLua hands back output that parses as JSON as a
   -- table instead. Not while Noah's Mac answers: its list has the AirPlay speakers too.
-  if not from_mac() then sbar.exec("echo outputs; SwitchAudioSource -c -t output -f json 2>/dev/null; echo '--'; "
-    .. "SwitchAudioSource -a -t output -f json 2>/dev/null",
-    function(out)
-      local current, all = tostring(out or ""):match("^outputs\n(.-)%-%-\n(.*)$")
-      playing, names = device(current or ""), {}
-      for line in (all or ""):gmatch("[^\n]+") do names[#names + 1] = device(line) end
-      show_outputs()
-    end) end
+  local function wired()
+    sbar.exec("echo outputs; SwitchAudioSource -c -t output -f json 2>/dev/null; echo '--'; "
+      .. "SwitchAudioSource -a -t output -f json 2>/dev/null",
+      function(out)
+        local current, all = tostring(out or ""):match("^outputs\n(.-)%-%-\n(.*)$")
+        playing, names = device(current or ""), {}
+        for line in (all or ""):gmatch("[^\n]+") do names[#names + 1] = device(line) end
+        show_outputs()
+      end)
+  end
+  asked = os.time()
   sbar.exec(U.open("noahsmac://outputs"))
+  if not mac then
+    wired()
+  else
+    sbar.delay(ANSWER, function()
+      if not from_mac() then wired() end
+    end)
+  end
   sbar.exec("blueutil --power 2>/dev/null", function(out)
     bt_on = tostring(out or ""):match("^1") ~= nil
     show_bluetooth()

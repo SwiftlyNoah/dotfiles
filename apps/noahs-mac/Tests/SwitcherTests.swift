@@ -3,6 +3,7 @@
 // receivers merge into one list. All from invented records and devices; nothing here reads this
 // Mac's accounts or audio, or switches anything.
 import Foundation
+import ImageIO
 
 extension Tester {
   func switcherTests() async {
@@ -61,6 +62,47 @@ extension Tester {
       // A name that needs escaping survives the link.
       let odd = [Account(name: "a b&c", fullName: "Odd", uid: 600)]
       equal(Users.target(URL(string: Users.link("a b&c"))!, among: odd, me: "wren")?.name, "a b&c")
+    }
+
+    await test("users: each picture becomes a round PNG in the cache, named by its content; old ones go") {
+      let dir = scratch.appending(path: "user-pictures")
+      try? FileManager.default.removeItem(at: dir)
+      // A 4 by 2 picture, solid red: the PNG is its middle square, round.
+      let red = CGContext(data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 0,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      red.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+      red.fill(CGRect(x: 0, y: 0, width: 4, height: 2))
+      let out = NSMutableData()
+      let destination = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil)!
+      CGImageDestinationAddImage(destination, red.makeImage()!, nil)
+      equal(CGImageDestinationFinalize(destination), true)
+      var wren = Account(name: "wren", fullName: "Wren Marlow", uid: 501, picture: out as Data)
+      let kiosk = Account(name: "kiosk", fullName: "kiosk", uid: 503)
+      let first = Users.cachePictures([wren, kiosk], in: dir)
+      equal(Array(first.keys), ["wren"])
+      let path = first["wren"]!
+      equal(URL(fileURLWithPath: path).lastPathComponent, "wren-\(Users.fingerprint(out as Data)).png")
+      let image = CGImageSourceCreateImageAtIndex(CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil)!, 0, nil)!
+      equal(image.width, 36)
+      equal(image.height, 36)
+      // The corner is clear and the middle is the picture.
+      let pixels = CGContext(data: nil, width: 36, height: 36, bitsPerComponent: 8, bytesPerRow: 36 * 4,
+                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      pixels.draw(image, in: CGRect(x: 0, y: 0, width: 36, height: 36))
+      let bytes = pixels.data!.assumingMemoryBound(to: UInt8.self)
+      equal(bytes[3], 0)
+      let middle = (18 * 36 + 18) * 4
+      equal(bytes[middle] > 200 && bytes[middle + 1] < 40 && bytes[middle + 3] == 255, true)
+      // The rows carry the paths; an account with no picture has none.
+      let rows = Users.rows([wren, kiosk], me: "wren", pictures: first)
+      equal(rows[1].image, path)
+      equal(rows[2].image, nil)
+      // A new picture is a new file, and the old one goes.
+      wren.picture = out as Data + Data([0])
+      let second = Users.cachePictures([wren], in: dir)
+      equal(second["wren"] == path, false)
+      equal(try! FileManager.default.contentsOfDirectory(atPath: dir.path).sorted(),
+            [URL(fileURLWithPath: second["wren"]!).lastPathComponent])
     }
 
     let speakers = AudioDevice(id: 73, uid: "BuiltInSpeakerDevice", name: "Studio Speakers")

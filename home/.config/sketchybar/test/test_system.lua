@@ -434,10 +434,17 @@ test("Controls: Noah's Mac's outputs, AirPlay speakers among them, once it answe
   W.fire("mouse.clicked", nil, "controls")
   eq(count(W, "SwitchAudioSource", from), before, "SwitchAudioSource with Noah's Mac answering")
   eq(W.label("controls.output.2"), "Loft  ·  AirPlay", "its list straight away")
+  W.fire("noah_outputs")
+  W.advance(3)
+  eq(count(W, "SwitchAudioSource", from), before, "SwitchAudioSource after Noah's Mac answered")
   W.fire("mouse.clicked", nil, "controls")
-  -- Quiet for longer than FRESH: back to SwitchAudioSource.
+  -- Later, its last list shows at once while it's asked again (no rows jumping as it opens), and
+  -- SwitchAudioSource's takes over only when it doesn't answer.
   W.advance(200)
   W.fire("mouse.clicked", nil, "controls")
+  eq(count(W, "SwitchAudioSource", from), before, "SwitchAudioSource before Noah's Mac had its chance")
+  eq(W.label("controls.output.2"), "Loft  ·  AirPlay", "the last list while it's asked")
+  W.advance(3)
   eq(count(W, "SwitchAudioSource", from), before + 1, "SwitchAudioSource once Noah's Mac is quiet")
   eq(W.label("controls.output.1"), "Kestrel Desk Speakers", "its list")
   os.remove(dir .. "/outputs.json")

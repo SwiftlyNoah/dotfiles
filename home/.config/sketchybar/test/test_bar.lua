@@ -484,4 +484,40 @@ test("the Spaces pill draws only while there are two Spaces or more", function()
   assert(W.drawing("spaces"), "back to two Spaces")
 end)
 
+test("api.lua: a set sends only what changed, and nothing at all when nothing did", function()
+  local sent, subs = {}, {}
+  local fake = {
+    set = function(name, props) sent[#sent + 1] = name end,
+    remove = function() end,
+    add = function(kind, name)
+      return {
+        name = name,
+        set = function(self, props) sent[#sent + 1] = { self.name, props } end,
+        subscribe = function(self, event, fn) subs[event] = fn end,
+      }
+    end,
+  }
+  package.loaded.api = nil
+  require("api").install(fake)
+  local item = fake.add("item", "x", { label = { string = "a", width = "dynamic" }, popup = { drawing = false } })
+  item:set({ label = { string = "a", width = "dynamic", font = { family = "F", style = "R", size = 12 } } })
+  eq(#sent, 1, "the font, new")
+  eq(sent[1][2].label.string, nil, "the same label sent again")
+  eq(sent[1][2].label.font.family, "F", "a font goes whole")
+  item:set({ label = { string = "a", font = { family = "F", style = "R", size = 12 } } })
+  eq(#sent, 1, "a set that changes nothing")
+  item:set({ label = { string = "b", font = { family = "F", style = "R", size = 13 } } })
+  eq(sent[2][2].label.string, "b", "a new label")
+  eq(sent[2][2].label.font.size, 13, "a new font size, the font whole")
+  item:set({ popup = { drawing = false }, slider = { percentage = 5 }, drawing = "toggle" })
+  item:set({ popup = { drawing = false }, slider = { percentage = 5 }, drawing = "toggle" })
+  eq(#sent, 4, "what SketchyBar changes by itself is always sent")
+  local ran = {}
+  item:subscribe("mouse.entered", function() ran[#ran + 1] = 1 end)
+  item:subscribe({ "mouse.entered", "routine" }, function() ran[#ran + 1] = 2 end)
+  subs["mouse.entered"]({})
+  eq(table.concat(ran, ","), "1,2", "both subscriptions ran, in order")
+  package.loaded.api = nil
+end)
+
 S.done()
