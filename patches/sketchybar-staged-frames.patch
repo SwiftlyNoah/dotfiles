@@ -34,7 +34,10 @@ entered or left a window only for the window on top under it, and the bar's own 
 the band (an item spanning it) and a popup's under its rows, so mouse.exited.global and
 mouse.entered.global hardly ever came (stock 2.23 too, measured). While a popup shows, SketchyBar
 looks at the pointer once a frame (event.c, MARK: Hover watch) and sends them as it leaves the bar
-and every popup or comes back; the gap between a popup and the bar counts as the popup's. And
+and every popup or comes back; the gap between a popup and the bar counts as the popup's. An enter
+the window server sends after the watch has seen the pointer leave (a popup's last row, crossed on
+the way out) is dropped: taken, it put the pointer back in a popup it had left, and that popup
+stayed open (2 quick exits in 30, measured). And
 mouse.exited.global's exit goes only to the items the pointer was on, not every item: a hundred
 popup rows woke the config a hundred times at each exit.
 
@@ -231,7 +234,7 @@ index a201a05..c461cf5 100644
      bar_item_mouse_exited(bar_item);
    }
 diff --git a/src/event.c b/src/event.c
-index 07a0232..5b66c10 100644
+index 07a0232..7244dbf 100644
 --- a/src/event.c
 +++ b/src/event.c
 @@ -69,6 +69,10 @@ static void event_mach_message(void* context) {
@@ -255,7 +258,18 @@ index 07a0232..5b66c10 100644
    }
  
    bar_item_on_click(bar_item,
-@@ -337,12 +344,85 @@ static void event_space_windows_changed(void* context) {
+@@ -128,7 +135,10 @@ static void event_mouse_dragged(void* context) {
+     bar_manager_refresh(&g_bar_manager, false, false);
+ }
+ 
++static bool hover_late(void);
++
+ static void event_mouse_entered(void* context) {
++  if (hover_late()) return;
+   uint32_t wid = get_wid_from_cg_event(context);
+ 
+   struct bar* bar = bar_manager_get_bar_by_wid(&g_bar_manager, wid);
+@@ -337,12 +347,93 @@ static void event_space_windows_changed(void* context) {
  }
  
  static void event_hotload(void* context) {
@@ -328,6 +342,14 @@ index 07a0232..5b66c10 100644
 +  }
 +}
 +
++// An enter the window server sent for where the pointer was a moment ago, with the watch already
++// past it: the pointer crossed a popup's last row on its way out, and the row's enter came after
++// the watch's exit. Taken, it would bring the pointer back into a popup it has left, and nothing
++// after it would close the popup (measured: one exit in a few dozen, at a quick pointer).
++static bool hover_late(void) {
++  return g_hover_timer && !g_hover_inside && !hover_inside(hover_point());
++}
++
 +// After every event: a popup showing and no watch yet starts one, from where the pointer is now.
 +static void hover_watch(void) {
 +  if (g_hover_timer || !hover_any_popup()) return;
@@ -341,7 +363,7 @@ index 07a0232..5b66c10 100644
  typedef void callback_type(void*);
  static callback_type* event_handler[] = {
    [APPLICATION_FRONT_SWITCHED] = event_application_front_switched,
-@@ -371,6 +451,8 @@ static callback_type* event_handler[] = {
+@@ -371,6 +462,8 @@ static callback_type* event_handler[] = {
    [ANIMATOR_REFRESH]           = event_animator_refresh,
    [MACH_MESSAGE]               = event_mach_message,
    [HOTLOAD]                    = event_hotload,
@@ -350,7 +372,7 @@ index 07a0232..5b66c10 100644
    [SPACE_WINDOWS_CHANGED]      = event_space_windows_changed,
  };
  
-@@ -407,7 +489,13 @@ void event_post(struct event *event) {
+@@ -407,7 +500,13 @@ void event_post(struct event *event) {
      }
    }
  
