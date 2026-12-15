@@ -80,10 +80,18 @@ local function icon_width(row) return 8 + depth(row) * 16 + 12 end
 -- label's width, not its right padding: a background ends at the label's text area, so a right
 -- padding would leave the highlight short of the popup's edge.
 local ICON_GAP = 6 + L.join + 18
+-- A note (an info row) never sets the width: the rows that act do, so the hotkeys sit near
+-- short names; a note longer than that wraps onto more rows (wrap, below). Only a menu of notes
+-- alone is as wide as they are.
+local MIN_CHARS = 24
 local function layout(list)
-  local name_chars, hotkeys = 8, 0
+  local name_chars, hotkeys = MIN_CHARS, 0
+  local acts = false
   for _, row in ipairs(list) do
-    if row.kind ~= "separator" then
+    if row.kind ~= "separator" and row.kind ~= "info" then acts = true end
+  end
+  for _, row in ipairs(list) do
+    if row.kind ~= "separator" and (row.kind ~= "info" or not acts) then
       name_chars = math.max(name_chars, utf8.len(name_of(row)) or 0)
       if row.hotkey then hotkeys = math.max(hotkeys, utf8.len(row.hotkey) or 0) end
     end
@@ -186,13 +194,54 @@ local function slot(k)
   return item
 end
 
+-- How many characters of a row's label fit the layout's width.
+local function fits(row, lay)
+  return math.max(8, math.floor((lay.total - icon_width(row) - ICON_GAP) / (L.fonts.row.size * L.ADVANCE)))
+end
+
+-- text in lines of at most n characters, broken at spaces (a word longer than a line is cut).
+local function wrap(text, n)
+  local lines, line = {}, ""
+  for w in text:gmatch("%S+") do
+    local word = w
+    while (utf8.len(word) or #word) > n do
+      if line ~= "" then lines[#lines + 1], line = line, "" end
+      lines[#lines + 1] = word:sub(1, utf8.offset(word, n + 1) - 1)
+      word = word:sub(utf8.offset(word, n + 1))
+    end
+    local joined = line == "" and word or (line .. " " .. word)
+    if (utf8.len(joined) or #joined) > n then
+      lines[#lines + 1], line = line, word
+    else
+      line = joined
+    end
+  end
+  if line ~= "" then lines[#lines + 1] = line end
+  return lines
+end
+
 render = function()
-  local list = {}
+  local visible_rows = {}
   for _, row in ipairs(rows) do
-    if visible(row) then list[#list + 1] = row end
+    if visible(row) then visible_rows[#visible_rows + 1] = row end
+  end
+  local lay = layout(visible_rows)
+  -- A note longer than the width goes on as many rows as it needs.
+  local list = {}
+  for _, row in ipairs(visible_rows) do
+    local n = row.kind == "info" and fits(row, lay)
+    if n and (utf8.len(name_of(row)) or 0) > n then
+      for _, line in ipairs(wrap(name_of(row), n)) do
+        local copy = {}
+        for key, v in pairs(row) do copy[key] = v end
+        copy.text, copy.subtitle = line, nil
+        list[#list + 1] = copy
+      end
+    else
+      list[#list + 1] = row
+    end
   end
   shown = list
-  local lay = layout(list)
   for k, row in ipairs(list) do slot(k):set(props(row, k, lay)) end
   for k = #list + 1, #slots do slots[k]:set({ drawing = false }) end
 end

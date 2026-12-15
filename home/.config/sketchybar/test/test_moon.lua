@@ -226,4 +226,24 @@ test("a row's own hover and the popup's both run: the moon's and the users' popu
   eq(W.items.moon.props.popup.drawing, true, "and the moon's still open")
 end)
 
+test("a long note wraps to the width the rows that act need, so hotkeys sit near short names", function()
+  local function tsv(...) return table.concat({ ... }, "\t") end
+  local NOTE = "The bridge's clock is 24696389 min off, so the wake ramp is held."
+  local W = load({ { "menu%.json", table.concat({
+    tsv("section", "Room · Sleep", "", "false", "true", "", "", "", "", "", "", ""),
+    tsv("info", NOTE, "", "false", "true", "", "", "", "", "", "", ""),
+    tsv("item", "Watch", "", "false", "true", "noahsmac://room?do=scene:watch", "", "", "⌃⌥W", "", "", ""),
+    tsv("item", "Room off", "Automations stay on", "false", "true", "noahsmac://room?do=off", "", "", "", "", "", ""),
+  }, "\n") .. "\n" } })
+  click(W, "moon")
+  local list = rows(W)
+  -- The widest row that acts is "Room off · Automations stay on" (30): Watch's hotkey follows it.
+  eq(list[#list - 1].label, "Watch" .. string.rep(" ", 30 - 5 + 4) .. "⌃⌥W", "the hotkey near the names")
+  local note = {}
+  for i = 2, #list - 2 do note[#note + 1] = list[i].label end
+  assert(#note >= 2, "the note didn't wrap: " .. labels(W))
+  eq(table.concat(note, " "), NOTE, "the note, whole, across its rows")
+  for _, line in ipairs(note) do assert(utf8.len(line) <= 34, "a note line wider than the rows: " .. line) end
+end)
+
 S.done()
