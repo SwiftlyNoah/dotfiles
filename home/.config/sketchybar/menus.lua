@@ -3,7 +3,8 @@
 --            bar opens nothing), and closes LEAVE after the pointer leaves, unless it reached the
 --            popup first, so crossing the gap down to it never closes it.
 --   handoff  with one open, moving onto another pill swaps them at once, with no close and reopen
---            between (the next drawn a moment before the last hides, so neither leaves a gap), and a popup opened by a click hands its click on: the system menu bar's feel.
+--            between (the next shows in the very frame the last one leaves), and a popup opened by
+--            a click hands its click on: the system menu bar's feel.
 --   inside   once the pointer is in a popup it stays open over the popup's empty corners too, and
 --            closes when the pointer reaches a pill of no popup (after NEUTRAL) or leaves the bar
 --            and every popup (after AWAY, so a slow crossing of the gap doesn't count). Rows are
@@ -17,8 +18,12 @@
 -- Only one popup is ever open. The state machine (M.machine) knows nothing of SketchyBar, so the
 -- tests drive it with a clock of their own; M.hover and M.row connect it to the items.
 local M = {}
+local L = require("lilac")
 
-M.timing = { open = 0.08, leave = 0.3, neutral = 0.15, away = 0.25, swap = 0.05 }
+-- The delays are Lilac Moon's motion tokens (lilac.lua, M.motion.delay).
+local delay = L.motion.delay
+M.timing = { open = delay.intent, leave = delay.leave, neutral = delay.neutral, away = delay.away,
+             swap = delay.swap }
 
 -- show(name, on) draws or hides name's popup; later(seconds, fn) runs fn after a while.
 function M.machine(show, later)
@@ -41,11 +46,11 @@ function M.machine(show, later)
     if spec.on_close then spec.on_close() end
   end
 
-  -- A handoff draws the next popup, then hides the last SWAP later, so no frame between them
-  -- shows neither: SketchyBar shows a window whose size changed (a popup whose rows changed
-  -- while it was shut) only a frame or two after it's told, and over a white window that gap
-  -- blinks white. Their hooks still run in order, the last one's on_close before the next one's
-  -- on_open, and the last one stays hidden if it opened again meanwhile.
+  -- A handoff draws the next popup and hides the last in the same message, so SketchyBar (patched,
+  -- patches/sketchybar-staged-frames.patch) shows one in the very frame the other leaves. With a
+  -- SWAP above 0 the last hides that much later instead, for a SketchyBar that shows a reshaped
+  -- popup a frame or two late. Their hooks run in order, the last one's on_close before the next
+  -- one's on_open, and the last one stays hidden if it opened again meanwhile.
   local function open(name, pinned)
     local last
     if m.open ~= name then
@@ -61,7 +66,9 @@ function M.machine(show, later)
     end
     m.pinned = pinned
     show(name, true)
-    if last then
+    if last and M.timing.swap <= 0 then
+      show(last, false)
+    elseif last then
       later(M.timing.swap, function()
         if m.open ~= last then show(last, false) end
       end)

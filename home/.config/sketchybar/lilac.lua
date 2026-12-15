@@ -174,8 +174,9 @@ M.motion = {
   --   leave    after leaving a hovered pill, before its popup closes (time to reach the popup)
   --   neutral  on a pill of no popup, before the open one closes
   --   away     off the bar and every popup, before the open one closes
-  --   swap     a handoff hides the last popup this long after the next one draws
-  delay = { intent = 0.08, leave = 0.3, neutral = 0.15, away = 0.25, swap = 0.05 },
+  --   swap     a handoff hides the last popup this long after the next one draws: 0, as the
+  --            patched SketchyBar shows the next in the very frame the last one leaves
+  delay = { intent = 0.08, leave = 0.3, neutral = 0.15, away = 0.25, swap = 0 },
 }
 
 -- Whether macOS asks for less motion (Accessibility, Display, Reduce motion): then every
