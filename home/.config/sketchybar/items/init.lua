@@ -60,5 +60,10 @@ sbar.add("bracket", "edge.band", members, {
 })
 
 -- Every popup opens once off screen, so its first real open is quick (menus.lua, Rehearsal):
--- after the items' first reads have filled their rows. (BAR_REHEARSE=0: not at all, for the tests.)
-if os.getenv("BAR_REHEARSE") ~= "0" then sbar.delay(2, menus.rehearse_bar) end
+-- after the items' first reads have filled their rows, and again once the slower reads (Studio's,
+-- the alerts') have, as a row hidden in the first shows only in the second. (BAR_REHEARSE=0: not
+-- at all, for the tests.)
+if os.getenv("BAR_REHEARSE") ~= "0" then
+  sbar.delay(2, menus.rehearse_bar)
+  sbar.delay(12, menus.rehearse_bar)
+end
