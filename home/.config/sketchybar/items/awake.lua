@@ -82,12 +82,15 @@ end
 local PROBE = [[p=$(/usr/bin/pgrep -U "$(/usr/bin/id -u)" -x Amphetamine | /usr/bin/head -n 1); ]]
   .. [[if [ -z "$p" ]; then echo off; else /usr/bin/pmset -g assertions | /usr/bin/grep -F "pid $p(Amphetamine)"; echo on; fi]]
 
+-- The AppleScript runs in Hammerspoon (hs.osascript), which holds the Automation consent for
+-- Amphetamine: macOS's switch for a bare shell (the bar's bash) can't be turned on in System
+-- Settings. A failure prints its error number in parentheses, as osascript would.
 local function osa(lines, timeout)
-  local args = { "/usr/bin/osascript" }
-  args[#args + 1] = "-e " .. U.quote("with timeout of " .. (timeout or 10) .. " seconds")
-  for _, l in ipairs(lines) do args[#args + 1] = "-e " .. U.quote(l) end
-  args[#args + 1] = "-e " .. U.quote("end timeout")
-  return table.concat(args, " ") .. " 2>&1"
+  local src = "with timeout of " .. (timeout or 10) .. " seconds\n" .. table.concat(lines, "\n") .. "\nend timeout"
+  local lua = string.format("local ok, r, e = hs.osascript.applescript(%q) "
+    .. "if ok then return tostring(r) end "
+    .. "return 'error (' .. tostring(e and e.NSAppleScriptErrorNumber) .. ')'", src)
+  return U.HS .. " -q -t " .. ((timeout or 10) + 5) .. " -c " .. U.quote(lua) .. " </dev/null 2>&1"
 end
 
 local APP = 'application id "com.if.Amphetamine"'

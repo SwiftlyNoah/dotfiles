@@ -105,6 +105,7 @@ M.bar = os.getenv("BAR_NAME") or "sketchybar"
 M.test = os.getenv("BAR_TEST") == "1"
 local LOG = os.getenv("BAR_TEST_LOG") or "/dev/stderr"
 local HS = "/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs"
+M.HS = HS
 
 -- A shell command with a side effect, for sbar.exec or a click_script.
 function M.cmd(command)
