@@ -35,35 +35,34 @@ local rows, slots, hovered = nil, {}, nil
 
 local function clickable(r) return r and r.kind == "item" and r.enabled ~= false and r.link ~= nil end
 
+-- The rows' props, every one as wide as the widest (L.fit), so the highlight spans the popup.
 local function render()
   local list = rows or { { kind = "info", text = "Asking Noah's Mac…" } }
-  local person = 0
+  local person, shown = 0, {}
   for i = 1, ROWS do
-    local r, slot = list[i], slots[i]
-    if not r then
-      slot:set({ drawing = false })
-    else
+    local r = list[i]
+    if r then
       local opts = {
         drawing = true,
-        icon = { drawing = true, string = "", color = L.c("muted"), background = { drawing = false } },
-        label = { string = r.text, font = L.fonts.row, color = L.c("text"), padding_left = L.join, width = "dynamic" },
-        background = { height = 26, drawing = i == hovered and clickable(r), color = L.c("overlay") },
+        icon = { drawing = true, string = "", color = L.c("muted"), background = { drawing = false },
+                 width = 30, padding_left = L.row.inset - L.join, padding_right = 0 },
+        label = { string = r.text, font = L.fonts.row, color = L.c("text"), padding_left = L.join },
+        background = { height = L.row.height, corner_radius = L.row.corner_radius,
+                       drawing = i == hovered and clickable(r), color = L.highlight_color },
       }
       if r.kind == "section" then
         opts.icon.drawing = false
-        opts.label.font, opts.label.color, opts.label.padding_left = L.fonts.head, L.c("subtle"), 14
+        opts.label.font, opts.label.color, opts.label.padding_left = L.fonts.head, L.c("subtle"), L.row.inset - L.join
       elseif r.kind == "info" then
         opts.label.color = L.c("subtle")
       elseif r.kind == "separator" then
-        opts.icon.drawing = false
-        opts.label.string, opts.label.width, opts.label.padding_left = " ", 240, 14
-        opts.background = { drawing = true, height = 1, color = L.c("overlay") }
+        opts.divider = true
       else
         local someone = r.checked or (r.link or ""):match("switch%-user") ~= nil
         if someone then person = person + 1 end
         local text = someone and P.text(r.text, r.checked and "This account" or ("Account " .. person)) or r.text
-        -- "This account  ·  this account" says it twice: while private the name already says it.
-        if r.subtitle and not (r.checked and P.private()) then text = text .. "  ·  " .. r.subtitle end
+        -- "This account · this account" says it twice: while private the name already says it.
+        if r.subtitle and not (r.checked and P.private()) then text = text .. L.sep .. r.subtitle end
         opts.label.string = text
         -- The account's picture in place of the glyph; others' only while nothing is shared.
         if someone and r.image and (r.checked or not P.private()) then
@@ -83,9 +82,15 @@ local function render()
           opts.label.color = L.c("subtle")
         end
       end
-      slot:set(opts)
+      shown[i] = opts
     end
   end
+  local fitted = {}
+  for i = 1, ROWS do
+    if shown[i] then fitted[#fitted + 1] = shown[i] end
+  end
+  L.fit(fitted)
+  for i = 1, ROWS do slots[i]:set(shown[i] or { drawing = false }) end
 end
 
 -- Takes slot i's hover highlight off, whatever row it shows now: the row under the pointer can
@@ -107,8 +112,8 @@ for i = 1, ROWS do
   local slot = sbar.add("item", "users.row." .. i, {
     position = "popup." .. users.name,
     drawing = false,
-    icon = { width = 30, padding_left = 14, padding_right = 0, font = L.text(13.0) },
-    label = { padding_right = 16 },
+    icon = { width = 30, padding_left = L.row.inset - L.join, padding_right = 0, font = L.text(13.0) },
+    label = { padding_right = 0 },
   })
   slot:subscribe("mouse.clicked", function()
     local r = rows and rows[i]
@@ -123,7 +128,7 @@ for i = 1, ROWS do
   end)
   slot:subscribe("mouse.entered", function()
     hovered = i
-    if clickable(rows and rows[i]) then slot:set({ background = { drawing = true } }) end
+    if clickable(rows and rows[i]) then slot:set({ background = { drawing = true, color = L.highlight_color } }) end
   end)
   slot:subscribe("mouse.exited", function()
     if hovered == i then hovered = nil end

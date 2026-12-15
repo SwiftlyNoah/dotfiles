@@ -386,6 +386,48 @@ function M.divider_props(width)
   }
 end
 
+-- Makes a popup's rows one width, as a menu's are, so each hover highlight spans the popup
+-- L.join in from its sides. rows: the props of each row on show (as they'll be set), a divider
+-- marked divider = true (the mark is taken out). Each row's lead (the icon column and the
+-- paddings before its text) is read from its props; its text is measured in the mono font. The
+-- room after the text goes into the label's width, not its right padding: a row's background
+-- ends at its label's text area. Returns the rows' width, the popup's less 2 * L.join.
+function M.fit(rows)
+  local function lead(o)
+    local icon, label = o.icon or {}, o.label or {}
+    local w = label.padding_left or 0
+    if icon.drawing ~= false then w = w + (icon.padding_left or 0) + (icon.width or 0) + (icon.padding_right or 0) end
+    return w
+  end
+  local total = 0
+  for _, o in ipairs(rows) do
+    if not o.divider then
+      local label = o.label or {}
+      local size = type(label.font) == "table" and label.font.size or M.fonts.row.size
+      total = math.max(total, lead(o) + M.text_width(utf8.len(label.string or "") or 0, 1, size) + M.row.trail)
+    end
+  end
+  for _, o in ipairs(rows) do
+    o.padding_left, o.padding_right = M.join, M.join
+    o.label = o.label or {}
+    if o.divider then
+      o.divider = nil
+      local side = M.row.inset - M.join
+      o.icon = o.icon or {}
+      o.icon.drawing = false
+      o.padding_left = M.join + side
+      o.label.string, o.label.padding_left, o.label.padding_right = " ", 0, 0
+      o.label.width = total - 2 * side
+      o.background = o.background or {}
+      o.background.drawing, o.background.height, o.background.corner_radius = true, 1, 0
+      o.background.color = o.background.color or M.c("overlay")
+    else
+      o.label.width, o.label.padding_right = total - lead(o), 0
+    end
+  end
+  return total
+end
+
 -- A chip (a Space, an app's menu title) on or off: on wears its accent (iris unless given) with
 -- base text, off is clear with quiet text.
 function M.chip_props(on, accent, alpha)

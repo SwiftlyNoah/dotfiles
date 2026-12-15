@@ -58,7 +58,7 @@ test("hover opens the list Noah's Mac wrote and asks it for a fresh one", functi
   W.advance(0.1)
   eq(popup(W), true, "open on hover")
   assert(logged(W, "noahsmac://users"), "Noah's Mac wasn't asked")
-  eq(rows(W), "Switch user | Wren Marlow  ·  this account | Juniper Kestrel  ·  signed in | Harbor Kiosk |   | "
+  eq(rows(W), "Switch user | Wren Marlow · this account | Juniper Kestrel · signed in | Harbor Kiosk |   | "
     .. "Login Window… | Users & Groups Settings…", "rows")
   local L = package.loaded.lilac
   eq(W.icon("users.row.2"), "\u{F012C}", "this account checked")
@@ -73,7 +73,7 @@ test("private mode numbers the people and keeps every name off the bar", functio
   W.advance(0.1)
   local text = rows(W)
   for _, name in ipairs(NAMES) do assert(not text:find(name, 1, true), "a name while private: " .. text) end
-  eq(text, "Switch user | This account | Account 2  ·  signed in | Account 3 |   | "
+  eq(text, "Switch user | This account | Account 2 · signed in | Account 3 |   | "
     .. "Login Window… | Users & Groups Settings…", "rows")
 end)
 
@@ -128,7 +128,7 @@ test("account pictures stand in for the glyph; while private only this account's
   W.fire("mouse.entered", nil, "users")
   W.advance(0.1)
   eq(picture(2), "/cache/wren-1.png", "this account's picture")
-  eq(W.label("users.row.2"), "Wren Marlow  ·  this account  \u{F012C}", "its check after the name")
+  eq(W.label("users.row.2"), "Wren Marlow · this account  \u{F012C}", "its check after the name")
   eq(picture(3), "/cache/juniper-2.png", "another's picture")
   eq(W.icon("users.row.3"), "", "no glyph over the picture")
   eq(picture(4), nil, "no picture, the glyph")

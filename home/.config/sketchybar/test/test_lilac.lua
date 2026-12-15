@@ -131,4 +131,26 @@ test("popup parts: rows, headers, notes, dividers and chips", function()
   eq(L.chip_props(false).label.color, L.c("subtle"), "a chip off's text")
 end)
 
+test("fit makes every row one width, dividers inset, the room after the text in the label", function()
+  local rows = {
+    { icon = { width = 30, padding_left = 10, padding_right = 0 }, label = { string = "Short", padding_left = 4, font = L.fonts.row } },
+    { icon = { drawing = false }, label = { string = "A much longer heading", padding_left = 10, font = L.fonts.head } },
+    { divider = true },
+    { icon = { width = 30, padding_left = 10 }, label = { string = "Mid length row", padding_left = 4 } },
+  }
+  local total = L.fit(rows)
+  eq(total, 10 + L.text_width(21) + L.row.trail, "the widest row sets the width")
+  for i, o in ipairs(rows) do
+    eq(o.padding_left ~= nil, true, "row " .. i .. " is inset")
+    if i ~= 3 then
+      local lead = o.label.padding_left + (o.icon.drawing == false and 0 or (o.icon.padding_left + o.icon.width + (o.icon.padding_right or 0)))
+      eq(lead + o.label.width, total, "row " .. i .. "'s width")
+      eq(o.label.padding_right, 0, "row " .. i .. " keeps no right padding")
+    end
+  end
+  eq(rows[3].divider, nil, "the mark is taken out")
+  eq(rows[3].background.height, 1, "a divider is a hairline")
+  eq(rows[3].label.width, total - 2 * (L.row.inset - L.join), "a divider is inset")
+end)
+
 S.done()
