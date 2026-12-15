@@ -175,6 +175,27 @@ test("a click presses the item and closes; a disabled one does nothing; a submen
   eq(W.items["app_menus.title.1"].props.popup.drawing, false, "closed")
 end)
 
+test("a submenu read with its menu opens at once", function()
+  local W = load()
+  titles(W)
+  W.fire("noah_app_menu", { PID = "500", INDEX = "3",
+    ROWS = FILE .. R .. table.concat({ "item", "Send a Copy by Mail Message", "1", "", "", "3.4.1", "3.4" }, F) })
+  hover(W, "app_menus.title.1")
+  local function row(label)
+    for p = 1, 3 do
+      for k = 1, 36 do
+        local name = "app_menus.row." .. p .. "." .. k
+        if W.items[name].props.position == "popup.app_menus.title.1" and W.drawing(name)
+          and W.label(name):match("^" .. label) then return name end
+      end
+    end
+  end
+  eq(shown(W, "app_menus.title.1"), "New Window ⌘N | -- | Close Window ⇧⌘W | Share", "the submenu's rows wait")
+  W.fire("mouse.clicked", nil, row("Share"))
+  eq(shown(W, "app_menus.title.1"), "New Window ⌘N | -- | Close Window ⇧⌘W | Share | Send a Copy by Mail Message",
+    "shown at once")
+end)
+
 test("the app's name opens the app's own menu", function()
   local W = load()
   titles(W)
