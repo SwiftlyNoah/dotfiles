@@ -62,75 +62,33 @@ local function clickable(row)
   return row and (row.kind == "group" or (row.kind == "item" and row.enabled ~= false and row.link ~= nil))
 end
 
--- A row's name part: its text, subtitle and (a checked scene's) check, before its hotkey.
-local function name_of(row)
-  local text = row.text or ""
-  if row.subtitle and row.subtitle ~= "" then text = text .. L.sep .. row.subtitle end
-  if row.kind == "item" and row.dots and row.checked then text = text .. "  " .. G.check end
-  return text
-end
-
--- The icon column of a row: it grows with the indent, so indented rows line up under their
--- group's title.
-local function icon_width(row) return 8 + depth(row) * 16 + 12 end
-
--- The menu's layout: every row as wide as the widest, so each hover highlight spans the popup as
--- a menu's does, and the hotkeys in one column after the longest name.
--- The icon's right padding, the label's left, and room after the text. That room is in the
--- label's width, not its right padding: a background ends at the label's text area, so a right
--- padding would leave the highlight short of the popup's edge.
-local ICON_GAP = 6 + L.join + 18
-local function layout(list)
-  local name_chars, hotkeys = 8, 0
-  for _, row in ipairs(list) do
-    if row.kind ~= "separator" then
-      name_chars = math.max(name_chars, utf8.len(name_of(row)) or 0)
-      if row.hotkey then hotkeys = math.max(hotkeys, utf8.len(row.hotkey) or 0) end
-    end
-  end
-  name_chars = math.min(name_chars, 70)
-  local label = L.text_width(name_chars) + (hotkeys > 0 and L.text_width(4 + hotkeys) or 0)
-  local total = 0
-  for _, row in ipairs(list) do
-    if row.kind ~= "separator" then total = math.max(total, icon_width(row) + ICON_GAP + label) end
-  end
-  return { chars = name_chars, total = total }
-end
-
 -- Every property a row sets, so a slot that showed another kind of row before keeps none of it.
-local function props(row, k, lay)
-  local indent = icon_width(row)
-  local text = name_of(row)
-  if row.hotkey then
-    text = text .. string.rep(" ", math.max(0, lay.chars - (utf8.len(text) or 0)) + 4) .. row.hotkey
-  end
+local function props(row, k)
+  local indent = 12 + depth(row) * 16
+  local text = row.text or ""
+  if row.subtitle and row.subtitle ~= "" then text = text .. "  ·  " .. row.subtitle end
+  if row.hotkey then text = text .. "    " .. row.hotkey end
   local opts = {
     drawing = true,
-    -- Rows sit L.join in from the popup's sides, so the highlight keeps the popup's curve.
-    padding_left = L.join,
-    padding_right = L.join,
-    icon = { drawing = true, string = "", width = indent, align = "right", padding_left = 0, padding_right = 6,
+    -- The icon (a check, a scene's color, a group's chevron) right-aligned in a column that
+    -- grows with the indent, so indented rows line up under their group's title.
+    icon = { drawing = true, string = "", width = indent + 12, align = "right", padding_left = 0, padding_right = 6,
              font = L.text(13.0), color = L.c("text"), shadow = { drawing = false } },
-    label = { string = text, font = L.fonts.row, color = L.c("text"), padding_left = L.join, padding_right = 0,
-              max_chars = 90, width = lay.total - indent - 6 - L.join },
-    background = { height = L.row.height, corner_radius = L.row.corner_radius,
-                   drawing = k == hovered and clickable(row), color = L.highlight_color, y_offset = 0 },
+    label = { string = text, font = L.fonts.row, color = L.c("text"), padding_left = L.join, padding_right = 18,
+              max_chars = 70, width = "dynamic" },
+    background = { height = 26, drawing = k == hovered and clickable(row), color = L.c("overlay"), y_offset = 0 },
   }
   if row.kind == "section" then
     opts.icon.drawing = false
-    opts.label.font, opts.label.color, opts.label.padding_left = L.fonts.head, L.c("subtle"), L.row.inset - L.join
-    opts.label.width = lay.total - opts.label.padding_left
+    opts.label.font, opts.label.color, opts.label.padding_left = L.fonts.head, L.c("subtle"), 14
     opts.background.height = 28
   elseif row.kind == "info" then
     opts.label.color = L.c("subtle")
     opts.background.height = 22
   elseif row.kind == "separator" then
-    -- A hairline from the row's text column to the popup's inset, under its group.
     opts.icon.drawing = false
-    opts.padding_left = indent + 6
-    opts.label.string, opts.label.padding_left, opts.label.padding_right = " ", 0, 0
-    opts.label.width = lay.total + L.join - indent - 6 - (L.row.inset - L.join)
-    opts.background = { drawing = true, height = 1, color = L.c("overlay"), corner_radius = 0, y_offset = 0 }
+    opts.label.string, opts.label.width, opts.label.padding_left = " ", 320, indent
+    opts.background = { drawing = true, height = 1, color = L.c("overlay"), y_offset = 0 }
   elseif row.kind == "group" then
     opts.icon.string, opts.icon.color = opened[row.id] and G.open or G.closed, L.c("subtle")
   else
@@ -142,6 +100,7 @@ local function props(row, k, lay)
       if row.dots[2] then
         opts.icon.shadow = { drawing = true, color = L.hex(row.dots[2]), angle = 180, distance = 3 }
       end
+      if row.checked then opts.label.string = opts.label.string .. "  " .. G.check end
     elseif row.checked then
       opts.icon.string, opts.icon.color = G.check, L.c("foam")
     end
@@ -176,7 +135,7 @@ local function slot(k)
   item:subscribe("mouse.clicked", function() clicked(k) end)
   item:subscribe("mouse.entered", function()
     hovered = k
-    if clickable(shown[k]) then item:set({ background = { drawing = true, color = L.highlight_color } }) end
+    if clickable(shown[k]) then item:set({ background = { drawing = true, color = L.c("overlay") } }) end
   end)
   item:subscribe("mouse.exited", function()
     if hovered == k then hovered = nil end
@@ -192,8 +151,7 @@ render = function()
     if visible(row) then list[#list + 1] = row end
   end
   shown = list
-  local lay = layout(list)
-  for k, row in ipairs(list) do slot(k):set(props(row, k, lay)) end
+  for k, row in ipairs(list) do slot(k):set(props(row, k)) end
   for k = #list + 1, #slots do slots[k]:set({ drawing = false }) end
 end
 
@@ -227,12 +185,10 @@ for k = 1, 32 do slot(k) end
 
 -- Opening asks Noah's Mac to check again, at most every 10 seconds: hovering opens it often.
 local asked
-local lit = L.interactive(moon, { moon })
 U.hover(moon, { moon }, {
   pin = true,
   -- A popup can close under the pointer with no mouse.exited, so closing takes the highlight off.
   on_close = function()
-    lit.open(false)
     local k = hovered
     hovered = nil
     if k and slots[k] and not (shown[k] and shown[k].kind == "separator") then
@@ -240,7 +196,6 @@ U.hover(moon, { moon }, {
     end
   end,
   on_open = function()
-    lit.open(true)
     if asked and os.time() - asked < 10 then return end
     asked = os.time()
     sbar.exec(U.open("noahsmac://menu"))

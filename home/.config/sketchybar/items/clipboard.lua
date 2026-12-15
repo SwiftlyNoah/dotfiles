@@ -163,7 +163,8 @@ local clip = sbar.add("item", "clipboard", L.pill_item({
 -- The last read: entries (nil until read), why it failed, and when.
 local state = { entries = nil, why = nil, at = nil, reading = false, private_read = nil }
 C.state = state
-local slots, list, hovered = {}, {}, nil
+local slots, list, clears = {}, {}, {}
+local function acts(r) return r ~= nil and (r.id ~= nil or r.maccy == true) end
 
 local function rows()
   local out = {}
@@ -183,7 +184,7 @@ local function rows()
   end
   add({ kind = "divider" })
   add({ icon = G.search, text = "Search all in Maccy  ⌃⌘V", maccy = true })
-  add({ kind = "note", text = "Click copies · ⌥-click pastes" })
+  add({ kind = "note", text = "Click copies" .. L.sep .. "⌥-click pastes" })
   return out
 end
 
@@ -201,10 +202,11 @@ local function render()
       -- SketchyBar counts an icon's padding inside its width: the column starts after the inset.
       p.icon.width = L.row.inset + L.row.icon
       p.icon.drawing = true
-      p.icon.color = L.c(r.maccy and "iris" or "subtle")
+      p.icon.color = L.c(acts(r) and "iris" or "muted")
       p.label.string = r.text
       if r.quiet or r.kind == "note" then p.label.color = L.c("muted") end
-      p.background.drawing = (i == hovered) and (r.id ~= nil or r.maccy == true)
+      -- A row that acts keeps the highlight L.hover_row gave it; any other has none.
+      if acts(r) then p.background.drawing = nil end
       props[i] = p
     end
   end
@@ -248,16 +250,7 @@ for i = 1, ROWS do
       sbar.exec(hs(C.copy_lua(r.id, env.MODIFIER == "alt")))
     end
   end)
-  slot:subscribe("mouse.entered", function()
-    hovered = i
-    local r = list[i]
-    if r and (r.id or r.maccy) then slot:set({ background = { drawing = true } }) end
-  end)
-  slot:subscribe("mouse.exited", function()
-    if hovered == i then hovered = nil end
-    local r = list[i]
-    if r and r.kind ~= "divider" then slot:set({ background = { drawing = false } }) end
-  end)
+  clears[i] = L.hover_row(slot, function() return acts(list[i]) end)
   slots[i] = slot
 end
 
@@ -276,8 +269,7 @@ U.hover(clip, { clip }, {
   end,
   on_close = function()
     lit.open(false)
-    if hovered then slots[hovered]:set({ background = { drawing = false } }) end
-    hovered = nil
+    for _, clear in ipairs(clears) do clear() end
   end,
 })
 

@@ -153,16 +153,19 @@ local awake = sbar.add("item", "awake", L.pill_item({
   updates = true,
 }))
 
-local slots, list, hovered = {}, {}, nil
+local slots, list, clears = {}, {}, {}
 
-local function pill()
+-- cut: set without the motion, as the bar loads (SbarLua's animate would commit the config's
+-- batch early).
+local function pill(cut)
   local color, glyph
   if s.running == false or not s.active then
     glyph, color = G.new, s.running == false and "muted" or "subtle"
   else
     glyph, color = G[A.phase(left_now(), s.total)], "gold"
   end
-  L.animate("change", function() awake:set({ icon = { string = glyph, color = L.c(color) } }) end)
+  local function set() awake:set({ icon = { string = glyph, color = L.c(color) } }) end
+  if cut then set() else L.animate("change", set) end
 end
 
 -- The popup's rows: { icon, text, color, action, kind }.
@@ -198,7 +201,7 @@ local function rows()
   end
   if s.active then
     local text = (s.endless and "Awake, no end") or (left == nil and "Awake")
-      or ("Awake · " .. A.span(left) .. " left, until " .. U.clock(os.time() + left))
+      or ("Awake" .. L.sep .. A.span(left) .. " left, until " .. U.clock(os.time() + left))
     if s.trigger then text = text .. " (Trigger)" end
     add({ kind = "status", icon = G[A.phase(left, s.total)], color = "gold", text = text })
   elseif s.active == false then
@@ -238,10 +241,11 @@ local function render()
       -- SketchyBar counts an icon's padding inside its width: the column starts after the inset.
       p.icon.width = L.row.inset + L.row.icon
       p.icon.drawing = true
-      p.icon.color = L.c(r.color or (r.on and "foam" or "subtle"))
+      p.icon.color = L.c(r.color or (r.on and "foam" or "iris"))
       p.label.string = r.text
       if r.kind == "status" then p.label.color, p.label.font = L.c("bright"), L.fonts.key end
-      p.background.drawing = (i == hovered) and r.action ~= nil
+      -- A row that acts keeps the highlight L.hover_row gave it; any other has none.
+      if r.action ~= nil then p.background.drawing = nil end
       props[i] = p
     end
   end
@@ -251,8 +255,8 @@ local function render()
   for i = 1, ROWS do slots[i]:set(props[i] or { drawing = false }) end
 end
 
-local function show()
-  pill()
+local function show(cut)
+  pill(cut)
   render()
 end
 
@@ -363,16 +367,7 @@ for i = 1, ROWS do
     M.close()
     act(r.action)
   end)
-  slot:subscribe("mouse.entered", function()
-    hovered = i
-    local r = list[i]
-    if r and r.action ~= nil then slot:set({ background = { drawing = true } }) end
-  end)
-  slot:subscribe("mouse.exited", function()
-    if hovered == i then hovered = nil end
-    local r = list[i]
-    if r and r.kind ~= "divider" then slot:set({ background = { drawing = false } }) end
-  end)
+  clears[i] = L.hover_row(slot, function() return list[i] ~= nil and list[i].action ~= nil end)
   slots[i] = slot
 end
 
@@ -402,14 +397,13 @@ U.hover(awake, { awake }, {
   on_close = function()
     lit.open(false)
     opened = opened + 1
-    if hovered then slots[hovered]:set({ background = { drawing = false } }) end
-    hovered = nil
+    for _, clear in ipairs(clears) do clear() end
   end,
 })
 
 awake:subscribe({ "routine", "system_woke" }, function() look() end)
 
-show()
+show(true)
 probe()
 
 return A

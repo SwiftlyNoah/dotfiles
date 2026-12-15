@@ -40,54 +40,34 @@ local controls = sbar.add("item", "controls", L.pill_item({
   popup = { align = "right" },
 }))
 
--- The popup's rows, one width (L.fitter) so each highlight spans the popup, never narrower than
--- the slider, which spans it too (L.row.inset in, so its track starts under the rows' icons); a
--- row that acts (clickable) highlights under the pointer.
-local SLIDER = 220
-local slider
-local rows = L.fitter({
-  min = SLIDER + 2 * (L.row.inset - L.join),
-  on_width = function(total)
-    if slider then slider:set({ slider = { width = total - 2 * (L.row.inset - L.join) } }) end
-  end,
-})
-local clears = {}
-local function row(name, opts, clickable)
+local function row(name, opts)
   opts.position = "popup." .. controls.name
-  opts.background = opts.background or { height = L.row.height, corner_radius = L.row.corner_radius,
-                                         drawing = false, color = L.highlight_color }
+  opts.background = opts.background or { height = 28 }
   opts.icon = opts.icon or {}
-  opts.icon.padding_left = opts.icon.padding_left or (L.row.inset - L.join)
-  opts.icon.padding_right = 0
+  opts.icon.padding_left = opts.icon.padding_left or 14
   opts.icon.width = opts.icon.width or 30
   opts.label = opts.label or {}
   opts.label.font = opts.label.font or L.fonts.row
-  opts.label.padding_left = L.join
-  local item = rows.add(sbar.add("item", "controls." .. name, opts), opts.icon.width, opts)
-  if clickable then
-    clears[#clears + 1] = L.hover_row(item, type(clickable) == "function" and clickable or nil)
-  end
-  return item
+  opts.label.padding_right = opts.label.padding_right or 16
+  return sbar.add("item", "controls." .. name, opts)
 end
 
--- Sound: a header with the level (a click mutes), the slider, then the outputs.
+-- Sound: a header with the level, the slider, then the outputs.
 local sound = row("sound", {
   icon = { string = G.volume_mid, color = L.c("iris") },
   label = { string = "Sound", color = L.c("bright"), font = L.fonts.head },
-}, true)
+})
 
-slider = sbar.add("slider", "controls.volume", SLIDER, {
+local slider = sbar.add("slider", "controls.volume", 220, {
   position = "popup." .. controls.name,
   slider = {
     highlight_color = L.c("iris"),
     background = { height = 6, corner_radius = 3, color = L.c("overlay") },
     knob = { string = "\u{F09DE}", font = L.text(16.0), color = L.c("bright") },
   },
-  icon = { drawing = false },
-  label = { drawing = false },
   background = { height = 28, color = 0x00000000 },
-  padding_left = L.row.inset,
-  padding_right = L.row.inset,
+  padding_left = 14,
+  padding_right = 16,
 })
 
 local outputs = {}
@@ -96,13 +76,13 @@ for i = 1, OUTPUTS do
     drawing = false,
     icon = { string = "", color = L.c("foam") },
     label = { color = L.c("text") },
-  }, true)
+  })
 end
 
 local bluetooth = row("bluetooth", {
   icon = { string = G.bluetooth, color = L.c("foam") },
   label = { string = "Bluetooth", color = L.c("text") },
-}, true)
+})
 
 -- The rest of Control Center, one click into System Settings each.
 for _, place in ipairs({
@@ -114,16 +94,14 @@ for _, place in ipairs({
     icon = { string = place[2], color = L.c("subtle") },
     label = { string = place[3], color = L.c("subtle") },
     click_script = U.cmd("open 'x-apple.systempreferences:" .. place[4] .. "'"),
-  }, true):subscribe("mouse.clicked", M.close)
+  }):subscribe("mouse.clicked", M.close)
 end
 
 row("settings", {
   icon = { string = G.settings, color = L.c("subtle") },
   label = { string = "System Settings…", color = L.c("subtle") },
   click_script = U.cmd("open -b com.apple.systempreferences"),
-}, true):subscribe("mouse.clicked", M.close)
-
-rows.fit()
+}):subscribe("mouse.clicked", M.close)
 
 sbar.add("event", "noah_controls")
 sbar.add("event", "noah_outputs")
@@ -137,7 +115,7 @@ end
 
 local function show_volume(v, muted)
   sound:set({ icon = { string = volume_glyph(v, muted), color = muted and L.c("muted") or L.c("iris") },
-              label = { string = muted and "Sound" .. L.sep .. "muted" or ("Sound" .. L.sep .. v .. "%") } })
+              label = { string = muted and "Sound · muted" or ("Sound · " .. v .. "%") } })
   slider:set({ slider = { percentage = v, highlight_color = muted and L.c("muted") or L.c("iris") } })
 end
 
@@ -164,7 +142,7 @@ local function show_outputs()
     if r then
       local on, more = r.checked, r.link and r.link:match("picker") ~= nil
       local text = more and r.text or P.text(r.text, "Output " .. i)
-      if r.subtitle then text = text .. L.sep .. r.subtitle end
+      if r.subtitle then text = text .. "  ·  " .. r.subtitle end
       outputs[i]:set({
         drawing = true,
         icon = { string = on and G.check or more and G.more or G.speaker,
@@ -209,7 +187,7 @@ local function show_bluetooth()
   bluetooth:set({
     icon = { string = on and G.bluetooth or G.bluetooth_off, color = on and L.c("foam") or L.c("muted") },
     label = armed and { string = "Click again to turn Bluetooth off", color = L.c("love") }
-      or { string = bt_on == nil and "Bluetooth" or "Bluetooth" .. L.sep .. (on and "on" or "off"), color = L.c("text") },
+      or { string = bt_on == nil and "Bluetooth" or on and "Bluetooth · on" or "Bluetooth · off", color = L.c("text") },
   })
 end
 
@@ -252,7 +230,7 @@ sound:subscribe("mouse.clicked", function()
   sbar.exec(U.cmd("osascript -e 'set s to get volume settings' -e 'if output muted of s is missing value then return \"none\"' "
     .. "-e 'set volume output muted (not output muted of s)'"), function(out)
     if tostring(out or ""):match("none") then
-      sound:set({ label = { string = "Sound" .. L.sep .. "this output can't mute" } })
+      sound:set({ label = { string = "Sound · this output can't mute" } })
     else
       refresh()
     end
@@ -282,16 +260,10 @@ bluetooth:subscribe("mouse.clicked", function()
   sbar.exec(U.cmd("blueutil --power " .. (bt_on == false and "1" or "0") .. "; " .. U.bar .. " --trigger noah_controls"))
 end)
 
-local lit = L.interactive(controls, { controls })
 U.hover(controls, { controls }, {
   pin = true,
-  on_open = function()
-    lit.open(true)
-    refresh()
-  end,
+  on_open = function() refresh() end,
   on_close = function()
-    lit.open(false)
-    for _, clear in ipairs(clears) do clear() end
     armed = false
     show_bluetooth()
   end,

@@ -123,10 +123,6 @@ local function update()
 end
 
 alerts:subscribe({ "routine", "forced", "system_woke", "noah_today" }, update)
-local lit = L.interactive(alerts, { alerts })
-U.hover(alerts, { alerts }, {
-  on_open = function() lit.open(true) end,
-  on_close = function() lit.open(false) end,
-})
+U.hover(alerts, { alerts })
 P.watch(function() render() end)
 update()

@@ -27,9 +27,9 @@ local FIELDS = [[
     ($s | select(.) |
       (["now", .t, .cpu_pct, .mem.pressure_pct, .mem.pressure_level] | @tsv),
       (["Power", "\(.power_w.all | floor) W chip · \(.power_w.sys | floor) W whole Mac"] | @tsv),
-      (["CPU", "\(.cpu_pct | floor)% · performance \(.pcpu_pct | floor)%, efficiency \(.ecpu_pct | floor)%"] | @tsv),
-      (["GPU", "\(.gpu_pct | floor)% · \(.gpu_mhz) MHz"] | @tsv),
-      (["Memory", "\(.mem.pressure_pct)% pressure · about \((.mem.total_gb * (100 - .mem.pressure_pct) / 100) | floor) of \(.mem.total_gb | floor) GB free" + (if .mem.swap_gb > 0 then " · swap \(.mem.swap_gb) GB" else "" end)] | @tsv),
+      (["CPU", "\(.cpu_pct | floor)%  ·  performance \(.pcpu_pct | floor)%, efficiency \(.ecpu_pct | floor)%"] | @tsv),
+      (["GPU", "\(.gpu_pct | floor)%  ·  \(.gpu_mhz) MHz"] | @tsv),
+      (["Memory", "\(.mem.pressure_pct)% pressure  ·  about \((.mem.total_gb * (100 - .mem.pressure_pct) / 100) | floor) of \(.mem.total_gb | floor) GB free" + (if .mem.swap_gb > 0 then "  ·  swap \(.mem.swap_gb) GB" else "" end)] | @tsv),
       (["Heat", "CPU \(.temp_c.cpu | floor)°C · GPU \(.temp_c.gpu | floor)°C"] | @tsv),
       (.users | to_entries | sort_by(-.value.cpu_pct) | .[] | ["who:" + .key, "\(.value.cpu_pct)% CPU · \(.value.mem_gb | floor) GB"] | @tsv),
       (.top[]? | ["top:" + .name, "\(.user) · \(.cpu_pct)% CPU"] | @tsv))
@@ -72,8 +72,7 @@ local cpu = sbar.add("graph", "studio.cpu", 36, {
   icon = { string = L.glyph.chip, color = L.c("subtle") },
   -- A fixed width, room for "100%" (four 7.8 pt characters of the mono font) and the inset, so the
   -- pills beside it don't shift as it changes.
-  -- The trace keeps 2 * L.join from its percentage, so the line never touches the digits.
-  label = { string = "…", width = L.join + 32 + L.inset, align = "left", padding_left = 2 * L.join },
+  label = { string = "…", width = L.join + 32 + L.inset, align = "left" },
   popup = { align = "right" },
 })
 
@@ -81,29 +80,18 @@ L.bracket("studio", { disk.name, mem.name, cpu.name }, "right")
 
 -- The popup: one row per figure and the disk, then who is using the Mac and its busiest
 -- processes.
--- Every row one width (L.fitter), its key in a column KEY wide; a section's title sits in the
--- key column in the header font, with no value beside it.
-local ROWS = 15
-local KEY = 140
-local fan_slider
-local fit = L.fitter({
-  on_width = function(total)
-    if fan_slider then fan_slider:set({ slider = { width = total - KEY - (L.row.inset - L.join) } }) end
-  end,
-})
+local ROWS = 13
 local rows = {}
 for i = 1, ROWS do
-  local props = {
+  rows[i] = sbar.add("item", "studio.row." .. i, {
     position = "popup." .. cpu.name,
     drawing = false,
-    icon = { font = L.fonts.key, color = L.c("subtle"), width = KEY, padding_left = L.row.inset - L.join, max_chars = 15 },
-    label = { font = L.fonts.row, color = L.c("text"), padding_left = L.join, max_chars = 70 },
-  }
-  rows[i] = fit.add(sbar.add("item", "studio.row." .. i, props), KEY, props)
+    icon = { font = L.fonts.key, color = L.c("subtle"), width = 140, padding_left = 14, max_chars = 15 },
+    label = { font = L.fonts.row, color = L.c("text"), padding_right = 16, max_chars = 70 },
+  })
 end
 
 local update
-local fan_clears = {}
 
 -- The fans: their speed and who has them, then the controls (only on the Mac that runs
 -- fan-control). Speeds are % of the fans' top speed.
@@ -111,21 +99,17 @@ local FAN_SPEED = U.quote(U.home .. "/.dotfiles/home/bin/fan-speed")
 -- A click on the duration cycles through these; the slider uses whichever shows.
 local DURATIONS = { { "15 minutes", "15m" }, { "an hour", "1h" }, { "4 hours", "4h" }, { "until I change it", nil } }
 local duration = 2
-local fan_row, fan_for, fan_auto
+local fan_row, fan_slider, fan_for, fan_auto
 if HAS_FANS then
   local function popup_row(name, opts)
     opts.position = "popup." .. cpu.name
     opts.icon = opts.icon or {}
-    opts.icon.font = opts.icon.font or L.fonts.key
-    opts.icon.width, opts.icon.padding_left = KEY, L.row.inset - L.join
+    opts.icon.font, opts.icon.width, opts.icon.padding_left = L.fonts.key, 140, 14
     opts.label = opts.label or {}
-    opts.label.font, opts.label.padding_left = opts.label.font or L.fonts.row, L.join
-    opts.background = { height = L.row.height, corner_radius = L.row.corner_radius, drawing = false,
-                        color = L.highlight_color }
-    return fit.add(sbar.add("item", "studio.fan." .. name, opts), KEY, opts)
+    opts.label.font, opts.label.padding_right = opts.label.font or L.fonts.row, 16
+    return sbar.add("item", "studio.fan." .. name, opts)
   end
-  popup_row("head", { icon = { string = "Fans", font = L.fonts.head, color = L.c("subtle") }, label = { string = "" } })
-  fan_row = popup_row("state", { icon = { string = "Speed", color = L.c("subtle") }, label = { string = "…" } })
+  fan_row = popup_row("state", { icon = { string = "Fans", color = L.c("subtle") }, label = { string = "…" } })
   fan_slider = sbar.add("slider", "studio.fan.slider", 200, {
     position = "popup." .. cpu.name,
     slider = {
@@ -133,18 +117,12 @@ if HAS_FANS then
       background = { height = 6, corner_radius = 3, color = L.c("overlay") },
       knob = { string = "\u{F09DE}", font = L.text(16.0), color = L.c("bright") },
     },
-    icon = { string = "Set speed", font = L.fonts.key, color = L.c("muted"), width = KEY,
-             padding_left = L.row.inset - L.join },
-    label = { drawing = false },
+    icon = { string = "Set speed", font = L.fonts.key, color = L.c("muted"), width = 140, padding_left = 14 },
     background = { height = 28, color = 0x00000000 },
-    padding_left = L.join,
-    padding_right = L.row.inset,
+    padding_right = 16,
   })
   fan_for = popup_row("for", { icon = { string = "For", color = L.c("muted") }, label = { string = DURATIONS[duration][1], color = L.c("iris") } })
   fan_auto = popup_row("auto", { icon = { string = "" }, label = { string = "Back to automatic", color = L.c("iris") } })
-  -- The two rows that act light up under the pointer, as a menu's do.
-  local clear_for, clear_auto = L.hover_row(fan_for), L.hover_row(fan_auto)
-  fan_clears = { clear_for, clear_auto }
 
   -- fan-control applies a request within 2 seconds; then read again, without a graph sample.
   local function fan_speed(args)
@@ -176,7 +154,7 @@ local function show_fans(f)
   end
   if why ~= "" then parts[#parts + 1] = why end
   if rpms ~= "" then parts[#parts + 1] = rpms .. " rpm" end
-  fan_row:set({ label = { string = table.concat(parts, L.sep), color = mode == "manual" and L.c("foam") or L.c("text") } })
+  fan_row:set({ label = { string = table.concat(parts, "  ·  "), color = mode == "manual" and L.c("foam") or L.c("text") } })
   fan_slider:set({ slider = { percentage = math.max(0, mode == "manual" and set or now_pct) } })
   fan_auto:set({ drawing = mode == "manual" })
 end
@@ -230,22 +208,17 @@ local function show(out, sample)
     people, busiest = {}, {}
   end
   if free then
-    list[#list + 1] = { "Disk", string.format("%s free of %s" .. L.sep .. "%d%%", size(free.kb), size(free.of), free.pct),
+    list[#list + 1] = { "Disk", string.format("%s free of %s  ·  %d%%", size(free.kb), size(free.of), free.pct),
       "subtle", "text" }
   end
   -- Account names and their processes are people's: private mode says only how many.
   local n = #people
   local summary = n > 0 and { { "Who", n == 1 and "1 account" or (n .. " accounts") } } or {}
-  -- A section: its title in the key column, in the header font.
-  local function section(title) list[#list + 1] = { title, "", "subtle", "text", head = true } end
-  if not P.private() and #people > 0 then section("Accounts") end
   for _, r in ipairs(P.text(people, summary)) do list[#list + 1] = { r[1], r[2], "muted", "subtle" } end
-  if not P.private() and #busiest > 0 then section("Busiest") end
   for _, r in ipairs(P.text(busiest, {})) do list[#list + 1] = { r[1], r[2], "muted", "subtle" } end
   for i = 1, ROWS do
     local r = list[i]
-    rows[i]:set(r and { drawing = true,
-                        icon = { string = r[1], color = L.c(r[3]), font = r.head and L.fonts.head or L.fonts.key },
+    rows[i]:set(r and { drawing = true, icon = { string = r[1], color = L.c(r[3]) },
                         label = { string = r[2], color = L.c(r[4]) } }
       or { drawing = false })
   end
@@ -268,15 +241,7 @@ end
 
 cpu:subscribe({ "routine", "forced", "system_woke" }, function() update(true) end)
 -- One hover for the whole pill; a click pins it open, for the fan controls.
-local lit = L.interactive("studio", { cpu, mem, disk })
-U.hover(cpu, { cpu, mem, disk }, {
-  pin = true,
-  on_open = function() lit.open(true) end,
-  on_close = function()
-    lit.open(false)
-    for _, clear in ipairs(fan_clears) do clear() end
-  end,
-})
+U.hover(cpu, { cpu, mem, disk }, { pin = true })
 P.watch(function()
   if last then show(last, false) end
 end)

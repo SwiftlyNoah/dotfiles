@@ -321,20 +321,9 @@ end
 
 now:subscribe({ "routine", "forced" }, render)
 now:subscribe({ "noah_today", "system_woke" }, refresh)
-local lit = L.interactive("now.pill", { now, when, exam, concern })
-U.hover(now, { now, when, exam, concern }, {
-  on_open = function()
-    lit.open(true)
-    render()
-  end,
-  on_close = function() lit.open(false) end,
-})
+U.hover(now, { now, when, exam, concern }, { on_open = render })
 
--- Private mode shows on the pill: the closed eye, and an iris edge.
-P.watch(function(on)
-  lit.private(on)
-  render()
-end)
+P.watch(function() render() end)
 
 -- today.json changes at most every 10 minutes; Hammerspoon's watch makes this a backstop.
 sbar.add("item", "now.refresh", { drawing = false, update_freq = 300, updates = true })

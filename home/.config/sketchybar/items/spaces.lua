@@ -29,38 +29,18 @@ for i = 1, 10 do
       align = "center",
       width = 26,
     },
-    background = { color = L.c(accent, 0), height = L.chip.height, corner_radius = L.chip.corner_radius },
+    background = { color = L.c(accent, 0), height = 22, corner_radius = 7 },
     -- The chips sit L.join apart and L.join in from the pill's ends (spaces.end makes the last).
     padding_left = i == 1 and L.join or L.join / 2,
     padding_right = L.join / 2,
     click_script = "osascript -e 'tell application \"System Events\" to key code " .. keycodes[i] .. " using control down' 2>/dev/null",
   })
-  -- The Space in front wears its accent; the highlight moves by crossfading, the last chip
-  -- letting go as the next lights (L.motion.change). Under the pointer, a chip not in front
-  -- shows a breath of its accent (hover in and out).
-  local on, hovered = false, false
-  local function paint(how)
-    local alpha = on and 0.9 or hovered and 0.22 or 0
-    L.animate(how, function()
-      space:set({
-        label = { color = on and L.c("base") or hovered and L.c("text") or L.c("subtle") },
-        background = { color = L.c(accent, alpha) },
-      })
-    end)
-  end
   space:subscribe("space_change", function(env)
-    local now = env.SELECTED == "true"
-    if now == on then return end
-    on = now
-    paint("change")
-  end)
-  space:subscribe("mouse.entered", function()
-    hovered = true
-    if not on then paint("hover_in") end
-  end)
-  space:subscribe("mouse.exited", function()
-    hovered = false
-    if not on then paint("hover_out") end
+    local on = env.SELECTED == "true"
+    space:set({
+      label = { color = on and L.c("base") or L.c("subtle") },
+      background = { color = L.c(accent, on and 0.9 or 0) },
+    })
   end)
   chips[i], names[i] = space, space.name
 end
