@@ -42,8 +42,9 @@ M.AHEAD = 1.0
 M.SUBMENUS_AHEAD = 150
 
 -- The globe key as the bar's font draws it (Maple Mono NF, nf-fa-globe), in the row's color: the
--- emoji 🌐 came in Apple Color Emoji, blue and green among gray glyphs.
-local GLOBE = ""
+-- emoji 🌐 came in Apple Color Emoji, blue and green among gray glyphs. The glyph runs wider than
+-- its cell, so a space keeps it off the key after it.
+local GLOBE = " "
 
 -- AXMenuItemCmdModifiers: shift 1, option 2, control 4, and 8 for "no command key" (so 0 is ⌘).
 -- Bit 16 is the Fn (globe) key.
@@ -73,7 +74,8 @@ function M.shortcut(char, bits, glyph)
   local key = M.GLYPHS[math.tointeger(glyph) or -1]
   if not key then
     if type(char) ~= "string" or char == "" or char:match("^%s+$") then return "" end
-    key = char:upper()
+    -- An app may name the globe key itself (Emoji & Symbols).
+    key = char:upper():gsub("🌐", GLOBE)
   end
   local m = M.mods(bits)
   return (m.fn and GLOBE or "") .. (m.control and "⌃" or "") .. (m.option and "⌥" or "") .. (m.shift and "⇧" or "")
