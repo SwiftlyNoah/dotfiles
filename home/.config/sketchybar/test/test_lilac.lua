@@ -112,6 +112,32 @@ test("a pill hovers as one across its members, opens, presses and rests again", 
   assert(#W.animations > n, "nothing animated")
 end)
 
+test("a skipped exit can't leave a pill lit: the next pill or a popup row takes the hover", function()
+  local u = sbar.add("item", "s.u", {})
+  local c = sbar.add("item", "s.c", {})
+  local row = sbar.add("item", "s.row", {})
+  L.interactive("s.u", { u })
+  L.interactive("s.c", { c })
+  local clear = L.hover_row(row)
+  local function color(name) return W.items[name].props.background.color end
+  -- Straight from one pill to the next, with no exit from the first.
+  W.fire("mouse.entered", nil, "s.u")
+  W.fire("mouse.entered", nil, "s.c")
+  eq(color("s.u"), L.state.rest.color, "the first pill let go")
+  eq(color("s.c"), L.state.hover.color, "the second is hovered")
+  -- From the pill into its popup, with no exit from the pill.
+  W.fire("mouse.entered", nil, "s.row")
+  eq(color("s.c"), L.state.rest.color, "in the popup, no pill is hovered")
+  eq(W.items["s.row"].props.background.drawing, true, "the row is lit")
+  -- The pill's own exit, late, changes nothing and counts nothing below zero.
+  W.fire("mouse.exited", nil, "s.c")
+  W.fire("mouse.entered", nil, "s.c")
+  eq(color("s.c"), L.state.hover.color, "hovered again")
+  W.fire("mouse.exited", nil, "s.c")
+  eq(color("s.c"), L.state.rest.color, "and rests on its exit")
+  clear()
+end)
+
 test("popup parts: rows, headers, notes, dividers and chips", function()
   local r = L.row_props()
   eq(r.background.corner_radius, L.row.corner_radius, "row radius")

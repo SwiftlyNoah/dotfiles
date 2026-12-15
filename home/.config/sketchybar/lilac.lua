@@ -250,7 +250,8 @@ local pills = {}
 local function pill_of(name)
   local p = pills[name]
   if not p then
-    p = { hovered = 0, open = false, pressed = false, disabled = false, private = false, shown = "rest" }
+    p = { hovered = 0, inside = {}, open = false, pressed = false, disabled = false, private = false,
+      shown = "rest" }
     pills[name] = p
   end
   return p
@@ -284,21 +285,34 @@ end
 -- Makes a pill answer the pointer: items (the pill's members) hover it, and the pill (the name
 -- of the item or bracket whose background is the pill) shows hover, open and pressed. Returns
 -- the pill's record with open(on), press(), disable(on) and private(on).
+-- The pointer is in one place: on reaching a pill or a popup's row, every other pill lets go of
+-- its hover. SketchyBar can skip an item's exit (from a pill straight into its popup, or on a
+-- fast flick), and a pill would stay lit.
+local function settle(except)
+  for name, p in pairs(pills) do
+    if name ~= except and p.hovered > 0 then
+      p.hovered, p.inside = 0, {}
+      show(name)
+    end
+  end
+end
+
 function M.interactive(pill, items, opts)
   opts = opts or {}
   local name = type(pill) == "table" and pill.name or pill
   local p = pill_of(name)
   for _, item in ipairs(items) do
-    local inside = false
+    local member = item.name
     item:subscribe("mouse.entered", function()
-      if inside then return end
-      inside = true
+      settle(name)
+      if p.inside[member] then return end
+      p.inside[member] = true
       p.hovered = p.hovered + 1
       show(name)
     end)
     local function out()
-      if not inside then return end
-      inside = false
+      if not p.inside[member] then return end
+      p.inside[member] = nil
       p.hovered = math.max(0, p.hovered - 1)
       show(name)
     end
@@ -481,6 +495,10 @@ end
 -- A row that does something shows the highlight while the pointer is on it (at once, as a menu's
 -- row does), if can() says it acts now. Returns clear(), for when its popup closes under the
 -- pointer with no mouse.exited.
+-- The pointer reached a popup's row: no pill is under it.
+function M.in_popup() settle() end
+
+local lit_row
 function M.hover_row(item, can)
   local on = false
   local function show(v)
@@ -489,6 +507,10 @@ function M.hover_row(item, can)
     item:set({ background = { drawing = v, color = M.highlight_color } })
   end
   item:subscribe("mouse.entered", function()
+    -- In a popup, so on no pill; and one row is lit at a time, even if a row's exit was skipped.
+    settle()
+    if lit_row and lit_row ~= show then lit_row(false) end
+    lit_row = show
     if not can or can() then show(true) end
   end)
   item:subscribe("mouse.exited", function() show(false) end)

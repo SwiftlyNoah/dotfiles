@@ -127,6 +127,9 @@ for i = 1, ROWS do
     M.close()
   end)
   slot:subscribe("mouse.entered", function()
+    L.in_popup()
+    -- One row lit at a time, even when the last row's exit was skipped.
+    if hovered and hovered ~= i then unhover(hovered) end
     hovered = i
     if clickable(rows and rows[i]) then slot:set({ background = { drawing = true, color = L.highlight_color } }) end
   end)

@@ -183,6 +183,10 @@ local function slot(k)
   M.row(moon.name, item)
   item:subscribe("mouse.clicked", function() clicked(k) end)
   item:subscribe("mouse.entered", function()
+    L.in_popup()
+    -- One row lit at a time, even when the last row's exit was skipped.
+    local last = hovered and hovered ~= k and shown[hovered]
+    if last and last.kind ~= "separator" then slots[hovered]:set({ background = { drawing = false } }) end
     hovered = k
     if clickable(shown[k]) then item:set({ background = { drawing = true, color = L.highlight_color } }) end
   end)
