@@ -25,7 +25,10 @@ window contexts. All of an event's surfaces land in one Core Animation commit.
 On macOS 26 and later updates are no longer disabled around each transaction (as in 2.24):
 reenabling them waited on the window server for up to a frame per event, on the main thread.
 
-Also: a popup destroyed with its host (a reload, `--remove`) no longer reads its items after
+Also: a reload stops the config that ran before it (hotload.c). One still loading, as when a
+reload comes moments after the bar starts, went on adding its items after the reload cleared
+them, ahead of the new config's: the bar came back in the wrong order (the app's name at the
+screen's edge, the moon after the menus). And a popup destroyed with its host (a reload, `--remove`) no longer reads its items after
 they are freed, which crashed SketchyBar on reloads with the earlier popup patch.
 
 2.24 has the layer renderer but loses the bar's blur (FelixKratz/SketchyBar#839) and doesn't draw
@@ -194,7 +197,7 @@ index a201a05..a2f1927 100644
      }
    }
 diff --git a/src/event.c b/src/event.c
-index 07a0232..cd7c795 100644
+index 07a0232..12d4a7d 100644
 --- a/src/event.c
 +++ b/src/event.c
 @@ -69,6 +69,10 @@ static void event_mach_message(void* context) {
@@ -208,7 +211,15 @@ index 07a0232..cd7c795 100644
  static void event_mouse_up(void* context) {
    CGPoint point = CGEventGetLocation(context);
    uint32_t wid = get_wid_from_cg_event(context);
-@@ -371,6 +375,7 @@ static callback_type* event_handler[] = {
+@@ -337,6 +341,7 @@ static void event_space_windows_changed(void* context) {
+ }
+ 
+ static void event_hotload(void* context) {
++  stop_config_file();
+   bar_manager_destroy(&g_bar_manager);
+   bar_manager_init(&g_bar_manager);
+   bar_manager_begin(&g_bar_manager);
+@@ -371,6 +376,7 @@ static callback_type* event_handler[] = {
    [ANIMATOR_REFRESH]           = event_animator_refresh,
    [MACH_MESSAGE]               = event_mach_message,
    [HOTLOAD]                    = event_hotload,
@@ -216,7 +227,7 @@ index 07a0232..cd7c795 100644
    [SPACE_WINDOWS_CHANGED]      = event_space_windows_changed,
  };
  
-@@ -407,7 +412,12 @@ void event_post(struct event *event) {
+@@ -407,7 +413,12 @@ void event_post(struct event *event) {
      }
    }
  
@@ -241,6 +252,69 @@ index 627acff..aafbeb1 100644
  
    INIT_MUTEX,
    EVENT_TYPE_COUNT
+diff --git a/src/hotload.c b/src/hotload.c
+index f9a31a6..cbca1b3 100644
+--- a/src/hotload.c
++++ b/src/hotload.c
+@@ -2,11 +2,14 @@
+ #include "event.h"
+ #include <ApplicationServices/ApplicationServices.h>
+ #include <libgen.h>
++#include <libproc.h>
++#include <signal.h>
+ 
+ extern char g_config_file[4096];
+ extern char g_name[256];
+ bool g_hotload = false;
+ int64_t g_last_hotload = 0;
++static pid_t g_config_pid = 0;
+ 
+ void hotload_set_state(int state) {
+   g_hotload = state;
+@@ -63,10 +66,30 @@ void exec_config_file() {
+     return;
+   }
+ 
+-  if (!fork_exec(g_config_file, NULL)) {
++  pid_t pid = vfork();
++  if (pid == -1) {
+     printf("failed to execute file '%s'\n", g_config_file);
+     return;
+   }
++  if (pid == 0) {
++    alarm(FORK_TIMEOUT);
++    exit(sync_exec(g_config_file, NULL));
++  }
++  g_config_pid = pid;
++}
++
++// The config that last ran stops before a reload: one still loading (a reload soon after the
++// bar starts) went on adding its items after the reload had cleared them, ahead of the new
++// config's, which then found its names taken: the bar came back in the wrong order.
++void stop_config_file() {
++  // Only while it is still this bar's child: its number may since belong to another process.
++  struct proc_bsdinfo info;
++  if (g_config_pid > 0
++      && proc_pidinfo(g_config_pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info)
++      && info.pbi_ppid == (uint32_t)getpid()) {
++    kill(g_config_pid, SIGTERM);
++  }
++  g_config_pid = 0;
+ }
+ 
+ static void handler(ConstFSEventStreamRef stream, void* context, size_t count, void* paths, const FSEventStreamEventFlags* flags, const FSEventStreamEventId* ids) {
+diff --git a/src/hotload.h b/src/hotload.h
+index 28c9282..0a021bc 100644
+--- a/src/hotload.h
++++ b/src/hotload.h
+@@ -4,6 +4,7 @@
+ #define HOTLOAD_STATE_DISABLED false
+ 
+ void exec_config_file();
++void stop_config_file();
+ void begin_receiving_config_change_events();
+ void hotload_set_state(int state);
+ int hotload_get_state();
 diff --git a/src/popup.c b/src/popup.c
 index c770851..7d124c3 100644
 --- a/src/popup.c
