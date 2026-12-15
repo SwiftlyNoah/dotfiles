@@ -111,6 +111,25 @@ test("a click opens the menu from menu.json and asks Noah's Mac to freshen it", 
   eq(popup(W), false, "a second click closes it")
 end)
 
+test("a divider is a divider's height, not a row's: the cell is 9 and each row holds its own", function()
+  local W = load()
+  click(W, "moon")
+  click(W, row(W, "More scenes"))
+  eq(W.items.moon.props.popup.height, 9, "the popup's cell")
+  local divider, plain
+  for _, name in ipairs(W.order) do
+    local item = W.items[name]
+    if name:match("^moon%.row%.") and W.drawing(name) then
+      if item.props.background.height == 1 then divider = divider or item else plain = plain or item end
+    end
+  end
+  assert(divider and plain, "the menu has both")
+  eq(divider.props.label.drawing, false, "no text to make the divider taller")
+  assert(type(divider.props.width) == "number" and divider.props.width > 0, "the line spans the rows")
+  eq(plain.props.background.drawing, true, "a row's background holds its height")
+  eq(plain.props.background.color, 0, "clear while the pointer is elsewhere")
+end)
+
 test("a scene keeps its dot when checked, and a two-color scene shows both", function()
   local W = load()
   local L = package.loaded.lilac
@@ -219,7 +238,8 @@ test("a row's own hover and the popup's both run: the moon's and the users' popu
   for k = 1, 32 do
     local row = "moon.row." .. k
     W.fire("mouse.entered", nil, row)
-    if (W.items[row].props.background or {}).drawing == true then lit = row break end
+    local bg = W.items[row].props.background or {}
+    if bg.drawing == true and bg.color ~= 0 and bg.height ~= 1 then lit = row break end
     W.fire("mouse.exited", nil, row)
   end
   assert(lit, "no moon row lit under the pointer")

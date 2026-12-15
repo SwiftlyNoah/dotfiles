@@ -14,6 +14,8 @@ local L = require("lilac")
 local U = require("util")
 local M = require("menus")
 
+-- The popup's cell: a divider's height (props). A row's background is clear but under the pointer.
+local CELL, CLEAR = 9, 0x00000000
 local MENU = U.home .. "/Library/Application Support/Noah's Mac/menu.json"
 
 sbar.add("event", "noah_moon")
@@ -23,7 +25,7 @@ local moon = sbar.add("item", "moon", L.pill_item({
   position = "left",
   icon = { string = L.glyph.moon, font = L.text(17.0), color = L.c("iris"), padding_right = L.inset },
   label = { drawing = false },
-  popup = { align = "left" },
+  popup = { align = "left", height = CELL },
 }))
 
 moon:subscribe("noah_moon", function(env)
@@ -119,10 +121,13 @@ local function props(row, k, lay)
     padding_right = L.join,
     icon = { drawing = true, string = "", width = indent, align = "right", padding_left = 0, padding_right = 6,
              font = L.text(13.0), color = L.c("text"), shadow = { drawing = false } },
-    label = { string = text, font = L.fonts.row, color = L.c("text"), padding_left = L.join, padding_right = 0,
-              max_chars = 90, width = lay.total - indent - 6 - L.join },
-    background = { height = L.row.height, corner_radius = L.row.corner_radius,
-                   drawing = k == hovered and clickable(row), color = L.highlight_color, y_offset = 0 },
+    label = { drawing = true, string = text, font = L.fonts.row, color = L.c("text"), padding_left = L.join,
+              padding_right = 0, max_chars = 90, width = lay.total - indent - 6 - L.join },
+    -- Drawn always, clear but under the pointer: it holds the row at its height (L.row: a row 26,
+    -- a section 28, a note 22), as the popup's cell is only a divider's (CELL).
+    background = { drawing = true, height = L.row.height, corner_radius = L.row.corner_radius,
+                   color = k == hovered and clickable(row) and L.highlight_color or CLEAR, y_offset = 0 },
+    width = "dynamic",
   }
   if row.kind == "section" then
     opts.icon.drawing = false
@@ -134,10 +139,11 @@ local function props(row, k, lay)
     opts.background.height = 22
   elseif row.kind == "separator" then
     -- A hairline from the row's text column to the popup's inset, under its group.
+    -- No text, so the line alone sets its height (9, the popup's cell): the item's width is the line's.
     opts.icon.drawing = false
     opts.padding_left = indent + 6
-    opts.label.string, opts.label.padding_left, opts.label.padding_right = " ", 0, 0
-    opts.label.width = lay.total + L.join - indent - 6 - (L.row.inset - L.join)
+    opts.label.drawing, opts.label.string, opts.label.padding_left, opts.label.padding_right = false, " ", 0, 0
+    opts.width = lay.total + L.join - indent - 6 - (L.row.inset - L.join)
     opts.background = { drawing = true, height = 1, color = L.c("overlay"), corner_radius = 0, y_offset = 0 }
   elseif row.kind == "group" then
     opts.icon.string, opts.icon.color = opened[row.id] and G.open or G.closed, L.c("subtle")
@@ -186,13 +192,13 @@ local function slot(k)
     L.in_popup()
     -- One row lit at a time, even when the last row's exit was skipped.
     local last = hovered and hovered ~= k and shown[hovered]
-    if last and last.kind ~= "separator" then slots[hovered]:set({ background = { drawing = false } }) end
+    if last and last.kind ~= "separator" then slots[hovered]:set({ background = { color = CLEAR } }) end
     hovered = k
-    if clickable(shown[k]) then item:set({ background = { drawing = true, color = L.highlight_color } }) end
+    if clickable(shown[k]) then item:set({ background = { color = L.highlight_color } }) end
   end)
   item:subscribe("mouse.exited", function()
     if hovered == k then hovered = nil end
-    if shown[k] and shown[k].kind ~= "separator" then item:set({ background = { drawing = false } }) end
+    if shown[k] and shown[k].kind ~= "separator" then item:set({ background = { color = CLEAR } }) end
   end)
   slots[k] = item
   return item
@@ -289,7 +295,7 @@ U.hover(moon, { moon }, {
     local k = hovered
     hovered = nil
     if k and slots[k] and not (shown[k] and shown[k].kind == "separator") then
-      slots[k]:set({ background = { drawing = false } })
+      slots[k]:set({ background = { color = CLEAR } })
     end
   end,
   on_open = function()
