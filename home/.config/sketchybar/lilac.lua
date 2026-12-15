@@ -238,7 +238,7 @@ M.row = {
   height = 26, -- a row of text; a header 28, a note 22, a divider 9 (its line 1)
   corner_radius = 8,
   inset = 14, -- from the popup's edge to a row's first glyph
-  icon = 22, -- the icon column a row's text lines up after
+  icon = 22, -- the glyph column, after a row's inset: its text lines up after it
   trail = 16, -- after a row's last glyph
 }
 
@@ -349,21 +349,25 @@ M.pills = pills
 -- One look for every popup's rows, so the moon's menu, Controls, the Studio and the app menus
 -- read as one family. Each returns SketchyBar props to merge into a row's own.
 
--- A row: text in the row font, its icon in a fixed column, the hover highlight ready (drawn by
--- M.highlight). kind: "row" (default), "head" (a section's title), "note" (a quiet line), "key"
--- (a key and value row: the icon is the key, in a column `key` wide).
+-- A row: text in the row font, its icon in a fixed column, the hover highlight ready (lit by
+-- M.hover_row). kind: "row" (default), "head" (a section's title), "note" (a quiet line), "key"
+-- (a key and value row: the icon is the key, in a column `key` wide). Made for M.fit or
+-- M.fitter, which set the row L.join in from the popup's sides and size its label: a set width
+-- counts its paddings inside, so the icon's inset is inside its column.
 function M.row_props(kind, opts)
   opts = opts or {}
   local props = {
-    icon = { font = M.text(13.0), color = M.c("subtle"), padding_left = M.row.inset, padding_right = 0,
-             width = M.row.icon },
-    label = { font = M.fonts.row, color = M.c("text"), padding_left = M.join, padding_right = M.row.trail },
+    padding_left = M.join,
+    padding_right = M.join,
+    icon = { font = M.text(13.0), color = M.c("subtle"), padding_left = M.row.inset - M.join, padding_right = 0,
+             width = M.row.inset - M.join + M.row.icon },
+    label = { font = M.fonts.row, color = M.c("text"), padding_left = M.join, padding_right = 0 },
     background = { height = M.row.height, corner_radius = M.row.corner_radius, drawing = false,
                    color = M.highlight_color },
   }
   if kind == "head" then
     props.icon.drawing = false
-    props.label.font, props.label.color, props.label.padding_left = M.fonts.head, M.c("subtle"), M.row.inset
+    props.label.font, props.label.color, props.label.padding_left = M.fonts.head, M.c("subtle"), M.row.inset - M.join
     props.background.height = 28
   elseif kind == "note" then
     props.label.color = M.c("subtle")
