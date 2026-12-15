@@ -267,6 +267,7 @@ end
 -- MARK: The titles
 
 local slots = {}
+local close_any
 local pill_members = {}
 for i = 1, SLOTS do
   local slot = sbar.add("item", "app_menus.title." .. i, {
@@ -442,6 +443,16 @@ local function layout()
   for _, item in ipairs({ pill, last, gap }) do item:set({ drawing = any }) end
 end
 
+-- Another app came to the front: whichever of its menus is open closes, as the system menu bar's
+-- does. A title's popup stayed open through a switch when the next app had a title at the same
+-- index, showing that app's menu ("Reading the menu…") under a pointer that was elsewhere.
+close_any = function()
+  if M.is_open(F.item.name) then return M.close() end
+  for _, slot in ipairs(slots) do
+    if M.is_open(slot.name) then return M.close() end
+  end
+end
+
 -- Redraws whichever popup is open (its menu changed).
 local function refresh_open(index)
   for name, pool in pairs(owner_pool) do
@@ -456,7 +467,7 @@ local function hear_titles(env)
   if not pid then return end
   if pid ~= A.pid then
     A.menus, A.opened, A.asked = {}, {}, {}
-    if M.is_open(F.item.name) then M.close() end
+    close_any()
   end
   A.pid = pid
   A.screen = tonumber(env.SCREEN) or A.screen
@@ -484,7 +495,7 @@ end
 F.on_switch = function(name)
   local seen = A.seen[name]
   if not seen or seen.pid == A.pid then return false end
-  if M.is_open(F.item.name) then M.close() end
+  close_any()
   A.pid, A.titles, A.menus, A.opened, A.asked = seen.pid, seen.titles, seen.menus, {}, {}
   batch(function()
     F.show(name)
