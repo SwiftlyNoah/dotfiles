@@ -561,6 +561,13 @@ in
             echo "$(/bin/date -u +%FT%TZ) pf or its hue-bridge anchor is gone: forwarding off, restarting" >> "$log"
             kill $$
           fi
+          # Turning Internet Sharing off sets forwarding back to 0 behind this job's back, which
+          # cut the bridge off until its clock reset to 1980 (2026-12-15). pf and the blocks are
+          # checked just above, so forwarding can go back on safely.
+          if [ "$(/usr/sbin/sysctl -n net.inet.ip.forwarding)" != 1 ]; then
+            /usr/sbin/sysctl -w net.inet.ip.forwarding=1 >/dev/null
+            echo "$(/bin/date -u +%FT%TZ) forwarding was off (Internet Sharing resets it): on again" >> "$log"
+          fi
           { /bin/date -u +%Y-%m-%dT%H:%M:%SZ
             states=$(/sbin/pfctl -s state 2>/dev/null | /usr/bin/grep -F '192.168.77.10:')
             echo "bridge states: $(printf '%s' "$states" | /usr/bin/grep -c .)"
