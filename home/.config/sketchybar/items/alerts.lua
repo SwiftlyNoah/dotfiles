@@ -39,8 +39,8 @@ for i = 1, ROWS do
     position = "popup." .. alerts.name,
     drawing = false,
     icon = { drawing = false },
-    label = { font = L.fonts.row, color = L.c("text"), padding_left = 14, padding_right = 14, max_chars = 80 },
-    background = { height = 24 },
+    label = { font = L.fonts.row, color = L.c("text"), padding_left = L.row.inset, padding_right = L.row.trail, max_chars = 80 },
+    background = { height = L.row.height - 2 },
   })
 end
 
@@ -93,7 +93,7 @@ local function render()
     local l = lines[i]
     rows[i]:set(l and {
       drawing = true,
-      label = { string = l[1], color = l[2], padding_left = l[3] and 26 or 14 },
+      label = { string = l[1], color = l[2], padding_left = l[3] and L.row.inset + 12 or L.row.inset },
     } or { drawing = false })
   end
 end

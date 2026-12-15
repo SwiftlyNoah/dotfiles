@@ -38,9 +38,9 @@ for i = 1, ROWS do
   rows[i] = sbar.add("item", "pool.row." .. i, {
     position = "popup." .. pool.name,
     drawing = false,
-    icon = { font = L.fonts.key, color = L.c("subtle"), width = 100, padding_left = 14 },
-    label = { font = L.fonts.row, padding_right = 14 },
-    background = { height = 24 },
+    icon = { font = L.fonts.key, color = L.c("subtle"), width = 100, padding_left = L.row.inset },
+    label = { font = L.fonts.row, padding_right = L.row.trail },
+    background = { height = L.row.height - 2 },
   })
 end
 
