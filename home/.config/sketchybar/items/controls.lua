@@ -40,14 +40,20 @@ local controls = sbar.add("item", "controls", L.pill_item({
   popup = { align = "right" },
 }))
 
--- The popup's rows, one width (fit, below) so each highlight spans the popup; a row that acts
--- (clickable) highlights under the pointer.
+-- The popup's rows, one width (L.fitter) so each highlight spans the popup, never narrower than
+-- the slider, which spans it too (L.row.inset in, so its track starts under the rows' icons); a
+-- row that acts (clickable) highlights under the pointer.
 local SLIDER = 220
-local fitted, clears = {}, {}
-local fit
+local slider
+local rows = L.fitter({
+  min = SLIDER + 2 * (L.row.inset - L.join),
+  on_width = function(total)
+    if slider then slider:set({ slider = { width = total - 2 * (L.row.inset - L.join) } }) end
+  end,
+})
+local clears = {}
 local function row(name, opts, clickable)
   opts.position = "popup." .. controls.name
-  opts.padding_left, opts.padding_right = L.join, L.join
   opts.background = opts.background or { height = L.row.height, corner_radius = L.row.corner_radius,
                                          drawing = false, color = L.highlight_color }
   opts.icon = opts.icon or {}
@@ -57,21 +63,7 @@ local function row(name, opts, clickable)
   opts.label = opts.label or {}
   opts.label.font = opts.label.font or L.fonts.row
   opts.label.padding_left = L.join
-  opts.label.padding_right = 0
-  local item = sbar.add("item", "controls." .. name, opts)
-  local entry = { item = item, text = opts.label.string or "", font = opts.label.font,
-                  drawing = opts.drawing ~= false, lead = opts.icon.width }
-  fitted[#fitted + 1] = entry
-  -- Every set that changes the text or whether it draws sizes the rows again.
-  local set = item.set
-  function item.set(self, p)
-    local result = set(self, p)
-    local refit = false
-    if p.label and p.label.string and p.label.string ~= entry.text then entry.text, refit = p.label.string, true end
-    if p.drawing ~= nil and (p.drawing ~= false) ~= entry.drawing then entry.drawing, refit = p.drawing ~= false, true end
-    if refit and fit then fit() end
-    return result
-  end
+  local item = rows.add(sbar.add("item", "controls." .. name, opts), opts.icon.width, opts)
   if clickable then
     clears[#clears + 1] = L.hover_row(item, type(clickable) == "function" and clickable or nil)
   end
@@ -84,7 +76,7 @@ local sound = row("sound", {
   label = { string = "Sound", color = L.c("bright"), font = L.fonts.head },
 }, true)
 
-local slider = sbar.add("slider", "controls.volume", SLIDER, {
+slider = sbar.add("slider", "controls.volume", SLIDER, {
   position = "popup." .. controls.name,
   slider = {
     highlight_color = L.c("iris"),
@@ -97,23 +89,6 @@ local slider = sbar.add("slider", "controls.volume", SLIDER, {
   padding_left = L.row.inset,
   padding_right = L.row.inset,
 })
-
--- Every row as wide as the widest, and never narrower than the slider; the slider spans it. A
--- row is its icon's width and its label's (the paddings inside them), L.join in from the
--- popup's sides; the slider sits L.row.inset in, so its track starts under the row's icon.
-local width
-fit = function()
-  local total = SLIDER + 2 * (L.row.inset - L.join)
-  for _, e in ipairs(fitted) do
-    if e.drawing then
-      total = math.max(total, e.lead + L.join + L.text_width(utf8.len(e.text) or 0, 1, e.font.size) + L.row.trail)
-    end
-  end
-  if total == width then return end
-  width = total
-  for _, e in ipairs(fitted) do e.item:set({ label = { width = total - e.lead } }) end
-  slider:set({ slider = { width = total - 2 * (L.row.inset - L.join) } })
-end
 
 local outputs = {}
 for i = 1, OUTPUTS do
@@ -148,7 +123,7 @@ row("settings", {
   click_script = U.cmd("open -b com.apple.systempreferences"),
 }, true):subscribe("mouse.clicked", M.close)
 
-fit()
+rows.fit()
 
 sbar.add("event", "noah_controls")
 sbar.add("event", "noah_outputs")

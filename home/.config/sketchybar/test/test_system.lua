@@ -247,7 +247,7 @@ test("Studio: one jq for both files, a fan row without -1%, and no sample from a
   eq(#W.items["studio.cpu"].pushed, 2, "no samples from a hover or private mode")
 
   W = load()
-  eq(W.label("studio.fan.state"), "58%  ·  set to 60% until 2:45 PM  ·  2100, 2110 rpm", "manual fans")
+  eq(W.label("studio.fan.state"), "58% · set to 60% until 2:45 PM · 2100, 2110 rpm", "manual fans")
   assert(W.drawing("studio.fan.auto"), "no way back to automatic")
   eq(prop(W, "studio.fan.slider", "slider", "percentage"), 60, "slider")
 
@@ -265,16 +265,16 @@ test("Studio disk: a popup row always, even with no sensor read, and a gold pill
     end
   end
   local W = load({ rules = { { "^df ", read("df-70.txt") } } })
-  eq(disk_row(W), "307 GB free of 1.0 TB  ·  30%", "70% used row")
+  eq(disk_row(W), "307 GB free of 1.0 TB · 30%", "70% used row")
   assert(not W.drawing("studio.disk"), "a disk pill at 30% free")
 
   W = load({ env = { STUDIO_SENSORS_DIR = SYS .. "/unread" }, rules = { { "^df ", read("df-70.txt") } } })
   eq(W.label("studio.cpu"), "–", "CPU with no sensor read")
-  eq(disk_row(W), "307 GB free of 1.0 TB  ·  30%", "the disk row with no sensor read")
+  eq(disk_row(W), "307 GB free of 1.0 TB · 30%", "the disk row with no sensor read")
   assert(not W.drawing("studio.row.2"), "a sensor row with no sensor read")
 
   W = load({ rules = { { "^df ", read("df-95.txt") } } })
-  eq(disk_row(W), "51 GB free of 1.0 TB  ·  5%", "95% used row")
+  eq(disk_row(W), "51 GB free of 1.0 TB · 5%", "95% used row")
   assert(W.drawing("studio.disk"), "no disk pill at 5% free")
   eq(W.label("studio.disk"), "51 GB free", "disk pill")
   eq(prop(W, "studio.disk", "label", "color"), L.c("gold"), "disk pill color")

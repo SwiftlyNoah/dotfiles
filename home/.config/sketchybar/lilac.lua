@@ -429,6 +429,49 @@ function M.fit(rows, min)
   return total
 end
 
+-- Keeps a popup's rows one width as their text changes, for a popup whose rows are set one by
+-- one (Controls, the Studio). Each row added has an icon column `lead` wide (its icon's width:
+-- the paddings inside it); every set that changes a row's text or whether it draws sizes them all
+-- again. min: the least row width; on_width(total), if given, hears each new width (to size a
+-- slider to it). Rows sit L.join in from the popup's sides.
+function M.fitter(opts)
+  opts = opts or {}
+  local f = { rows = {}, width = nil }
+  function f.fit()
+    local total = opts.min or 0
+    for _, e in ipairs(f.rows) do
+      if e.drawing then
+        total = math.max(total, e.lead + e.pad + M.text_width(utf8.len(e.text) or 0, 1, e.size) + M.row.trail)
+      end
+    end
+    if total == f.width then return total end
+    f.width = total
+    for _, e in ipairs(f.rows) do e.set(e.item, { label = { width = total - e.lead } }) end
+    if opts.on_width then opts.on_width(total) end
+    return total
+  end
+  -- props: the row's props as added (its label's font, string and left padding, its drawing).
+  function f.add(item, lead, props)
+    local label = props.label or {}
+    local font = type(label.font) == "table" and label.font or M.fonts.row
+    local e = { item = item, lead = lead, pad = label.padding_left or M.join, size = font.size,
+                text = label.string or "", drawing = props.drawing ~= false, set = item.set }
+    f.rows[#f.rows + 1] = e
+    item:set({ padding_left = M.join, padding_right = M.join, label = { padding_right = 0 } })
+    function item.set(self, p)
+      local result = e.set(self, p)
+      local refit = false
+      if p.label and p.label.font then e.size = (type(p.label.font) == "table" and p.label.font or font).size end
+      if p.label and p.label.string and p.label.string ~= e.text then e.text, refit = p.label.string, true end
+      if p.drawing ~= nil and (p.drawing ~= false) ~= e.drawing then e.drawing, refit = p.drawing ~= false, true end
+      if refit then f.fit() end
+      return result
+    end
+    return item
+  end
+  return f
+end
+
 -- A row that does something shows the highlight while the pointer is on it (at once, as a menu's
 -- row does), if can() says it acts now. Returns clear(), for when its popup closes under the
 -- pointer with no mouse.exited.
