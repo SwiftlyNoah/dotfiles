@@ -163,7 +163,7 @@ local clip = sbar.add("item", "clipboard", L.pill_item({
 -- The last read: entries (nil until read), why it failed, and when.
 local state = { entries = nil, why = nil, at = nil, reading = false, private_read = nil }
 C.state = state
-local slots, list, clears = {}, {}, {}
+local slots, list, clears, under = {}, {}, {}, {}
 local function acts(r) return r ~= nil and (r.id ~= nil or r.maccy == true) end
 
 local function rows()
@@ -206,7 +206,8 @@ local function render()
       p.label.string = r.text
       if r.quiet or r.kind == "note" then p.label.color = L.c("muted") end
       -- A row that acts keeps the highlight L.hover_row gave it; any other has none.
-      if acts(r) then p.background.drawing = nil end
+      -- Lit only under the pointer (a slot that was a divider has its line's background on).
+      p.background.drawing = acts(r) and under[i] == true
       props[i] = p
     end
   end
@@ -250,6 +251,8 @@ for i = 1, ROWS do
       sbar.exec(hs(C.copy_lua(r.id, env.MODIFIER == "alt")))
     end
   end)
+  slot:subscribe("mouse.entered", function() under[i] = true end)
+  slot:subscribe("mouse.exited", function() under[i] = nil end)
   clears[i] = L.hover_row(slot, function() return acts(list[i]) end)
   slots[i] = slot
 end
@@ -270,6 +273,7 @@ U.hover(clip, { clip }, {
   on_close = function()
     lit.open(false)
     for _, clear in ipairs(clears) do clear() end
+    under = {}
   end,
 })
 

@@ -253,6 +253,20 @@ test("clipboard: one read at load (and as private mode ends), none while shut, o
   eq(W.icon("clipboard.row.3"), C.glyph.image, "image")
 end)
 
+test("clipboard: only the row under the pointer is lit", function()
+  local W = clipboard({ { READ, HISTORY } })
+  hover(W, "clipboard")
+  local function lit(i) return (W.items["clipboard.row." .. i].props.background or {}).drawing == true end
+  for i = 1, 14 do
+    if W.drawing("clipboard.row." .. i) and W.label("clipboard.row." .. i) ~= " " then eq(lit(i), false, "row " .. i .. " at rest") end
+  end
+  W.fire("mouse.entered", nil, "clipboard.row.2")
+  eq(lit(2), true, "row 2 under the pointer")
+  eq(lit(1), false, "row 1")
+  W.fire("mouse.exited", nil, "clipboard.row.2")
+  eq(lit(2), false, "row 2 after")
+end)
+
 test("clipboard: a click copies that copy back; ⌥-click pastes too; a lost image does nothing", function()
   local W = clipboard({ { READ, HISTORY } })
   hover(W, "clipboard")

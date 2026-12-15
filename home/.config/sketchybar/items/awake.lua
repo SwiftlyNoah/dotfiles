@@ -153,7 +153,7 @@ local awake = sbar.add("item", "awake", L.pill_item({
   updates = true,
 }))
 
-local slots, list, clears = {}, {}, {}
+local slots, list, clears, under = {}, {}, {}, {}
 
 -- cut: set without the motion, as the bar loads (SbarLua's animate would commit the config's
 -- batch early).
@@ -245,7 +245,8 @@ local function render()
       p.label.string = r.text
       if r.kind == "status" then p.label.color, p.label.font = L.c("bright"), L.fonts.key end
       -- A row that acts keeps the highlight L.hover_row gave it; any other has none.
-      if r.action ~= nil then p.background.drawing = nil end
+      -- Lit only under the pointer (a slot that was a divider has its line's background on).
+      p.background.drawing = r.action ~= nil and under[i] == true
       props[i] = p
     end
   end
@@ -367,6 +368,8 @@ for i = 1, ROWS do
     M.close()
     act(r.action)
   end)
+  slot:subscribe("mouse.entered", function() under[i] = true end)
+  slot:subscribe("mouse.exited", function() under[i] = nil end)
   clears[i] = L.hover_row(slot, function() return list[i] ~= nil and list[i].action ~= nil end)
   slots[i] = slot
 end
@@ -398,6 +401,7 @@ U.hover(awake, { awake }, {
     lit.open(false)
     opened = opened + 1
     for _, clear in ipairs(clears) do clear() end
+    under = {}
   end,
 })
 
