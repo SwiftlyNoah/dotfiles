@@ -254,4 +254,24 @@ test("another app coming to the front closes the open menu, even one with a titl
   eq(W.items["app_menus.title.1"].props.popup.drawing, false, "closed on SketchyBar's own switch too")
 end)
 
+test("a row under the pointer lights in the lilac selection, as every popup's rows do", function()
+  local W = load()
+  local L = require("lilac")
+  titles(W)
+  hover(W, "app_menus.title.1")
+  local row
+  for p = 1, 3 do
+    local item = W.items["app_menus.row." .. p .. ".1"]
+    if item.props.position == "popup.app_menus.title.1" and W.drawing(item.name) then row = item end
+  end
+  assert(row, "File's first row")
+  W.fire("mouse.entered", nil, row.name)
+  local bg = row.props.background
+  eq(bg.drawing, true, "lit")
+  eq(bg.color, L.highlight_color, "the lilac selection")
+  eq(bg.corner_radius, L.row.corner_radius, "the row radius")
+  eq(bg.height, L.row.height, "the row height")
+  eq(row.props.padding_left, L.join, "L.join in from the popup's side")
+end)
+
 S.done()

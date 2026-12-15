@@ -175,18 +175,23 @@ local function props(r, k, pool, width, name_chars)
   end
   local o = {
     drawing = true,
+    -- L.join in from the popup's sides, so the highlight sits inside the popup as in every other.
+    padding_left = L.join,
+    padding_right = L.join,
     icon = { drawing = true, string = "", width = indent + 16, align = "right", padding_left = 0, padding_right = 6,
       font = L.text(13.0), color = L.c("text") },
     label = { string = text, font = L.fonts.row, color = L.c("text"), padding_left = L.join, padding_right = 18,
       width = width },
-    background = { height = 26, drawing = k == pool.hovered and clickable(r), color = L.c("overlay") },
+    -- The lilac selection under the pointer, as in every other popup (L.row_props).
+    background = { height = L.row.height, corner_radius = L.row.corner_radius,
+      drawing = k == pool.hovered and clickable(r), color = L.highlight_color },
   }
   if r.kind == "separator" then
     o.icon.drawing = false
     o.label.string = " "
     o.label.padding_left = indent
     o.label.width = width + 16 + 6 + L.join - indent + 10
-    o.background = { drawing = true, height = 1, color = L.c("overlay") }
+    o.background = { drawing = true, height = 1, corner_radius = 0, color = L.c("overlay") }
   elseif r.kind == "info" then
     o.label.color = L.c("subtle")
   elseif r.kind == "more" then
