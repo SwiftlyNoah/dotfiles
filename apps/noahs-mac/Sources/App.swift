@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let outputs = OutputsFeed()
   private let users = UsersFeed()
   private var barGuard: BarGuard?
+  private let barLook = BarLook()
   private var roomScenes: RoomScenes?
   private var scenesTriedAt: Date?
   /// The scenes whose hotkeys are taken already.
@@ -55,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     barGuard.onDown = { [weak self] down in self?.statusItem.isVisible = down }
     self.barGuard = barGuard
     repeating(BarGuard.interval, tolerance: 1) { Task { await AppDelegate.shared?.barGuard?.check() } }
+    barLook.start()
 
     portal.onChange = { [weak self] in self?.menuChanged() }
     portal.refresh()

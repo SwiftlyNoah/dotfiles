@@ -928,7 +928,23 @@ end
 local mirroring = mirrored()
 -- One look at the windows on screen answers two things: whether macOS shows its StatusIndicator
 -- (it does while anything captures the screen, camera or microphone), and whether the band is up.
+-- Noah's Mac reads the window list off its main thread every second and writes "captured band
+-- time" here (apps/noahs-mac/Sources/BarLook.swift): listing the windows here took 40 to 60 ms of
+-- Hammerspoon's main thread, and the key and mouse taps waited behind it. Listed here only when
+-- that file is stale (the app not running).
+local BAR_LOOK = HOME .. "/Library/Application Support/Noah's Mac/bar-look"
+local function lookFile()
+  local file = io.open(BAR_LOOK, "r")
+  if not file then return nil end
+  local line = file:read("l") or ""
+  file:close()
+  local captured, band, at = line:match("^(%d) (%d) (%d+)")
+  if not at or math.abs(os.time() - tonumber(at)) > 5 then return nil end
+  return captured == "1", band == "1"
+end
 local function look()
+  local captured, band = lookFile()
+  if captured ~= nil then return captured, band end
   local screen = hs.screen.primaryScreen()
   local width = screen and screen:fullFrame().w
   local captured, band = false, width == nil
