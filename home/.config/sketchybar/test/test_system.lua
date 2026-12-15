@@ -462,4 +462,26 @@ test("Controls: Noah's Mac's outputs, AirPlay speakers among them, once it answe
   S.forget()
 end)
 
+test("volume: keeps its slot and fades in, holds 2 s after the last change, fades out", function()
+  local W = load()
+  local L = require("lilac")
+  local function v() return W.items.volume.props end
+  local slot = v().width
+  assert(slot > 0, "no slot kept")
+  eq(v().label.color, L.c("text", 0), "its text clear while shut")
+  W.fire("volume_change", { INFO = "40" })
+  eq(W.label("volume"), "40%", "level")
+  eq(v().label.color, L.c("text"), "text faded in")
+  eq(W.animations[#W.animations].curve, L.motion.change.curve, "opens in the change motion")
+  W.advance(1.5)
+  W.fire("volume_change", { INFO = "100" })
+  eq(v().width, slot, "a new level, even 100%, keeps the width")
+  W.advance(1.5)
+  eq(v().label.color, L.c("text"), "a new level holds it another 2 s")
+  W.advance(1)
+  eq(v().label.color, L.c("text", 0), "faded 2 s after the last change")
+  eq(v().width, slot, "and its slot kept")
+  eq(v().background.border_color, L.c("high", 0), "its edge gone too")
+end)
+
 S.done()
