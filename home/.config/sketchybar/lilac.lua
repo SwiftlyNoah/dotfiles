@@ -56,7 +56,6 @@ M.fonts = {
 -- Nerd Font glyphs (Material Design), all in Maple Mono NF.
 M.glyph = {
   moon = "\u{F0F65}", -- crescent
-  airdrop = "\u{F0003}", -- access point (radio waves)
   next = "\u{F00F0}", -- calendar with a clock
   class = "\u{F0474}", -- school cap
   deadline = "\u{F023B}", -- flag

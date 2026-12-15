@@ -1,20 +1,18 @@
 // The menu's tests: the rows the bar draws (MenuExport.swift) from the room fixtures and invented
-// portal, AirDrop and wallpaper states, how menu.json is written, the native menu's shortcuts, the
-// moon's event and the portal line. Nothing here reads this Mac's real AirDrop, wallpaper or portal.
+// portal and wallpaper states, how menu.json is written, the native menu's shortcuts, the moon's
+// event and the portal line. Nothing here reads this Mac's real wallpaper or portal.
 import AppKit
 
 extension Tester {
   func menuExportTests() async {
     let scenes = RoomScenes.decode(try! Data(contentsOf: tests.appending(path: "scenes-public.json")))!
-    let now = at("2030-01-15T20:41:10-05:00")
     var portal = PortalStatus()
     portal.local = .up
     portal.tailscaleRunning = true
     portal.host = "example-host.tail0000.ts.net"
     let frames = [Frame(name: "Dawn", time: "06:00"), Frame(name: "Golden hour", time: "17:45")]
-    func others(until: Date? = nil, up: Bool = false, wallpaper: WallpaperChoice = .sun) -> [MenuRow] {
-      MenuExport.otherRows(.init(portal: portal, airDropUntil: until, airDropUp: up, wallpaper: wallpaper, frames: frames),
-                           now: now, zone: zone)
+    func others(wallpaper: WallpaperChoice = .sun) -> [MenuRow] {
+      MenuExport.otherRows(.init(portal: portal, wallpaper: wallpaper, frames: frames))
     }
     func rows(_ path: String) -> [MenuRow] {
       MenuExport.roomRows(menu(.live(room(path))), dots: scenes.dots) + others()
@@ -44,9 +42,9 @@ extension Tester {
     }
 
     await test("every row that does something opens a link the app handles") {
-      let hosts: Set = ["room", "portal", "copy-link", "airdrop", "wallpaper"]
+      let hosts: Set = ["room", "portal", "copy-link", "wallpaper"]
       for path in fixtures {
-        for row in rows(path) + others(until: now + 600) where row.kind == "item" {
+        for row in rows(path) + others(wallpaper: .frame(0)) where row.kind == "item" {
           guard let link = row.link, let url = URL(string: link), let host = url.host else {
             expect(false, "\(path): \(row.text) has no link")
             continue
@@ -54,43 +52,32 @@ extension Tester {
           expect(url.scheme == "noahsmac" && hosts.contains(host), "\(path): \(link)")
           let value = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value
           if host == "room" { expect(value.flatMap(RoomAction.init(value:))?.link == link, "\(link) round trips") }
-          if host == "airdrop" {
-            expect(value.flatMap { Int($0) }.map { MenuExport.airDropMinutes.contains($0) } == true, "\(link) offers a time the app takes")
-          }
         }
       }
     }
 
-    await test("the portal's rows, then AirDrop and the wallpaper as groups that say what they're doing, off and on") {
+    await test("the portal's rows, then the wallpaper as a group that says what it's doing") {
       func line(_ r: MenuRow) -> String { [r.text, r.subtitle].compactMap { $0 }.joined(separator: " · ") }
-      let off = others()
-      equal(off.filter { $0.group == nil }.map(line), [
-        "Portal", "Running at example-host", "Open portal", "Copy link", "",
-        "AirDrop · Off, so calls stay smooth", "Wallpaper · Following the sun",
+      let sun = others()
+      equal(sun.filter { $0.group == nil }.map(line), [
+        "Portal", "Running at example-host", "Open portal", "Copy link", "", "Wallpaper · Following the sun",
       ])
-      equal(off.filter { $0.group == "airdrop" }.map(\.text), ["Turn on for 10 minutes", "Turn on for 30 minutes", "Turn on for an hour"])
-      equal(off.filter { $0.group == "wallpaper" }.map(line), ["Follow the sun", "", "Dawn · 6:00 am", "Golden hour · 5:45 pm"])
-      equal(off.first { $0.text == "Follow the sun" }?.checked, true)
-      equal(others(up: true).first { $0.id == "airdrop" }?.subtitle, "Turning off")
-      let on = others(until: at("2030-01-15T21:10:00-05:00"), wallpaper: .frame(1))
-      equal(on.filter { $0.group == nil }.map(line), [
-        "Portal", "Running at example-host", "Open portal", "Copy link", "",
-        "AirDrop · On until 9:10 pm", "Wallpaper · Holding Golden hour",
-      ])
-      equal(on.filter { $0.group == "airdrop" }.map(\.text), ["Turn off", "Keep on for 30 minutes"])
-      equal(on.first { $0.text == "Turn off" }?.link, "noahsmac://airdrop?minutes=0")
-      equal(on.filter { $0.group == "wallpaper" }.map(\.checked), [false, false, false, true])
+      expect(!sun.contains { $0.text.contains("AirDrop") || ($0.link ?? "").contains("airdrop") }, "no AirDrop rows")
+      equal(sun.filter { $0.group == "wallpaper" }.map(line), ["Follow the sun", "", "Dawn · 6:00 am", "Golden hour · 5:45 pm"])
+      equal(sun.first { $0.text == "Follow the sun" }?.checked, true)
+      let held = others(wallpaper: .frame(1))
+      equal(held.first { $0.id == "wallpaper" }.map(line), "Wallpaper · Holding Golden hour")
+      equal(held.filter { $0.group == "wallpaper" }.map(\.checked), [false, false, false, true])
       equal(others(wallpaper: .other).first { $0.id == "wallpaper" }?.subtitle, nil)
-      equal(others(until: at("2030-01-16T00:30:00-05:00")).first { $0.id == "airdrop" }?.subtitle, "On until 12:30 am tomorrow")
       var down = portal
       down.tailscaleRunning = false
-      let unreachable = MenuExport.otherRows(.init(portal: down), now: now, zone: zone)
+      let unreachable = MenuExport.otherRows(.init(portal: down))
       equal(unreachable.filter { $0.link?.contains("portal") == true || $0.link?.contains("copy-link") == true }.map(\.enabled), [false, false])
     }
 
     await test("every row is in sentence case and writes times one way, with no ellipsis and no CLI words") {
       for path in fixtures {
-        for row in rows(path) + others(until: now + 600, wallpaper: .frame(0)) {
+        for row in rows(path) + others(wallpaper: .frame(0)) {
           let words = [row.text, row.subtitle ?? ""].joined(separator: " ")
           expect(!words.contains("…"), "\(path): no ellipsis in \(words)")
           expect(!words.contains(" AM") && !words.contains(" PM") && !words.contains("\u{202F}"), "\(path): one time format in \(words)")
@@ -112,26 +99,23 @@ extension Tester {
         default: 26
         }
       }
-      // As many times of day as the wallpaper has (wallpaper/frames.py), and AirDrop off and on.
+      // As many times of day as the wallpaper has (wallpaper/frames.py).
       let twelve = (0..<12).map { Frame(name: "Frame \($0 + 1)", time: String(format: "%02d:00", $0 * 2)) }
-      let airDrop: [(String, Date?)] = [("AirDrop off", nil), ("AirDrop on", now + 600)]
       for path in fixtures {
-        for (state, until) in airDrop {
-          // With the fun scenes, so Party's row at the top counts.
-          let r = MenuExport.roomRows(menu(.live(room(path)), scenes: funScenes.scenes), dots: funScenes.dots) + MenuExport.otherRows(
-            .init(portal: portal, airDropUntil: until, wallpaper: .frame(3), frames: twelve), now: now, zone: zone)
-          let parents = Dictionary(r.compactMap { row in row.id.map { ($0, row.group) } }, uniquingKeysWith: { a, _ in a })
-          func chain(_ id: String?) -> Set<String> {
-            var open = Set<String>(), g = id
-            while let id = g { open.insert(id); g = parents[id] ?? nil }
-            return open
-          }
-          let tallest = ([nil] + r.compactMap(\.id)).map { id -> Int in
-            let open = chain(id)
-            return r.filter { $0.group.map(open.contains) ?? true }.map(height).reduce(0, +)
-          }.max() ?? 0
-          expect(tallest < 900, "\(path), \(state): \(tallest) px tall with its tallest group open")
+        // With the fun scenes, so Party's row at the top counts.
+        let r = MenuExport.roomRows(menu(.live(room(path)), scenes: funScenes.scenes), dots: funScenes.dots) + MenuExport.otherRows(
+          .init(portal: portal, wallpaper: .frame(3), frames: twelve))
+        let parents = Dictionary(r.compactMap { row in row.id.map { ($0, row.group) } }, uniquingKeysWith: { a, _ in a })
+        func chain(_ id: String?) -> Set<String> {
+          var open = Set<String>(), g = id
+          while let id = g { open.insert(id); g = parents[id] ?? nil }
+          return open
         }
+        let tallest = ([nil] + r.compactMap(\.id)).map { id -> Int in
+          let open = chain(id)
+          return r.filter { $0.group.map(open.contains) ?? true }.map(height).reduce(0, +)
+        }.max() ?? 0
+        expect(tallest < 900, "\(path): \(tallest) px tall with its tallest group open")
       }
     }
 
@@ -173,10 +157,9 @@ extension Tester {
     }
 
     await test("the moon's event and the portal line") {
-      equal(Bar.moonVariables(.tinted("#c4a7e7"), airDrop: false), ["STATE=tinted", "COLOR=#c4a7e7"])
-      equal(Bar.moonVariables(.windDown, airDrop: false), ["STATE=wind_down", "COLOR="])
-      equal(Bar.moonVariables(.tinted("#c4a7e7"), airDrop: true), ["STATE=airdrop", "COLOR="])
-      equal(Bar.moonVariables(.plain, airDrop: false), ["STATE=plain", "COLOR="])
+      equal(Bar.moonVariables(.tinted("#c4a7e7")), ["STATE=tinted", "COLOR=#c4a7e7"])
+      equal(Bar.moonVariables(.windDown), ["STATE=wind_down", "COLOR="])
+      equal(Bar.moonVariables(.plain), ["STATE=plain", "COLOR="])
       equal(PortalStatus().summary, "Checking")
       equal(portal.url?.absoluteString, "https://example-host.tail0000.ts.net/")
       var p = portal

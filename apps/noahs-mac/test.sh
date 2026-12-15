@@ -19,7 +19,7 @@ swiftc -parse-as-library -swift-version 6 -warnings-as-errors -target "$target" 
 # Everything that needs no app running with the tests: the room's model and CLI client, the
 # menu's rows, menu.json and the native menu's items, the portal's status line, the bar guard, and
 # the user switcher's and sound outputs' lists.
-plain=(Room RoomCLI RoomLinks MenuExport RoomMenuItems Bar BarGuard Portal LocalConfig Users Outputs AirDrop)
+plain=(Room RoomCLI RoomLinks MenuExport RoomMenuItems Bar BarGuard Portal LocalConfig Users Outputs)
 swiftc -parse-as-library -swift-version 6 -warnings-as-errors -target "$target" \
   -o "$stage/room-tests" $here/Sources/${^plain}.swift "$here"/Tests/*.swift
 

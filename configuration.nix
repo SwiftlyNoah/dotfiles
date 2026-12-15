@@ -317,46 +317,6 @@ in
   };
 
   launchd.daemons = {
-    # AWDL (the Wi-Fi link behind AirDrop, AirPlay, Sidecar, Universal Control and
-    # Continuity Camera) pulls the Wi-Fi radio off the network every ~13 seconds while it is
-    # up, a 1.5 second lag burst that freezes video calls (measured in Stone Hall: pings to
-    # the first campus router went from 23 of 200 over 100 ms to 1). So it stays down while
-    # the internet goes over Wi-Fi, and `airdrop` (home/bin/airdrop) opens a window of minutes
-    # by writing an end time to the file below. While the internet goes over a wire, the
-    # bursts cost nothing, so AWDL stays up: the HomePod plays from the Mac over it (direct
-    # AirPlay, since the campus network blocks AirPlay). The job is root because only root can bring the interface up or down; it
-    # reads that file as a number and nothing else.
-    awdl-guard = {
-      script = ''
-        allow="/Users/${user}/Library/Application Support/awdl-guard/allow-until"
-        wifi=$(/usr/sbin/networksetup -listallhardwareports | /usr/bin/awk '/^Hardware Port: Wi-Fi/{getline; print $2}')
-        last=down
-        while :; do
-          end=0
-          via=$(/sbin/route -n get default 2>/dev/null | /usr/bin/awk '/interface:/{print $2}')
-          if [ -f "$allow" ]; then
-            v=$(/usr/bin/head -c 20 "$allow" | /usr/bin/tr -cd '0-9')
-            if [ -n "$v" ] && [ ''${#v} -le 12 ]; then end=$v; fi
-          fi
-          if [ "$end" -gt "$(/bin/date +%s)" ]; then want=up
-          elif [ -n "$via" ] && [ -n "$wifi" ] && [ "$via" != "$wifi" ]; then want=up
-          else want=down; fi
-          if /sbin/ifconfig awdl0 | /usr/bin/grep -Eq 'flags=[0-9a-f]+<UP[,>]'; then is=up; else is=down; fi
-          if [ "$want" = down ] && [ "$is" = up ]; then
-            /sbin/ifconfig awdl0 down
-          elif [ "$want" = up ] && [ "$last" = down ] && [ "$is" = down ]; then
-            /sbin/ifconfig awdl0 up
-          fi
-          last=$want
-          /bin/sleep 1
-        done
-      '';
-      serviceConfig = {
-        RunAtLoad = true;
-        KeepAlive = true;
-      };
-    };
-
     # What other accounts on this Mac (a friend's, and the services' own users) may not reach,
     # enforced by pf, since every account shares 127.0.0.1 and the Mac's one tailnet:
     # - ${user}'s shared browsers: their DevTools ports (`browsers` in local/config.json) take
@@ -733,11 +693,13 @@ in
   ];
 
   # Dev servers (Expo, Firebase emulator, Proxyman, Android emulator) all bind
-  # listening sockets. Stealth mode keeps them from answering probes on untrusted
-  # networks. blockAllIncoming stays false so localhost development still works.
+  # listening sockets; the firewall asks before an unsigned one takes connections.
+  # blockAllIncoming stays false so localhost development still works. Stealth mode
+  # stays off: it drops the HomePod's AirPlay clock replies (PTP), so audio to it
+  # never syncs and stays silent.
   networking.applicationFirewall = {
     enable = true;
-    enableStealthMode = true;
+    enableStealthMode = false;
     blockAllIncoming = false;
     allowSigned = true;
     allowSignedApp = true;

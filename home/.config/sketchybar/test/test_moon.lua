@@ -24,8 +24,6 @@ local MENU = [[{"rows": [
   {"kind": "item", "text": "Open room page", "enabled": false, "link": "noahsmac://room?do=open-page"},
   {"kind": "section", "text": "Portal"},
   {"kind": "item", "text": "Copy link", "link": "noahsmac://copy-link"},
-  {"kind": "section", "text": "AirDrop"},
-  {"kind": "item", "text": "Turn on for 10 minutes", "link": "noahsmac://airdrop?minutes=10"},
   {"kind": "section", "text": "Wallpaper"},
   {"kind": "group", "text": "Hold one time of day", "id": "wallpaper"},
   {"kind": "item", "text": "Dawn", "subtitle": "6:00 am", "link": "noahsmac://wallpaper?frame=0", "group": "wallpaper"}
@@ -34,7 +32,7 @@ local MENU = [[{"rows": [
 local LINKS = {
   "noahsmac://room?do=scene:focus", "noahsmac://room?do=scene:evening", "noahsmac://room?do=scene:lilac-moon",
   "noahsmac://room?do=off", "noahsmac://room?do=wake-time:auto", "noahsmac://room?do=wake-time:07:45",
-  "noahsmac://room?do=wake-time:08:15:tomorrow", "noahsmac://copy-link", "noahsmac://airdrop?minutes=10",
+  "noahsmac://room?do=wake-time:08:15:tomorrow", "noahsmac://copy-link",
   "noahsmac://wallpaper?frame=0",
 }
 local CLOSED, OPEN, CHECK, DOT = "\u{F0142}", "\u{F0140}", "\u{F012C}", "\u{F09DE}"
@@ -90,7 +88,7 @@ test("a click opens the menu from menu.json and asks Noah's Mac to freshen it", 
   eq(popup(W), true, "popup")
   eq(labels(W), table.concat({ "Room · Evening · 70.5°F", "Automations on · at the desk", "Focus    ⌃⌥F", "More scenes",
     "Room off  ·  Automations stay on", "Wake-up time  ·  8:00 am from the sleep schedule", "Open room page", "Portal",
-    "Copy link", "AirDrop", "Turn on for 10 minutes", "Wallpaper", "Hold one time of day" }, " | "), "rows")
+    "Copy link", "Wallpaper", "Hold one time of day" }, " | "), "rows")
   local asked = false
   for _, c in ipairs(W.commands) do asked = asked or logged(c.cmd) == "open -g 'noahsmac://menu'" end
   assert(asked, "noahsmac://menu wasn't asked for")

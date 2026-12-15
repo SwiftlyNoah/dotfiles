@@ -1,7 +1,7 @@
--- The moon: Noah's Mac computes it (the light bars' color, amber in wind down, radio waves while
--- AirDrop is on) and sends `noah_moon`. Its menu opens on hover (a click pins it, menus.lua), drawn
+-- The moon: Noah's Mac computes it (the light bars' color, amber in wind down) and sends
+-- `noah_moon`. Its menu opens on hover (a click pins it, menus.lua), drawn
 -- here in Lilac Moon from the rows Noah's Mac writes (apps/noahs-mac, MenuExport.swift) and sends
--- `noah_menu` about: the room and its scenes, the portal, AirDrop and the wallpaper. Opening it
+-- `noah_menu` about: the room and its scenes, the portal and the wallpaper. Opening it
 -- also asks Noah's Mac to check the room, the portal and the scene colors again (noahsmac://menu);
 -- what changes arrives as `noah_menu`. Every row that does something carries the noahsmac:// link
 -- that does it; groups (More scenes, Keyboard, Wake-up time, the wallpaper's times) open in place,
@@ -28,9 +28,7 @@ local moon = sbar.add("item", "moon", L.pill_item({
 
 moon:subscribe("noah_moon", function(env)
   local state, color = env.STATE, env.COLOR
-  if state == "airdrop" then
-    moon:set({ icon = { string = L.glyph.airdrop, color = L.c("foam") } })
-  elseif state == "wind_down" then
+  if state == "wind_down" then
     moon:set({ icon = { string = L.glyph.moon, color = L.c("gold") } })
   elseif state == "tinted" and color and color:match("^#%x%x%x%x%x%x$") then
     moon:set({ icon = { string = L.glyph.moon, color = L.hex(color) } })

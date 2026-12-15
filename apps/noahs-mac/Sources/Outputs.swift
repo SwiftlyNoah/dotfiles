@@ -2,9 +2,9 @@
 // and the AirPlay receivers, which CoreAudio doesn't. macOS keeps AirPlay out of CoreAudio's list
 // until one is playing, and then shows it only as one device named "AirPlay", with no data sources
 // to pick a receiver by. So the receivers come from where AirPlay itself announces them: Bonjour's
-// _airplay._tcp, browsed over the network (and peer to peer while AirDrop is on), with the names
-// seen before (airplay.json) and the ones in my settings (`airPlayReceivers`), since a receiver
-// reached only over a direct link isn't always announced while the Mac's AirDrop link is down.
+// _airplay._tcp, browsed over the network and peer to peer, with the names seen before
+// (airplay.json) and the ones in my settings (`airPlayReceivers`), since a receiver isn't always
+// announced the moment the list opens.
 // AVRouteDetector says whether any route is nearby at all.
 //
 // Picking: a wired output, or AirPlay while CoreAudio's AirPlay device is there and plays to that
@@ -226,10 +226,8 @@ final class OutputsFeed {
     DispatchQueue.main.asyncAfter(deadline: .now() + 91) { [weak self] in self?.stopIfDone() }
     guard browser == nil else { return }
     let parameters = NWParameters()
-    // Peer to peer raises awdl0, AirDrop's link, which awdl-guard keeps down (it freezes video
-    // calls): the guard takes it down again seconds later, and the moon on the bar blinks to
-    // AirDrop and back. So only while AirDrop is meant to be on anyway.
-    parameters.includePeerToPeer = AirDrop.openUntil() != nil
+    // Peer to peer too: a HomePod is often reached over the direct link, not the network.
+    parameters.includePeerToPeer = true
     let browser = NWBrowser(for: .bonjourWithTXTRecord(type: "_airplay._tcp", domain: nil), using: parameters)
     let me = Host.current().localizedName ?? ""
     browser.browseResultsChangedHandler = { [weak self] results, _ in

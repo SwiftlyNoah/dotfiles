@@ -51,9 +51,8 @@ to the chimes.
   their own), Room off, Leaving, Going to bed, an hour's pause and the wake-up time (tomorrow
   half an hour either way or an hour later in one click, any minute through Pick a time); whether
   my portal is up, with Open portal and Copy link (on a Mac that doesn't serve it, the
-  portal on the tailnet machine named by `portalHost` in my settings); AirDrop on for 10, 30 or 60 minutes
-  (the moon turns into radio waves while it's on); and the wallpaper following the sun or
-  held at any of its twelve times. Opening the menu checks the room, the portal and the scene
+  portal on the tailnet machine named by `portalHost` in my settings); and the wallpaper
+  following the sun or held at any of its twelve times. Opening the menu checks the room, the portal and the scene
   colors again, so it never shows an old answer for long. Built from source with
   `swiftc` on every rebuild that changes it, and started at login. On a Mac without noah-os
   (my laptop), the Room section runs the same `noah room` commands on the Mac named by
@@ -178,7 +177,6 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
 | `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
 | `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
-| `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. `vpn connected` gives the same answer as an exit code (0 connected, 1 not, 3 can't tell) in about 15 ms, from one `ifconfig` instead of the Cisco command line, for the menu bar. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
 
