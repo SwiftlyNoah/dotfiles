@@ -161,12 +161,14 @@ M.motion = {
   hover_out = { curve = "sin", frames = 12 }, -- 200 ms: it leaves, softer than it came
   press = { curve = "sin", frames = 3 }, -- 50 ms: a click lands
   release = { curve = "sin", frames = 9 }, -- 150 ms: and lets go
-  open = { curve = "circ", frames = 9 }, -- 150 ms: a popup lands its last LIFT points
-  close = { curve = "linear", frames = 0 }, -- instant: a popup leaves at once, as a menu does
+  open = { curve = "circ", frames = 0 }, -- a cut: a popup appears at once, as a menu does
+  close = { curve = "linear", frames = 0 }, -- a cut: and leaves at once
   change = { curve = "tanh", frames = 15 }, -- 250 ms: an item's color or size changes in place
   tick = { curve = "sin", frames = 18 }, -- 300 ms: a value moves (a slider, the volume)
-  -- How far a popup travels as it opens, in points: down from LIFT above its place to it.
-  lift = 3,
+  -- A popup doesn't travel as it opens. Measured on the bar (2.23 with the popup-flash patch): a
+  -- popup moved while it opens shows its empty ground for about 60 ms before its rows, as each
+  -- row's window is reshaped off screen and revealed 50 ms later. A cut is cleaner and quicker.
+  -- circ stays the curve for anything that lands, should one ever.
   -- The hover intent and the hand-offs, in seconds (menus.lua's state machine):
   --   intent   the pointer rests this long on a pill before its popup opens (a sweep opens none)
   --   leave    after leaving a hovered pill, before its popup closes (time to reach the popup)

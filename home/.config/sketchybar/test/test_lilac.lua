@@ -24,7 +24,6 @@ test("every motion is a SketchyBar curve in whole frames, quick enough to feel i
   for _, k in ipairs({ "intent", "leave", "neutral", "away", "swap" }) do
     assert(type(L.motion.delay[k]) == "number" and L.motion.delay[k] >= 0, "delay " .. k)
   end
-  assert(math.type(L.motion.lift) == "integer", "the lift is whole points")
 end)
 
 test("animate runs its sets in the named motion, and cuts with no frames or reduce motion", function()
