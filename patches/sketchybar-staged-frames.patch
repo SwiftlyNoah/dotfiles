@@ -20,7 +20,11 @@ Item windows draw through Core Animation layer surfaces (surface.m, the way 2.24
 into a window context waits on the window server about 0.85 ms a window, so a 36 row popup took
 30 ms of the main thread and its rows landed one by one; a layer surface takes its whole bitmap
 at once, about 3 ms for all 36. The bar and popup grounds, which blur what is behind them, keep
-window contexts. All of an event's surfaces land in one Core Animation commit.
+window contexts. All of an event's surfaces land in one Core Animation commit. A ground takes its
+contents in a frame or so after they are flushed, and nothing at all while fully transparent, so
+in a stage it waits at alpha 1/255 and the stage gives it 16 ms. A popup's ground is drawn again
+only when its own look or size changes: stock 2.23 redrew it with every frame of its host's
+animation (a hover's color), and now and then the screen caught it empty.
 
 On macOS 26 and later updates are no longer disabled around each transaction (as in 2.24):
 reenabling them waited on the window server for up to a frame per event, on the main thread.
@@ -316,18 +320,19 @@ index 28c9282..0a021bc 100644
  void hotload_set_state(int state);
  int hotload_get_state();
 diff --git a/src/popup.c b/src/popup.c
-index c770851..7d124c3 100644
+index c770851..69065ea 100644
 --- a/src/popup.c
 +++ b/src/popup.c
-@@ -10,6 +10,7 @@ void popup_init(struct popup* popup, struct bar_item* host) {
+@@ -10,6 +10,8 @@ void popup_init(struct popup* popup, struct bar_item* host) {
    popup->mouse_over = false;
    popup->overrides_cell_size = false;
    popup->needs_ordering = false;
 +  popup->closing = false;
++  popup->drawn = false;
    popup->anchor = (CGPoint){0, 0};
    popup->y_offset = 0;
    popup->adid = 0;
-@@ -235,9 +236,12 @@ static void popup_create_window(struct popup* popup) {
+@@ -235,9 +237,12 @@ static void popup_create_window(struct popup* popup) {
  
    if (popup == &g_bar_manager.default_item.popup) return;
  
@@ -341,10 +346,13 @@ index c770851..7d124c3 100644
  
    if (!popup->background.shadow.enabled)
      window_disable_shadow(&popup->window);
-@@ -252,11 +256,42 @@ static void popup_create_window(struct popup* popup) {
-   popup->needs_ordering = true;
- }
+@@ -250,13 +255,45 @@ static void popup_create_window(struct popup* popup) {
  
+   window_set_blur_radius(&popup->window, popup->blur_radius);
+   popup->needs_ordering = true;
++  popup->drawn = false;
++}
++
 +// The popup's window and its items' windows leave the screen together: all moved off screen in
 +// one transaction (or, with a stage waiting, when it commits). Ordered out or released on its
 +// own, the popup's window went a frame before its items, which showed them over whatever was
@@ -364,8 +372,8 @@ index c770851..7d124c3 100644
 +      window_stage_move(window, g_nirvana);
 +  }
 +  window_stage_move(&popup->window, g_nirvana);
-+}
-+
+ }
+ 
  static void popup_close_window(struct popup* popup) {
    if (popup == &g_bar_manager.default_item.popup) return;
 +  if (!popup->window.id) return;
@@ -384,7 +392,7 @@ index c770851..7d124c3 100644
  static bool popup_contains_item(struct popup* popup, struct bar_item* bar_item) {
    for (int i = 0; i < popup->num_items; i++) {
      if (popup->items[i] == bar_item) return true;
-@@ -326,8 +361,11 @@ void popup_clear_pointers(struct popup* popup) {
+@@ -326,8 +363,11 @@ void popup_clear_pointers(struct popup* popup) {
  
  bool popup_set_drawing(struct popup* popup, bool drawing) {
    if (popup->drawing == drawing) return false;
@@ -397,15 +405,38 @@ index c770851..7d124c3 100644
    popup->adid = 0;
    return true;
  }
-@@ -340,6 +378,7 @@ void popup_draw(struct popup* popup) {
+@@ -338,8 +378,19 @@ void popup_draw(struct popup* popup) {
+   windows_freeze();
+   if (!popup->window.id) popup_create_window(popup);
  
-   if (!window_apply_frame(&popup->window, false) && !popup->host->needs_update)
+-  if (!window_apply_frame(&popup->window, false) && !popup->host->needs_update)
++  bool redraw = window_apply_frame(&popup->window, false)
++                || !popup->drawn
++                || !CGRectEqualToRect(popup->drawn_frame, popup->window.frame)
++                || memcmp(&popup->drawn_background, &popup->background,
++                          sizeof(struct background));
++  if (!redraw) {
++    if (popup->needs_ordering) {
++      popup_order_windows(popup);
++      popup->needs_ordering = false;
++    }
      return;
++  }
 +  window_prepare_draw(&popup->window);
  
    CGContextClearRect(popup->window.context, popup->background.bounds);
  
-@@ -375,6 +414,9 @@ void popup_destroy(struct popup* popup) {
+@@ -352,6 +403,9 @@ void popup_draw(struct popup* popup) {
+ 
+   CGContextFlush(popup->window.context);
+   window_flush(&popup->window);
++  popup->drawn = true;
++  popup->drawn_frame = popup->window.frame;
++  memcpy(&popup->drawn_background, &popup->background, sizeof(struct background));
+ 
+   if (popup->needs_ordering) {
+     popup_order_windows(popup);
+@@ -375,6 +429,9 @@ void popup_destroy(struct popup* popup) {
      bar_manager_remove_item(&g_bar_manager, popup->items[i]);
    }
    if (popup->items) free(popup->items);
@@ -416,19 +447,24 @@ index c770851..7d124c3 100644
    popup_close_window(popup);
  }
 diff --git a/src/popup.h b/src/popup.h
-index 8f7a882..af2b410 100644
+index 8f7a882..e8e22c3 100644
 --- a/src/popup.h
 +++ b/src/popup.h
-@@ -13,6 +13,8 @@ struct popup {
+@@ -13,6 +13,13 @@ struct popup {
    bool mouse_over;
    bool needs_ordering;
    bool topmost;
 +  // Told to close: it closes as the bar next refreshes, staged with whatever opens then.
 +  bool closing;
++  // What its window shows: drawn again only when that changes (not with each frame of its host's
++  // animation, which showed a ground drawn through a window context empty for a frame).
++  bool drawn;
++  CGRect drawn_frame;
++  struct background drawn_background;
  
    char align;
  
-@@ -38,6 +40,7 @@ bool popup_set_drawing(struct popup* popup, bool drawing);
+@@ -38,6 +45,7 @@ bool popup_set_drawing(struct popup* popup, bool drawing);
  void popup_remove_item(struct popup* popup, struct bar_item* bar_item);
  
  void popup_clear_pointers(struct popup* popup);
@@ -627,7 +663,7 @@ index 0000000..b834a15
 +  g_surfaces_open = false;
 +}
 diff --git a/src/window.c b/src/window.c
-index 92453ac..3880648 100644
+index 92453ac..df7846b 100644
 --- a/src/window.c
 +++ b/src/window.c
 @@ -1,6 +1,7 @@
@@ -745,7 +781,7 @@ index 92453ac..3880648 100644
                                                    sizeof(uint32_t),
                                                    1,
                                                    kCFNumberSInt32Type);
-@@ -89,26 +107,57 @@ void window_create(struct window* window, CGRect frame) {
+@@ -89,26 +107,62 @@ void window_create(struct window* window, CGRect frame) {
  
      CFRelease(window_list);
    }
@@ -787,10 +823,15 @@ index 92453ac..3880648 100644
 +  window->spare_context = NULL;
  }
  
++static void windows_stage_classic();
++
  void window_flush(struct window* window) {
 -  SLSFlushWindowContentRegion(g_connection, window->id, NULL);
 +  if (window->surface) surface_flush(window->surface);
-+  else SLSFlushWindowContentRegion(g_connection, window->id, NULL);
++  else {
++    SLSFlushWindowContentRegion(g_connection, window->id, NULL);
++    if (window->staged || window->veiled) windows_stage_classic();
++  }
  }
  
 +// On macOS 26 and later updates aren't disabled around a transaction (as in SketchyBar 2.24):
@@ -805,7 +846,7 @@ index 92453ac..3880648 100644
    g_transaction = SLSTransactionCreate(g_connection);
  }
  
-@@ -117,7 +166,8 @@ void windows_unfreeze() {
+@@ -117,7 +171,8 @@ void windows_unfreeze() {
      SLSTransactionCommit(g_transaction, 0);
      CFRelease(g_transaction);
      g_transaction = NULL;
@@ -815,7 +856,7 @@ index 92453ac..3880648 100644
    }
  }
  
-@@ -137,6 +187,8 @@ void window_set_frame(struct window* window, CGRect frame) {
+@@ -137,6 +192,8 @@ void window_set_frame(struct window* window, CGRect frame) {
  
  void window_move(struct window* window, CGPoint point) {
    window->origin = point;
@@ -824,7 +865,7 @@ index 92453ac..3880648 100644
  
    if (__builtin_available(macOS 12.0, *)) {
      // Monterey and later
-@@ -157,18 +209,247 @@ void window_move(struct window* window, CGPoint point) {
+@@ -157,18 +214,264 @@ void window_move(struct window* window, CGPoint point) {
    }
  }
  
@@ -846,6 +887,10 @@ index 92453ac..3880648 100644
 +#define STAGE_BASE_MS 0.0
 +#define STAGE_PER_WINDOW_MS 0.0
 +#define STAGE_MAX_MS 40.0
++// A window drawn through a window context (the bar's and a popup's blurred grounds) takes in its
++// contents only a frame or so after they are flushed: a stage with one waits this long after it,
++// or a popup's rows showed a frame before its ground (measured on macOS 27).
++#define STAGE_CLASSIC_MS 16.0
 +static uint64_t g_stage_ns = 0;
 +static uint32_t g_stage_windows = 0;
 +static bool g_stage_active = false;
@@ -931,6 +976,16 @@ index 92453ac..3880648 100644
 +  stage_schedule(g_stage_commit_at);
 +}
 +
++static void windows_stage_classic() {
++  if (!g_stage_active) return;
++  uint64_t now = stage_now();
++  uint64_t want = now + (uint64_t)(STAGE_CLASSIC_MS * NSEC_PER_MSEC);
++  uint64_t cap = g_stage_started + (uint64_t)(STAGE_MAX_MS * NSEC_PER_MSEC);
++  if (want > cap) want = cap;
++  if (want > g_stage_commit_at) g_stage_commit_at = want;
++  stage_schedule(g_stage_commit_at);
++}
++
 +static void window_set_shape(uint32_t id, CGPoint at, CGSize size) {
 +  CFTypeRef region = window_create_region(NULL, (CGRect){ CGPointZero, size });
 +  SLSSetWindowShape(g_connection, id, at.x, at.y, region);
@@ -990,7 +1045,10 @@ index 92453ac..3880648 100644
 +static void window_veil(struct window* window) {
 +  windows_freeze();
 +  if (!window->veiled) {
-+    SLSTransactionSetWindowAlpha(g_transaction, window->id, 0.f);
++    // A window drawn through a window context takes in nothing while fully transparent: it
++    // waits at the faintest alpha instead (1/255, nothing to see for the frame it waits).
++    SLSTransactionSetWindowAlpha(g_transaction, window->id,
++                                 window->surface ? 0.f : 1.f / 255.f);
 +    window->veiled = true;
 +  }
 +  if (!CGPointEqualToPoint(window->placed, window->origin)) {
@@ -1079,7 +1137,7 @@ index 92453ac..3880648 100644
        // Ventura and later
        SLSSetWindowShape(g_connection, window->id,
                                        g_nirvana.x,
-@@ -204,6 +485,86 @@ bool window_apply_frame(struct window* window, bool forced) {
+@@ -204,6 +507,86 @@ bool window_apply_frame(struct window* window, bool forced) {
    return false;
  }
  
@@ -1166,7 +1224,7 @@ index 92453ac..3880648 100644
  void window_send_to_space(struct window* window, uint64_t dsid) {
    CFArrayRef window_list = cfarray_of_cfnumbers(&window->id,
                                                  sizeof(uint32_t),
-@@ -219,17 +580,23 @@ void window_send_to_space(struct window* window, uint64_t dsid) {
+@@ -219,17 +602,23 @@ void window_send_to_space(struct window* window, uint64_t dsid) {
  
  void window_close(struct window* window) {
    if (!window->id) return;
@@ -1193,7 +1251,7 @@ index 92453ac..3880648 100644
  
    if (__builtin_available(macOS 14.0, *)) {
      // Sonoma and later
-@@ -263,6 +630,22 @@ void window_assign_mouse_tracking_area(struct window* window, CGRect rect) {
+@@ -263,6 +652,22 @@ void window_assign_mouse_tracking_area(struct window* window, CGRect rect) {
  }
  
  void window_set_blur_radius(struct window* window, uint32_t blur_radius) {
@@ -1216,7 +1274,7 @@ index 92453ac..3880648 100644
    SLSSetWindowBackgroundBlurRadius(g_connection, window->id, blur_radius);
  }
  
-@@ -271,6 +654,11 @@ void context_set_font_smoothing(CGContextRef context, bool smoothing) {
+@@ -271,6 +676,11 @@ void context_set_font_smoothing(CGContextRef context, bool smoothing) {
  }
  
  void window_disable_shadow(struct window* window) {
@@ -1228,7 +1286,7 @@ index 92453ac..3880648 100644
    CFIndex shadow_density = 0;
    CFNumberRef shadow_density_cf = CFNumberCreate(kCFAllocatorDefault,
                                                   kCFNumberCFIndexType,
-@@ -285,7 +673,7 @@ void window_disable_shadow(struct window* window) {
+@@ -285,7 +695,7 @@ void window_disable_shadow(struct window* window) {
                                               &kCFTypeDictionaryKeyCallBacks,
                                               &kCFTypeDictionaryValueCallBacks);
  
