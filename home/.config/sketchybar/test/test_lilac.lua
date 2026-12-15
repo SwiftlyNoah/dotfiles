@@ -143,11 +143,11 @@ test("fit makes every row one width, dividers inset, the room after the text in 
   for i, o in ipairs(rows) do
     eq(o.padding_left ~= nil, true, "row " .. i .. " is inset")
     if i ~= 3 then
-      local lead = o.label.padding_left + (o.icon.drawing == false and 0 or (o.icon.padding_left + o.icon.width + (o.icon.padding_right or 0)))
-      eq(lead + o.label.width, total, "row " .. i .. "'s width")
+      eq((o.icon.drawing == false and 0 or o.icon.width) + o.label.width, total, "row " .. i .. "'s width")
       eq(o.label.padding_right, 0, "row " .. i .. " keeps no right padding")
     end
   end
+  eq(L.fit({ { icon = { width = 30 }, label = { string = "x", padding_left = 4 } } }, 300), 300, "the least width")
   eq(rows[3].divider, nil, "the mark is taken out")
   eq(rows[3].background.height, 1, "a divider is a hairline")
   eq(rows[3].label.width, total - 2 * (L.row.inset - L.join), "a divider is inset")

@@ -388,23 +388,24 @@ end
 
 -- Makes a popup's rows one width, as a menu's are, so each hover highlight spans the popup
 -- L.join in from its sides. rows: the props of each row on show (as they'll be set), a divider
--- marked divider = true (the mark is taken out). Each row's lead (the icon column and the
--- paddings before its text) is read from its props; its text is measured in the mono font. The
--- room after the text goes into the label's width, not its right padding: a row's background
--- ends at its label's text area. Returns the rows' width, the popup's less 2 * L.join.
-function M.fit(rows)
+-- marked divider = true (the mark is taken out). A row is as long as its icon's width and its
+-- label's: SketchyBar counts a set width as the whole of the text's room, its paddings inside,
+-- and a row's background spans just that. So the label's width takes the room after the text
+-- too, and its right padding is 0. Each row's need is read from its props and its text measured
+-- in the mono font. min: the least width (a slider's, say). Returns the rows' width.
+function M.fit(rows, min)
   local function lead(o)
-    local icon, label = o.icon or {}, o.label or {}
-    local w = label.padding_left or 0
-    if icon.drawing ~= false then w = w + (icon.padding_left or 0) + (icon.width or 0) + (icon.padding_right or 0) end
-    return w
+    local icon = o.icon or {}
+    if icon.drawing == false then return 0 end
+    return icon.width or ((icon.padding_left or 0) + (icon.padding_right or 0))
   end
-  local total = 0
+  local total = min or 0
   for _, o in ipairs(rows) do
     if not o.divider then
       local label = o.label or {}
       local size = type(label.font) == "table" and label.font.size or M.fonts.row.size
-      total = math.max(total, lead(o) + M.text_width(utf8.len(label.string or "") or 0, 1, size) + M.row.trail)
+      total = math.max(total, lead(o) + (label.padding_left or 0)
+        + M.text_width(utf8.len(label.string or "") or 0, 1, size) + M.row.trail)
     end
   end
   for _, o in ipairs(rows) do
@@ -426,6 +427,23 @@ function M.fit(rows)
     end
   end
   return total
+end
+
+-- A row that does something shows the highlight while the pointer is on it (at once, as a menu's
+-- row does), if can() says it acts now. Returns clear(), for when its popup closes under the
+-- pointer with no mouse.exited.
+function M.hover_row(item, can)
+  local on = false
+  local function show(v)
+    if on == v then return end
+    on = v
+    item:set({ background = { drawing = v, color = M.highlight_color } })
+  end
+  item:subscribe("mouse.entered", function()
+    if not can or can() then show(true) end
+  end)
+  item:subscribe("mouse.exited", function() show(false) end)
+  return function() show(false) end
 end
 
 -- A chip (a Space, an app's menu title) on or off: on wears its accent (iris unless given) with
