@@ -321,18 +321,28 @@ end):start()
 -- ColorSlurp's, AltTab's settings, Hammerspoon's console, and my Chrome with an empty New Tab. So for the first minute of a session,
 -- the menu bar helpers' windows close (the apps keep running) and a Chrome of mine that macOS
 -- just started with nothing but new tabs quits. Anything I open in that minute is left alone.
+-- Logi Options+'s window (com.logi.optionsplus) is opened by its agent as the session starts, not
+-- by macOS, and no setting of its own stops it; the agent (com.logi.cp-dev-mgr) drives the
+-- mouse's buttons and wheel, so it keeps running, and the window's app quits instead, for the
+-- first two minutes: Options+ opened after that stays open.
+local QUIT_AT_LOGIN, QUIT_FOR = { "com.logi.optionsplus" }, 120
 local QUIET_AT_LOGIN = {
   "com.IdeaPunch.ColorSlurp", "com.ideapunch.colorslurp", "com.objective-see.lulu.app", "com.objective-see.oversight",
   "com.lwouis.alt-tab-macos",
 }
 local sessionPid = hs.execute("/usr/bin/pgrep -n -x -u $(/usr/bin/id -u) loginwindow"):match("%d+")
-if sessionPid and runningFor(sessionPid) < 120 then
-  local quietUntil = os.time() + 60
+if sessionPid and runningFor(sessionPid) < QUIT_FOR then
+  local sessionAge = runningFor(sessionPid)
+  local quietUntil, quitUntil = os.time() + 60, os.time() + QUIT_FOR - sessionAge
   LoginQuiet = hs.timer.doEvery(1, function()
-    if os.time() > quietUntil then
+    if os.time() > quitUntil then
       LoginQuiet:stop()
       return
     end
+    for _, id in ipairs(QUIT_AT_LOGIN) do
+      for _, app in ipairs(hs.application.applicationsForBundleID(id)) do app:kill() end
+    end
+    if os.time() > quietUntil then return end
     hs.closeConsole() -- shown when Hammerspoon is opened again while it runs
     for _, id in ipairs(QUIET_AT_LOGIN) do
       for _, app in ipairs(hs.application.applicationsForBundleID(id)) do
