@@ -36,6 +36,8 @@ C.glyph = G
 local ITEMS = 10 -- copies listed
 local ROWS = ITEMS + 4 -- and a note, a divider, Maccy's list, the hint
 local CHARS = 34 -- a preview's characters; the age follows in a column of its own
+-- The rows are one width (L.fit), at least this: a full line of preview and its age, so the
+-- popup keeps its size whatever the copies are.
 local WIDTH = 352
 
 local STORE = U.home .. "/Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite"
@@ -187,15 +189,12 @@ end
 
 local function render()
   list = rows()
+  local props = {}
   for i = 1, ROWS do
-    local r, slot = list[i], slots[i]
-    if not r then
-      slot:set({ drawing = false })
-    elseif r.kind == "divider" then
-      local p = L.divider_props(WIDTH)
-      p.drawing = true
-      slot:set(p)
-    else
+    local r = list[i]
+    if r and r.kind == "divider" then
+      props[i] = { drawing = true, divider = true }
+    elseif r then
       local p = L.row_props(r.kind == "note" and "note" or "row")
       p.drawing = true
       p.icon.string = r.icon or ""
@@ -204,13 +203,15 @@ local function render()
       p.icon.drawing = true
       p.icon.color = L.c(r.maccy and "iris" or "subtle")
       p.label.string = r.text
-      p.label.width = WIDTH - L.row.inset - L.row.icon
-      if r.quiet then p.label.color = L.c("muted") end
-      if r.kind == "note" then p.label.color = L.c("muted") end
+      if r.quiet or r.kind == "note" then p.label.color = L.c("muted") end
       p.background.drawing = (i == hovered) and (r.id ~= nil or r.maccy == true)
-      slot:set(p)
+      props[i] = p
     end
   end
+  local shown = {}
+  for i = 1, ROWS do if props[i] then shown[#shown + 1] = props[i] end end
+  L.fit(shown, WIDTH)
+  for i = 1, ROWS do slots[i]:set(props[i] or { drawing = false }) end
 end
 C.render = render
 

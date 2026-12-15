@@ -182,9 +182,18 @@ local function rows()
     add({ icon = G.open, text = "Allow it in Automation settings", action = "settings" })
     return out
   end
+  if s.busy and s.access ~= "ok" then
+    -- The first ask: macOS may put up its consent prompt for it now.
+    add({ kind = "status", icon = G.lock, color = "gold", text = "Asking Amphetamine…" })
+    add({ kind = "note", text = "If macOS asks, Allow lets the bar control it" })
+    return out
+  end
   if s.access == "asking" then
-    add({ kind = "status", icon = G.lock, color = "gold", text = "Allow the bar to control Amphetamine" })
-    add({ kind = "note", text = "macOS is asking: choose Allow" })
+    -- macOS's prompt went unanswered: asked again only on a click, never on a hover.
+    add({ kind = "status", icon = G.lock, color = "gold", text = "Amphetamine isn't allowed yet" })
+    add({ kind = "divider" })
+    add({ icon = G.lock, text = "Ask macOS again", action = "ask" })
+    add({ icon = G.open, text = "Open Automation settings", action = "settings" })
     return out
   end
   if s.active then
@@ -211,19 +220,18 @@ local function rows()
   return out
 end
 
-local WIDTH = 236
+-- The rows are one width (L.fit), at least this, so the popup keeps its size as the status line
+-- changes.
+local WIDTH = 250
 
 local function render()
   list = rows()
+  local props = {}
   for i = 1, ROWS do
-    local r, slot = list[i], slots[i]
-    if not r then
-      slot:set({ drawing = false })
-    elseif r.kind == "divider" then
-      local p = L.divider_props(WIDTH)
-      p.drawing = true
-      slot:set(p)
-    else
+    local r = list[i]
+    if r and r.kind == "divider" then
+      props[i] = { drawing = true, divider = true }
+    elseif r then
       local p = L.row_props(r.kind == "note" and "note" or "row")
       p.drawing = true
       p.icon.string = r.icon or ""
@@ -232,12 +240,15 @@ local function render()
       p.icon.drawing = true
       p.icon.color = L.c(r.color or (r.on and "foam" or "subtle"))
       p.label.string = r.text
-      p.label.width = WIDTH - L.row.inset - L.row.icon
       if r.kind == "status" then p.label.color, p.label.font = L.c("bright"), L.fonts.key end
       p.background.drawing = (i == hovered) and r.action ~= nil
-      slot:set(p)
+      props[i] = p
     end
   end
+  local shown = {}
+  for i = 1, ROWS do if props[i] then shown[#shown + 1] = props[i] end end
+  L.fit(shown, WIDTH)
+  for i = 1, ROWS do slots[i]:set(props[i] or { drawing = false }) end
 end
 
 local function show()
@@ -273,7 +284,7 @@ local look
 
 -- Takes a reading. by: "query" (AppleScript) or "probe" (assertions).
 local function apply(r, by)
-  if r.error then return end
+  if r.error then return render() end
   if r.access then s.access = r.access end
   if r.running ~= nil then s.running = r.running end
   if r.active ~= nil then
@@ -321,6 +332,9 @@ local function act(action)
   if action == "launch" then
     sbar.exec(U.cmd("open -g -b com.if.Amphetamine"))
     sbar.delay(2, probe)
+  elseif action == "ask" then
+    query()
+    render()
   elseif action == "settings" then
     sbar.exec(U.open("x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"))
   elseif action == "end" then
@@ -380,7 +394,10 @@ U.hover(awake, { awake }, {
     opened = opened + 1
     render()
     tick(opened)
-    if not s.busy then query() end
+    if not s.busy and s.access ~= "asking" then
+      query()
+      render()
+    end
   end,
   on_close = function()
     lit.open(false)
