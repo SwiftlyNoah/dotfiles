@@ -37,6 +37,9 @@ M.TIMEOUT = 0.25
 M.MAX_ITEMS = 60
 -- Seconds an app stays in front before its menus are read ahead.
 M.AHEAD = 1.0
+-- At most this many items of a menu's submenus are read with it, before the bar opens any, so a
+-- submenu opens at once instead of showing "Reading…" for a round trip to Hammerspoon.
+M.SUBMENUS_AHEAD = 150
 
 -- AXMenuItemCmdModifiers: shift 1, option 2, control 4, and 8 for "no command key" (so 0 is ⌘).
 -- Bit 16 is the Fn (globe) key.
@@ -208,9 +211,11 @@ function M.start(send)
     return e
   end
 
-  -- The rows of the menu at path, with the submenus the bar has open read too.
-  local function read(pid, menu, path, group, depth, out, open)
+  -- The rows of the menu at path, with the submenus the bar has open read too, and the menu's own
+  -- submenus while budget.left lasts (the bar shows their rows only once it opens them).
+  local function read(pid, menu, path, group, depth, out, open, budget)
     local kids = get(menu, "AXChildren") or {}
+    budget.left = budget.left - math.min(#kids, M.MAX_ITEMS)
     local items = {}
     for k = 1, math.min(#kids, M.MAX_ITEMS) do
       local ok, v = pcall(kids[k].allAttributeValues, limited(kids[k]))
@@ -228,9 +233,9 @@ function M.start(send)
     end
     for _, row in ipairs(M.rows(items, group)) do
       out[#out + 1] = row
-      if row.kind == "group" and open[row.path] and depth < 4 then
+      if row.kind == "group" and depth < 4 and (open[row.path] or (depth == 1 and budget.left > 0)) then
         for _, item in ipairs(items) do
-          if item.path == row.path then read(pid, item.submenu, item.path, item.path, depth + 1, out, open) end
+          if item.path == row.path then read(pid, item.submenu, item.path, item.path, depth + 1, out, open, budget) end
         end
       end
     end
@@ -248,7 +253,8 @@ function M.start(send)
     local top = items and items[index]
     if not top then return false end
     local out = {}
-    read(pid, menuOf(top), tostring(index), "", 1, out, A.open[key(pid, index)] or {})
+    read(pid, menuOf(top), tostring(index), "", 1, out, A.open[key(pid, index)] or {},
+      { left = M.MAX_ITEMS + M.SUBMENUS_AHEAD })
     local rows = M.encode(out)
     local k = key(pid, index)
     if A.menus[k] ~= rows then

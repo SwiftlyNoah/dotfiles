@@ -136,7 +136,11 @@ local function fake()
     if self.kind == "top" and name == "AXChildren" then return { menu(self.index) } end
     if self.kind == "menu" and name == "AXChildren" then
       F.reads[#F.reads + 1] = self.index
-      return { el({ kind = "item", allAttributeValues = function() return { AXTitle = "Item " .. self.index } end }) }
+      -- File's one item is a submenu (menu 31) with an item of its own.
+      local sub = self.index == 3 and { menu(31) } or nil
+      return { el({ kind = "item", allAttributeValues = function()
+        return { AXTitle = "Item " .. self.index, AXChildren = sub }
+      end }) }
     end
   end
   local mt = { __index = { attributeValue = attr } }
@@ -190,10 +194,22 @@ test("an app in front a moment has its menus read ahead; a quick switch reads no
   F.run(M.AHEAD / 2)
   same(#F.reads, 0, "a switch restarts the wait")
   F.run(M.AHEAD)
-  same(F.reads, { 2, 3, 4 }, "then every menu, one per run")
+  same(F.reads, { 2, 3, 31, 4 }, "then every menu, one per run (File with its submenu)")
   F.activate()
   F.run(M.AHEAD * 2)
-  same(#F.reads, 3, "and once: they are read again only as their popups open")
+  same(#F.reads, 4, "and once: they are read again only as their popups open")
+end)
+
+test("a menu comes with its submenus read, so the bar opens one at once", function()
+  local F = fake()
+  local A = M.start(function(args) F.sent[#F.sent + 1] = args end)
+  A.want(F.front, 3)
+  local rows
+  for _, args in ipairs(F.sent) do
+    if args[2] == "noah_app_menu" and args[4] == "INDEX=3" then rows = args[5] end
+  end
+  assert(rows and rows:find("Item 3", 1, true), "the menu's own row")
+  assert(rows:find("Item 31", 1, true), "and its submenu's, before the bar opens it")
 end)
 
 print(passed .. " passed, " .. failed .. " failed")
