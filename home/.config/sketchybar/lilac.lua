@@ -242,6 +242,7 @@ M.ink = {
 M.chip = { height = 22, corner_radius = 7 }
 M.row = {
   height = 26, -- a row of text; a header 28, a note 22, a divider 9 (its line 1)
+  cell = 9, -- a popup's cell, set as its popup.height where every row holds its own height
   corner_radius = 8,
   inset = 14, -- from the popup's edge to a row's first glyph
   icon = 22, -- the glyph column, after a row's inset: its text lines up after it
@@ -381,9 +382,9 @@ function M.row_props(kind, opts)
     padding_right = M.join,
     icon = { font = M.text(13.0), color = M.c("subtle"), padding_left = M.row.inset - M.join, padding_right = 0,
              width = M.row.inset - M.join + M.row.icon },
-    label = { font = M.fonts.row, color = M.c("text"), padding_left = M.join, padding_right = 0 },
-    background = { height = M.row.height, corner_radius = M.row.corner_radius, drawing = false,
-                   color = M.highlight_color },
+    label = { drawing = true, font = M.fonts.row, color = M.c("text"), padding_left = M.join, padding_right = 0 },
+    background = { height = M.row.height, corner_radius = M.row.corner_radius, drawing = true, color = M.clear },
+    width = "dynamic",
   }
   if kind == "head" then
     props.icon.drawing = false
@@ -402,6 +403,10 @@ end
 -- A row's hover highlight: the lilac selection, as text selected in the terminal, so the row
 -- under the pointer reads as Lilac Moon's "this one". Instant on, as a menu's is.
 M.highlight_color = M.c("selection", 0.85)
+-- A row's background away from the pointer: drawn, but clear. Drawn always, it holds the row at
+-- its height (M.row: a row 26, a header 28, a note 22) in a popup whose cell is a divider's
+-- (M.row.cell), so dividers take 9 pt, not a whole row.
+M.clear = 0x00000000
 
 -- A divider: a 1 pt hairline in overlay, the row `width` wide, M.row.inset in from either side.
 function M.divider_props(width)
@@ -443,13 +448,16 @@ function M.fit(rows, min)
       o.icon = o.icon or {}
       o.icon.drawing = false
       o.padding_left = M.join + side
-      o.label.string, o.label.padding_left, o.label.padding_right = " ", 0, 0
-      o.label.width = total - 2 * side
+      -- No text, so the line alone sets its height: the item's width is the line's.
+      o.label.drawing, o.label.string, o.label.padding_left, o.label.padding_right = false, " ", 0, 0
+      o.width = total - 2 * side
       o.background = o.background or {}
       o.background.drawing, o.background.height, o.background.corner_radius = true, 1, 0
       o.background.color = o.background.color or M.c("overlay")
     else
       o.label.width, o.label.padding_right = total - lead(o), 0
+      if o.label.drawing == nil then o.label.drawing = true end
+      o.width = o.width or "dynamic"
     end
   end
   return total
@@ -510,7 +518,7 @@ function M.hover_row(item, can)
   local function show(v)
     if on == v then return end
     on = v
-    item:set({ background = { drawing = v, color = M.highlight_color } })
+    item:set({ background = { drawing = true, color = v and M.highlight_color or M.clear } })
   end
   item:subscribe("mouse.entered", function()
     -- In a popup, so on no pill; and one row is lit at a time, even if a row's exit was skipped.

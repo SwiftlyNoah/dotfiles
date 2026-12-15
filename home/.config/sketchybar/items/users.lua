@@ -28,7 +28,7 @@ local users = sbar.add("item", "users", L.pill_item({
   position = "right",
   icon = { string = G.person, color = L.c("iris"), padding_right = L.inset },
   label = { drawing = false },
-  popup = { align = "right" },
+  popup = { align = "right", height = L.row.cell },
 }))
 
 local rows, slots, hovered = nil, {}, nil
@@ -47,14 +47,17 @@ local function render()
         icon = { drawing = true, string = "", color = L.c("muted"), background = { drawing = false },
                  width = 30, padding_left = L.row.inset - L.join, padding_right = 0 },
         label = { string = r.text, font = L.fonts.row, color = L.c("text"), padding_left = L.join },
-        background = { height = L.row.height, corner_radius = L.row.corner_radius,
-                       drawing = i == hovered and clickable(r), color = L.highlight_color },
+        -- Drawn always, clear but under the pointer: it holds the row's height (L.clear).
+        background = { drawing = true, height = L.row.height, corner_radius = L.row.corner_radius,
+                       color = i == hovered and clickable(r) and L.highlight_color or L.clear },
       }
       if r.kind == "section" then
+        opts.background.height = 28
         opts.icon.drawing = false
         opts.label.font, opts.label.color, opts.label.padding_left = L.fonts.head, L.c("subtle"), L.row.inset - L.join
       elseif r.kind == "info" then
         opts.label.color = L.c("subtle")
+        opts.background.height = 22
       elseif r.kind == "separator" then
         opts.divider = true
       else
@@ -98,7 +101,7 @@ end
 -- its line, so it keeps it.
 local function unhover(i)
   local r = (rows or {})[i]
-  if not (r and r.kind == "separator") then slots[i]:set({ background = { drawing = false } }) end
+  if not (r and r.kind == "separator") then slots[i]:set({ background = { color = L.clear } }) end
 end
 
 local function load()
@@ -131,7 +134,7 @@ for i = 1, ROWS do
     -- One row lit at a time, even when the last row's exit was skipped.
     if hovered and hovered ~= i then unhover(hovered) end
     hovered = i
-    if clickable(rows and rows[i]) then slot:set({ background = { drawing = true, color = L.highlight_color } }) end
+    if clickable(rows and rows[i]) then slot:set({ background = { color = L.highlight_color } }) end
   end)
   slot:subscribe("mouse.exited", function()
     if hovered == i then hovered = nil end

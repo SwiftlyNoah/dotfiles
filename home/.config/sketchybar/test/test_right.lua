@@ -256,7 +256,10 @@ end)
 test("clipboard: only the row under the pointer is lit", function()
   local W = clipboard({ { READ, HISTORY } })
   hover(W, "clipboard")
-  local function lit(i) return (W.items["clipboard.row." .. i].props.background or {}).drawing == true end
+  local function lit(i)
+    local bg = W.items["clipboard.row." .. i].props.background or {}
+    return bg.drawing == true and bg.color ~= 0 and bg.height ~= 1
+  end
   for i = 1, 14 do
     if W.drawing("clipboard.row." .. i) and W.label("clipboard.row." .. i) ~= " " then eq(lit(i), false, "row " .. i .. " at rest") end
   end

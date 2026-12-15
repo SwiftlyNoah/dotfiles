@@ -148,7 +148,7 @@ local awake = sbar.add("item", "awake", L.pill_item({
   position = "right",
   icon = { string = G.new, color = L.c("subtle"), padding_right = L.inset },
   label = { drawing = false },
-  popup = { align = "right" },
+  popup = { align = "right", height = L.row.cell },
   update_freq = BACKSTOP,
   updates = true,
 }))
@@ -246,7 +246,7 @@ local function render()
       if r.kind == "status" then p.label.color, p.label.font = L.c("bright"), L.fonts.key end
       -- A row that acts keeps the highlight L.hover_row gave it; any other has none.
       -- Lit only under the pointer (a slot that was a divider has its line's background on).
-      p.background.drawing = r.action ~= nil and under[i] == true
+      p.background.color = (r.action ~= nil and under[i] == true) and L.highlight_color or L.clear
       props[i] = p
     end
   end

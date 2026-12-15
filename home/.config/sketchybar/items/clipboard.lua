@@ -157,7 +157,7 @@ local clip = sbar.add("item", "clipboard", L.pill_item({
   position = "right",
   icon = { string = G.clipboard, color = L.c("iris"), padding_right = L.inset },
   label = { drawing = false },
-  popup = { align = "right" },
+  popup = { align = "right", height = L.row.cell },
 }))
 
 -- The last read: entries (nil until read), why it failed, and when.
@@ -207,7 +207,7 @@ local function render()
       if r.quiet or r.kind == "note" then p.label.color = L.c("muted") end
       -- A row that acts keeps the highlight L.hover_row gave it; any other has none.
       -- Lit only under the pointer (a slot that was a divider has its line's background on).
-      p.background.drawing = acts(r) and under[i] == true
+      p.background.color = (acts(r) and under[i] == true) and L.highlight_color or L.clear
       props[i] = p
     end
   end
