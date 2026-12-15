@@ -86,9 +86,21 @@ test("a click opens the menu from menu.json and asks Noah's Mac to freshen it", 
   local W = load()
   click(W, "moon")
   eq(popup(W), true, "popup")
-  eq(labels(W), table.concat({ "Room · Evening · 70.5°F", "Automations on · at the desk", "Focus    ⌃⌥F", "More scenes",
-    "Room off  ·  Automations stay on", "Wake-up time  ·  8:00 am from the sleep schedule", "Open room page", "Portal",
+  -- A hotkey sits in a column after the longest name, as a menu's shortcuts do.
+  local focus = "Focus" .. string.rep(" ", utf8.len("Wake-up time · 8:00 am from the sleep schedule") - 5 + 4) .. "⌃⌥F"
+  eq(labels(W), table.concat({ "Room · Evening · 70.5°F", "Automations on · at the desk", focus, "More scenes",
+    "Room off · Automations stay on", "Wake-up time · 8:00 am from the sleep schedule", "Open room page", "Portal",
     "Copy link", "Wallpaper", "Hold one time of day" }, " | "), "rows")
+  -- Every row as wide as the widest, so each highlight spans the popup.
+  local widths = {}
+  for _, name in ipairs(W.order) do
+    local item = W.items[name]
+    if name:match("^moon%.row%.") and W.drawing(name) and item.props.icon.drawing ~= false then
+      widths[item.props.icon.width + item.props.label.width] = true
+    end
+  end
+  eq(select("#", table.unpack((function() local t = {} for w in pairs(widths) do t[#t + 1] = w end return t end)())), 1,
+    "one row width")
   local asked = false
   for _, c in ipairs(W.commands) do asked = asked or logged(c.cmd) == "open -g 'noahsmac://menu'" end
   assert(asked, "noahsmac://menu wasn't asked for")
