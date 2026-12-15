@@ -671,6 +671,22 @@ local function barSend(event, force, ...)
   if force or not last or table.concat(last, "\n") ~= table.concat(args, "\n") then barTrigger(args) end
 end
 
+-- The app in front's menus, for the bar's titles and their popups (app-menus.lua). Reachable from
+-- the bar as AppMenus.want, .press, .native and .look.
+-- Beside this file in the repo, as room-input.lua is.
+do
+  local realPath = roomInputPath:match("^(.*)/") .. "/app-menus.lua"
+  if realPath and hs.fs.attributes(barPath) then
+    local ok, module = pcall(dofile, realPath)
+    if ok then
+      AppMenus = module.start(barTrigger)
+    else
+      print("app menus: " .. tostring(module))
+    end
+    AppMenusWatcher = hs.pathwatcher.new(realPath, hs.reload):start()
+  end
+end
+
 -- Time Machine's progress (BackupItem above, hidden with the menu bar) shows in the bar's tray;
 -- a click there opens the same menu at the pointer.
 function BarBackup(title)
@@ -813,6 +829,76 @@ local function watchBand(band)
     barReloading = false
     barLog("couldn't start sketchybar --reload")
   end
+end
+
+-- The user switcher's rows (the bar's items/users.lua) switch through Control Center, the one
+-- process macOS lets switch straight to another person's session: its Fast User Switching menu
+-- extra (com.apple.menuextra.user, kept in the menu bar by home.nix and drawn under the bar) is
+-- pressed, and in the panel it opens, that person's button. macOS then shows their own login, with
+-- their password or Touch ID. No password passes through here. When the panel or the person
+-- isn't found within 2 seconds, the login window comes up instead, as before.
+BarUsers = {}
+local function userExtra()
+  for _, app in ipairs(hs.application.applicationsForBundleID("com.apple.MenuBarAgent")) do
+    local el = hs.axuielement.applicationElement(app)
+    if el then
+      el:setTimeout(1)
+      local bar = el:attributeValue("AXExtrasMenuBar")
+      for _, group in ipairs(bar and bar:attributeValue("AXChildren") or {}) do
+        for _, item in ipairs(group:attributeValue("AXChildren") or {}) do
+          if item:attributeValue("AXIdentifier") == "com.apple.menuextra.user" then return item end
+        end
+      end
+    end
+  end
+end
+-- The person's button in Control Center's open panel, by the name it shows.
+local function userButton(fullName)
+  local cc = hs.application.get("com.apple.controlcenter")
+  local el = cc and hs.axuielement.applicationElement(cc)
+  if not el then return nil end
+  el:setTimeout(1)
+  local function find(e, depth)
+    if depth > 6 then return nil end
+    if e:attributeValue("AXRole") == "AXButton" then
+      local label = e:attributeValue("AXAttributedDescription")
+      label = type(label) == "userdata" and label:getString() or e:attributeValue("AXDescription")
+      if label == fullName then return e end
+    end
+    for _, c in ipairs(e:attributeValue("AXChildren") or {}) do
+      local hit = find(c, depth + 1)
+      if hit then return hit end
+    end
+  end
+  for _, w in ipairs(el:attributeValue("AXWindows") or {}) do
+    local hit = find(w, 0)
+    if hit then return hit end
+  end
+end
+-- Run after this call returns, so the bar's `hs` call never waits on Control Center.
+function BarUsers.switch(fullName)
+  local function fallback(why)
+    barLog("user switch: " .. why .. "; the login window instead")
+    hs.execute("/usr/bin/open -g 'noahsmac://login-window'")
+  end
+  hs.timer.doAfter(0, function()
+    local extra = userExtra()
+    if not extra then return fallback("no Fast User Switching item in the menu bar") end
+    extra:performAction("AXPress")
+    local tries = 0
+    BarUsersTimer = hs.timer.doEvery(0.05, function()
+      tries = tries + 1
+      local button = userButton(fullName)
+      if button then
+        BarUsersTimer:stop()
+        button:performAction("AXPress")
+      elseif tries >= 40 then
+        BarUsersTimer:stop()
+        extra:performAction("AXCancel")
+        fallback("Control Center didn't list " .. fullName)
+      end
+    end)
+  end)
 end
 
 BarPrivacy = { manual = false, why = "", on = nil }

@@ -66,18 +66,22 @@ to the chimes.
   and stays open while the pointer is in it; a click pins one ([`menus.lua`](home/.config/sketchybar/menus.lua)).
   Nothing redraws that didn't change: every set sends only what changed, and every subscription
   adds to the others ([`api.lua`](home/.config/sketchybar/api.lua)).
-  The moon (Noah's Mac's, with its menu) and any Focus, the Spaces as colored chips once there are two or more, and
-  the app in front; in the middle, what's on now or next from my day (tomorrow's first thing once
+  The moon (Noah's Mac's, with its menu) and any Focus, the Spaces as colored chips once there are two or more,
+  the app in front and its menus: the app's own menu titles, read through Accessibility by Hammerspoon
+  ([`app-menus.lua`](home/.hammerspoon/app-menus.lua)), each opening a themed copy of that menu with its
+  shortcuts and submenus, whose rows press the app's own items (titles that don't fit go under ⋯; while
+  names are hidden, a menu opens only on a click); in the middle, what's on now or next from my day (tomorrow's first thing once
   it's done), an exam this week and the count of concerns, quieter, and saying how old, when
   noah-os's data is old (hover for the rest); then the alerts that ask me to act, headphones, the VPN,
   Time Machine and anything else only while it has something to say, the account pool (Noah's
   Pool's panel on a click), the Studio's CPU and memory pressure, a user switcher (this Mac's accounts
-  with their pictures, and Fast User Switching to the login window, through Noah's Mac: going
-  straight to one account takes an entitlement only Apple's Control Center has), Controls
+  with their pictures, shown at once from the last list and refreshed behind it; a row goes straight to
+  that account through Control Center's Fast User Switching panel, which Hammerspoon opens and presses,
+  and the login window is the fallback), Controls
   (volume, the sound outputs with AirPlay speakers among them, Bluetooth) and the clock with seconds. It shows names and titles only while
   nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
   macOS's own menu bar and Dock never appear: the menu bar never hides and the bar is drawn
-  over it, a solid band that covers it whole (the app menus are ⌘⇧/ and ⌃F2 away), Hammerspoon
+  over it, a solid band that covers it whole (the app menus are in the bar, and ⌘⇧/ and ⌃F2 still work), Hammerspoon
   keeps windows below the band, and ⌥⌘D brings the Dock back. On a MacBook the middle sits
   beside the notch. Three things bring the bar back: launchd starts SketchyBar again when it
   exits; Noah's Mac asks it for its band and clock every 15 seconds and restarts it through
@@ -188,6 +192,8 @@ tapped twice and followed by typing `party`, it sets the Party scene instead. Lo
 the side buttons' Back and Forward as swipes nothing else can tell apart, so there they are set to
 the keystrokes ⌃⌥⇧⌘[ and ⌃⌥⇧⌘] (without Options+, they are plain mouse buttons 4 and 5, which
 work too). Either way the press is kept from the app in front, so a browser doesn't go back.
+Options+'s own window opens at every login (its agent, which keeps running, starts it); Hammerspoon
+quits that window for the session's first two minutes.
 
 **Apps and tools**:
 

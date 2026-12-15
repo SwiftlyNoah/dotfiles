@@ -1,11 +1,13 @@
 -- The user switcher: Control Center's user menu, in Lilac Moon. A small person on the bar; hover for
 -- this Mac's people, each with their account picture, this account checked and the others marked
--- when they're signed in; a click on one goes to the login window (Fast User Switching, every
--- session kept running), where their picture is one click away; the login window and the Users &
--- Groups settings below. Noah's Mac lists the people and makes the switch (apps/noahs-mac,
--- Users.swift): opening asks it (noahsmac://users), the rows arrive as `noah_users` (users.json,
--- in the moon's row format, the pictures as round PNGs in the bar's cache), and every row's link
--- goes back to it. No password passes through here: the login window asks, as it always does.
+-- when they're signed in; a click on one switches to them (Fast User Switching, every session kept
+-- running): Hammerspoon presses their name in Control Center's own user menu (BarUsers.switch in
+-- home/.hammerspoon/init.lua), so macOS shows their login, not this account's; the login window
+-- and the Users & Groups settings below. Noah's Mac lists the people (apps/noahs-mac, Users.swift):
+-- the rows arrive as `noah_users` (users.json, in the moon's row format, the pictures as round
+-- PNGs in the bar's cache), drawn at once from the last list as the bar starts and refreshed in the
+-- background (noahsmac://users) at most every half minute as it opens; every other row's link goes
+-- back to Noah's Mac. No password passes through here: macOS asks, as it always does.
 -- Other people stay off a shared screen: private mode numbers them and leaves their pictures out.
 local L = require("lilac")
 local U = require("util")
@@ -111,7 +113,12 @@ for i = 1, ROWS do
   slot:subscribe("mouse.clicked", function()
     local r = rows and rows[i]
     if not clickable(r) then return end
-    sbar.exec(U.open(r.link))
+    if r.link:match("^noahsmac://switch%-user") then
+      -- Straight to them through Control Center; without Hammerspoon, Noah's Mac's login window.
+      sbar.exec(U.hs(string.format("BarUsers.switch(%q)", r.text)) .. " || " .. U.open(r.link))
+    else
+      sbar.exec(U.open(r.link))
+    end
     M.close()
   end)
   slot:subscribe("mouse.entered", function()
@@ -126,9 +133,15 @@ for i = 1, ROWS do
 end
 
 -- A popup can close under the pointer with no mouse.exited, so closing takes the highlight off.
+local asked
 U.hover(users, { users }, {
   pin = true,
-  on_open = function() sbar.exec(U.open("noahsmac://users")) end,
+  -- The list shows at once; Noah's Mac checks it again in the background, at most every 30 s.
+  on_open = function()
+    if asked and os.time() - asked < 30 then return end
+    asked = os.time()
+    sbar.exec(U.open("noahsmac://users"))
+  end,
   on_close = function()
     if hovered then unhover(hovered) end
     hovered = nil

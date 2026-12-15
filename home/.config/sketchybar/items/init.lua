@@ -36,7 +36,7 @@ local failed = {}
 for _, name in ipairs({
   "edges", -- first of all: the outermost item on each side
   "privacy", -- the others ask it whether to show private text
-  "moon", "focus", "spaces", "front_app", "now", "clock", "controls", "users", "studio", "pool", "alerts", "tray", "volume",
+  "moon", "focus", "spaces", "front_app", "app_menus", "now", "clock", "controls", "users", "studio", "pool", "alerts", "tray", "volume",
 }) do
   local ok, err = xpcall(require, debug.traceback, "items." .. name)
   if not ok then

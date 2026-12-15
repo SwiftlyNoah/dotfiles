@@ -8,7 +8,9 @@
 // macOS kills any binary that claims a private entitlement without Apple's signature). Without it
 // the call fails with 22 (EINVAL) before the login window hears it. SACSwitchToLoginWindow is on
 // the public interface: the login window comes up (on this account, as macOS's own "Login
-// Window…" does), and the person is picked there. Nothing here asks for, sees or keeps a password.
+// Window…" does), and the person is picked there. So the bar's rows have Hammerspoon press that
+// person's button in Control Center's own Fast User Switching panel (BarUsers.switch in its
+// init.lua), and come here only when that fails. Nothing here asks for, sees or keeps a password.
 //
 // The bar draws the list (items/users.lua) from users.json, rows like the moon's menu
 // (MenuExport.swift), the pictures as small round PNGs in the bar's cache, and every row's

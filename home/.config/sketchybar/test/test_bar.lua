@@ -101,16 +101,17 @@ test("with BAR_TEST=1 nothing reaches outside the bar: every side effect is logg
   assert(W.bar.margin > 0 and W.bar.y_offset > 0, "a test bar must sit off the screen's top edge")
 end)
 
-test("without BAR_TEST the load asks Noah's Mac, Noah's Pool and Hammerspoon, and clicks name this bar", function()
+test("without BAR_TEST the load asks Noah's Mac, Noah's Pool and Hammerspoon (twice), and clicks name this bar", function()
   local W = S.load({ env = { BAR_NAME = "sketchybar-x" },
     rules = { { "SwitchAudioSource", 'outputs\n{"name": "Desk"}\n--\n{"name": "Desk"}\n' } } })
   local ran = {}
   for _, c in ipairs(W.commands) do
     if c.via == "exec" and reaches_out(c.cmd) then ran[#ran + 1] = c end
   end
-  eq(#ran, 4, "side effects at load")
+  eq(#ran, 5, "side effects at load")
   assert(find(ran, "^open %-g 'noahsmac://moon'$") and find(ran, "^open %-g 'noahspool://pool'")
-    and find(ran, "BarPrivacy%.push%(true%)") and find(ran, "BarFocus%(%)"), "the four load-time asks")
+    and find(ran, "BarPrivacy%.push%(true%)") and find(ran, "BarFocus%(%)") and find(ran, "AppMenus%.look%(true%)"),
+    "the five load-time asks")
   W.fire("noah_controls") -- nothing while shut
   W.fire("mouse.clicked", nil, "controls")
   local switch = W.items["controls.output.1"].props.click_script or ""
@@ -575,6 +576,36 @@ test("api.lua: a set sends only what changed, and nothing at all when nothing di
   item:subscribe({ "mouse.entered", "routine" }, function() ran[#ran + 1] = 2 end)
   subs["mouse.entered"]({})
   eq(table.concat(ran, ","), "1,2", "both subscriptions ran, in order")
+  package.loaded.api = nil
+end)
+
+test("api.lua: a background off with a color stays off, whatever order SbarLua sends it in", function()
+  local sent = {}
+  local fake = {
+    set = function(name, props) sent[#sent + 1] = { name, props } end,
+    remove = function() end,
+    add = function(kind, name)
+      return { name = name, set = function(self, props) sent[#sent + 1] = { self.name, props } end,
+        subscribe = function() end }
+    end,
+  }
+  package.loaded.api = nil
+  require("api").install(fake)
+  local item = fake.add("item", "x", { label = { background = { drawing = false, color = 1 } },
+    background = { drawing = false, color = 2, height = 22 } })
+  eq(#sent, 1, "the add, then drawing off once more")
+  eq(sent[1][2].background.drawing, false, "the item's own background")
+  eq(sent[1][2].background.color, nil, "only drawing")
+  eq(sent[1][2].label.background.drawing, false, "a label's background")
+  item:set({ background = { drawing = true, color = 3 } })
+  eq(#sent, 2, "on with a color needs nothing more")
+  item:set({ background = { drawing = false, color = 4 } })
+  eq(#sent, 4, "off with a new color: the set, then drawing off")
+  eq(sent[4][2].background.drawing, false, "drawing off last")
+  item:set({ background = { drawing = true } })
+  eq(#sent, 5, "drawing alone")
+  fake.set("y", { background = { drawing = false, color = 5 } })
+  eq(#sent, 7, "sbar.set too")
   package.loaded.api = nil
 end)
 

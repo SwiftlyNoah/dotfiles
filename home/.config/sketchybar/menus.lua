@@ -12,6 +12,8 @@
 --   click    pins a hovered popup open (a menu's own pill: the moon, Controls, the Studio); a
 --            second click closes it until the pointer leaves and comes back. A row that does
 --            something closes its popup through M.close().
+--   quiet    a popup whose quiet() says so opens only on a click, or handed on from one a click
+--            opened (the app menus while the screen is shared: a sweep of the pointer shows nothing).
 -- Only one popup is ever open. The state machine (M.machine) knows nothing of SketchyBar, so the
 -- tests drive it with a clock of their own; M.hover and M.row connect it to the items.
 local M = {}
@@ -88,6 +90,12 @@ function M.machine(show, later)
       return
     end
     if m.held == name then return end
+    local spec = m.menus[name]
+    if spec.quiet and spec.quiet() and m.open ~= name and not (m.open and m.pinned) then
+      -- Like a pill of no popup, but a click here still opens it.
+      if m.open and not m.pinned then close_later(M.timing.neutral) end
+      return
+    end
     if m.open == name then
       -- Back on the pill: leaving it again closes, unless the pointer goes down into the popup.
       m.engaged = false
@@ -198,7 +206,7 @@ end
 -- makes a click pin it; on_open runs as it opens (to refresh what it shows), on_close as it closes.
 function M.hover(owner, items, opts)
   opts = opts or {}
-  bar.add(owner.name, { on_open = opts.on_open, on_close = opts.on_close })
+  bar.add(owner.name, { on_open = opts.on_open, on_close = opts.on_close, quiet = opts.quiet })
   for _, item in ipairs(items) do
     claimed[item.name] = true
     item:subscribe("mouse.entered", function() bar.enter(owner.name, "pill") end)
@@ -208,13 +216,17 @@ function M.hover(owner, items, opts)
   globals(owner)
 end
 
--- A row of owner's popup (by name): the pointer on it is the pointer in the popup.
+-- A row of owner's popup (by name): the pointer on it is the pointer in the popup. A row that
+-- moves to another popup says so through M.move.
+local owners = {}
 function M.row(owner, item)
   if claimed[item.name] then return end
   claimed[item.name] = true
-  item:subscribe("mouse.entered", function() bar.enter(owner, "row") end)
-  item:subscribe("mouse.exited", function() bar.leave(owner, "row") end)
+  owners[item.name] = owner
+  item:subscribe("mouse.entered", function() bar.enter(owners[item.name], "row") end)
+  item:subscribe("mouse.exited", function() bar.leave(owners[item.name], "row") end)
 end
+function M.move(item, owner) owners[item.name] = owner end
 
 -- The bar's other pills: the pointer on one of them closes a hovered popup (items/init.lua passes
 -- every item on the band, once they all exist).

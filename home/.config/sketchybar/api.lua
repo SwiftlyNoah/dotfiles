@@ -10,6 +10,9 @@
 --              SketchyBar changes by itself are always sent: a slider's knob (dragged) and a
 --              popup's drawing (hiding the bar closes every popup).
 -- A font goes as one value (SbarLua joins it into "family:style:size"), never in parts.
+-- A background's color (or clip) turns it on in SketchyBar, and SbarLua sends a table's keys in no
+-- set order, so "drawing = false" sent with a color could come first and lose: it is sent again
+-- after, on its own.
 local M = {}
 
 local ALWAYS = { ["slider.percentage"] = true, ["popup.drawing"] = true }
@@ -37,6 +40,28 @@ local function changes(seen, props, prefix)
   return out
 end
 
+-- The backgrounds in props that are off but would be turned on by their color, as props to send
+-- after; nil when there are none.
+local function offs(props)
+  local out
+  for k, v in pairs(props) do
+    if type(v) == "table" and k ~= "font" then
+      local sub
+      if k == "background" and v.drawing == false and (v.color ~= nil or v.clip ~= nil) then
+        sub = { drawing = false }
+      else
+        sub = offs(v)
+      end
+      if sub then
+        out = out or {}
+        out[k] = sub
+      end
+    end
+  end
+  return out
+end
+M.offs = offs
+
 function M.install(sbar)
   local seen = {}
   local function memo(name)
@@ -47,7 +72,11 @@ function M.install(sbar)
   local set = sbar.set
   sbar.set = function(name, props)
     local diff = changes(memo(name), props or {})
-    if diff then return set(name, diff) end
+    if not diff then return end
+    local result = set(name, diff)
+    local off = offs(diff)
+    if off then set(name, off) end
+    return result
   end
 
   local remove = sbar.remove
@@ -63,12 +92,20 @@ function M.install(sbar)
     local count = select("#", ...)
     local props = count > 0 and select(count, ...) or nil
     seen[name] = {}
-    if type(props) == "table" then changes(seen[name], props) end
-
     local item_set, item_subscribe = item.set, item.subscribe
+    if type(props) == "table" then
+      changes(seen[name], props)
+      local off = offs(props)
+      if off then item_set(item, off) end
+    end
+
     function item.set(self, p)
       local diff = changes(memo(self.name), p or {})
-      if diff then return item_set(self, diff) end
+      if not diff then return end
+      local result = item_set(self, diff)
+      local off = offs(diff)
+      if off then item_set(self, off) end
+      return result
     end
 
     local handlers = {}
