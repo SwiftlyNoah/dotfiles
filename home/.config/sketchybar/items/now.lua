@@ -99,7 +99,7 @@ for i = 1, ROWS do
     position = "popup." .. now.name,
     drawing = false,
     icon = { font = L.fonts.key, color = L.c("subtle"), width = 124, padding_left = L.row.inset },
-    label = { font = L.fonts.row, color = L.c("text"), padding_right = L.row.trail, max_chars = 64 },
+    label = { font = L.fonts.row, color = L.c("text"), padding_right = L.row.trail },
     background = { height = 26 },
   })
 end
@@ -159,10 +159,11 @@ end
 
 -- The popup's lines, each { time column, text, color }: one set per row, so an open popup
 -- doesn't flicker as it refreshes.
+-- A long line ends in an ellipsis, not cut off mid-word at the popup's edge.
 local function show_rows(lines)
   for i = 1, ROWS do
     local l = lines[i]
-    rows[i]:set(l and { drawing = true, icon = { string = l[1] }, label = { string = l[2], color = l[3] } }
+    rows[i]:set(l and { drawing = true, icon = { string = l[1] }, label = { string = U.cut(l[2], 64), color = l[3] } }
       or { drawing = false })
   end
 end
