@@ -35,6 +35,8 @@ M.TIMEOUT = 0.25
 -- At most this many items of one menu or submenu are read: a bookmarks or history menu can run to
 -- hundreds, and the bar shows only a screenful.
 M.MAX_ITEMS = 60
+-- Seconds an app stays in front before its menus are read ahead.
+M.AHEAD = 1.0
 
 -- AXMenuItemCmdModifiers: shift 1, option 2, control 4, and 8 for "no command key" (so 0 is ⌘).
 -- Bit 16 is the Fn (globe) key.
@@ -355,12 +357,30 @@ function M.start(send)
     end)
   end
 
+  -- An app that stays in front a moment has every menu read ahead (once: afterwards each is read
+  -- again as its popup opens), so the first hover of a title shows its menu, not "Reading the
+  -- menu" and then the menu a few hundred milliseconds later. Not on every switch: a run of quick
+  -- switches reads nothing.
+  local function ahead()
+    local pid = A.pid
+    if not pid then return end
+    for i = 2, #(topItems(pid) or {}) do
+      if not A.menus[key(pid, i)] then enqueue(pid, i) end
+    end
+    pump()
+  end
+  A.ahead = hs.timer.delayed.new(M.AHEAD, ahead)
+
   A.watcher = hs.application.watcher.new(function(_, event)
-    if event == hs.application.watcher.activated then A.look(false) end
+    if event == hs.application.watcher.activated then
+      A.look(false)
+      A.ahead:start()
+    end
   end):start()
   -- Menus change without an app switch (a document window in front, a mode): a cheap look.
   A.timer = hs.timer.doEvery(3, function() A.look(false) end)
   A.look(true)
+  A.ahead:start()
   return A
 end
 

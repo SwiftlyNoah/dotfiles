@@ -117,5 +117,84 @@ test("titles: the Apple menu and untitled items left out, each with its place", 
   same(M.split("4.12.3"), { 4, 12, 3 })
 end)
 
+-- A Hammerspoon of its own for M.start: one app whose menu bar has the Apple menu and three menus,
+-- timers that run when the test says, and every Accessibility read counted.
+local function fake()
+  local F = { reads = {}, now = 0, timers = {}, sent = {}, front = 100 }
+  local function el(t) t.setTimeout = function() end return t end
+  local function menu(index)
+    return el({ kind = "menu", index = index })
+  end
+  local function attr(self, name)
+    if self.kind == "app" then return el({ kind = "bar" }) end
+    if self.kind == "bar" and name == "AXChildren" then
+      local out = {}
+      for i, title in ipairs({ "Apple", "Notes", "File", "Edit" }) do out[i] = el({ kind = "top", index = i, title = title }) end
+      return out
+    end
+    if self.kind == "top" and name == "AXTitle" then return self.title end
+    if self.kind == "top" and name == "AXChildren" then return { menu(self.index) } end
+    if self.kind == "menu" and name == "AXChildren" then
+      F.reads[#F.reads + 1] = self.index
+      return { el({ kind = "item", allAttributeValues = function() return { AXTitle = "Item " .. self.index } end }) }
+    end
+  end
+  local mt = { __index = { attributeValue = attr } }
+  local function wrap(t) return setmetatable(t, mt) end
+  local plain = el
+  el = function(t) return wrap(plain(t)) end
+  local function later(seconds, fn)
+    local t = { at = F.now + seconds, fn = fn }
+    F.timers[#F.timers + 1] = t
+    return t
+  end
+  F.run = function(seconds)
+    local stop = F.now + seconds
+    while true do
+      table.sort(F.timers, function(a, b) return a.at < b.at end)
+      local t = F.timers[1]
+      if not t or t.at > stop then break end
+      table.remove(F.timers, 1)
+      F.now = t.at
+      t.fn()
+    end
+    F.now = stop
+  end
+  hs = {
+    axuielement = { applicationElementForPID = function() return el({ kind = "app" }) end },
+    application = {
+      frontmostApplication = function() return { pid = function() return F.front end, name = function() return "Notes" end } end,
+      applicationForPID = function() return true end,
+      watcher = { activated = 1, new = function(fn) F.activate = function() fn(nil, 1) end return { start = function(w) return w end } end },
+    },
+    screen = { primaryScreen = function() return { fullFrame = function() return { w = 3440 } end } end },
+    timer = {
+      doAfter = later,
+      doEvery = function() return {} end,
+      delayed = { new = function(seconds, fn)
+        local d = {}
+        function d.start() if d.t then d.t.at = math.huge end d.t = later(seconds, fn) end
+        return d
+      end },
+    },
+  }
+  return F
+end
+
+test("an app in front a moment has its menus read ahead; a quick switch reads none", function()
+  local F = fake()
+  M.start(function(args) F.sent[#F.sent + 1] = args end)
+  F.run(M.AHEAD / 2)
+  same(#F.reads, 0, "nothing read before AHEAD")
+  F.activate()
+  F.run(M.AHEAD / 2)
+  same(#F.reads, 0, "a switch restarts the wait")
+  F.run(M.AHEAD)
+  same(F.reads, { 2, 3, 4 }, "then every menu, one per run")
+  F.activate()
+  F.run(M.AHEAD * 2)
+  same(#F.reads, 3, "and once: they are read again only as their popups open")
+end)
+
 print(passed .. " passed, " .. failed .. " failed")
 os.exit(failed == 0 and 0 or 1)
