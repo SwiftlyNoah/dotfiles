@@ -674,9 +674,12 @@ end
 -- The app in front's menus, for the bar's titles and their popups (app-menus.lua). Reachable from
 -- the bar as AppMenus.want, .press, .native and .look.
 -- Beside this file in the repo, as room-input.lua is.
+-- Only where the bar is installed. A rebuild swaps the profile's bin for a moment, and a reload
+-- then (home-manager reloads this config as it activates) found no bar and left the titles dead
+-- until the next reload: so it looks again for a minute.
 do
   local realPath = roomInputPath:match("^(.*)/") .. "/app-menus.lua"
-  if realPath and hs.fs.attributes(barPath) then
+  local function startAppMenus()
     local ok, module = pcall(dofile, realPath)
     if ok then
       AppMenus = module.start(barTrigger)
@@ -684,6 +687,20 @@ do
       print("app menus: " .. tostring(module))
     end
     AppMenusWatcher = hs.pathwatcher.new(realPath, hs.reload):start()
+  end
+  if realPath and hs.fs.attributes(barPath) then
+    startAppMenus()
+  elseif realPath then
+    local tries = 0
+    AppMenusWait = hs.timer.doEvery(2, function()
+      tries = tries + 1
+      if hs.fs.attributes(barPath) then
+        AppMenusWait:stop()
+        startAppMenus()
+      elseif tries >= 30 then
+        AppMenusWait:stop()
+      end
+    end)
   end
 end
 
