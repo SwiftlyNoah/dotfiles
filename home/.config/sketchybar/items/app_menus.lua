@@ -43,6 +43,7 @@ local A = {
   folded = {}, -- the titles behind ⋯
   screen = nil, -- the main screen's width, from Hammerspoon
   asked = {}, -- index -> when it was last asked for
+  seen = {}, -- app name -> { pid, titles, menus } as Hammerspoon last sent them
 }
 
 -- MARK: Rows
@@ -122,13 +123,13 @@ local function visible(index)
 end
 A.visible = visible
 
--- Runs fn with every set it makes sent to SketchyBar as one message, so the bar draws the change
--- once: set one by one, an app switch showed a frame or two of titles squeezed into the old
--- widths, and a popup's rows arrived row by row.
+-- Runs fn, reporting an error instead of stopping the handler. Every set it makes already goes to
+-- SketchyBar in one message with the rest of the handler's: SbarLua sends a handler's (an event's,
+-- a delay's) sets together as it returns. An end_config here would send them early, splitting a
+-- handoff into the next popup's rows, then its showing, then the last one's hiding a message
+-- (and up to a few hundred milliseconds) later.
 local function batch(fn)
-  sbar.begin_config()
   local ok, err = pcall(fn)
-  sbar.end_config()
   if not ok then io.stderr:write("app_menus: " .. tostring(err) .. "\n") end
 end
 
@@ -333,6 +334,13 @@ local function lend(name)
       if p.owner ~= A.last and (not pool or p.used < pool.used) then pool = p end
     end
   end
+  -- Every pool is the last popup's (at first they all sit in the app name's): take the one
+  -- shown longest ago anyway, as the last popup hides in the same message.
+  if not pool then
+    for _, p in ipairs(pools) do
+      if not pool or p.used < pool.used then pool = p end
+    end
+  end
   A.last = name
   A.tick = (A.tick or 0) + 1
   pool.used = A.tick
@@ -462,12 +470,27 @@ local function hear_titles(env)
     local rows = env["MENU_" .. t.index]
     if rows then A.menus[t.index] = parse(rows) end
   end
+  if env.APP and env.APP ~= "" then A.seen[env.APP] = { pid = pid, titles = titles, menus = A.menus } end
   -- The name and the titles change together, in one message.
   batch(function()
     F.show(env.APP)
     layout()
     refresh_open(nil)
   end)
+end
+
+-- An app switch SketchyBar saw before Hammerspoon spoke: an app seen before shows at once, with
+-- its titles as they last were (Hammerspoon sends them again, read afresh, a moment later).
+F.on_switch = function(name)
+  local seen = A.seen[name]
+  if not seen or seen.pid == A.pid then return false end
+  if M.is_open(F.item.name) then M.close() end
+  A.pid, A.titles, A.menus, A.opened, A.asked = seen.pid, seen.titles, seen.menus, {}, {}
+  batch(function()
+    F.show(name)
+    layout()
+  end)
+  return true
 end
 
 -- An invisible item hears the events: the pill is hidden while there are no titles, and an item
