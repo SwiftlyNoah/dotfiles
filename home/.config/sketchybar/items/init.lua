@@ -58,3 +58,7 @@ menus.neutral(pills)
 sbar.add("bracket", "edge.band", members, {
   background = { drawing = true, color = 0x01000000, height = 40, corner_radius = 0 },
 })
+
+-- Every popup opens once off screen, so its first real open is quick (menus.lua, Rehearsal):
+-- after the items' first reads have filled their rows. (BAR_REHEARSE=0: not at all, for the tests.)
+if os.getenv("BAR_REHEARSE") ~= "0" then sbar.delay(2, menus.rehearse_bar) end

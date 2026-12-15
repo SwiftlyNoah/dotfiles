@@ -381,6 +381,7 @@ for _, slot in ipairs(slots) do
   U.hover(slot, { slot }, {
     pin = true,
     quiet = private,
+    rehearse = false,
     on_open = function()
       highlight(slot.name, true)
       lend(slot.name)
@@ -396,6 +397,7 @@ end
 U.hover(F.item, { F.item }, {
   pin = true,
   quiet = private,
+  rehearse = false,
   on_open = function() lend(F.item.name) end,
   on_close = function() closed(F.item.name) end,
 })

@@ -197,7 +197,17 @@ function M.machine(show, later)
 end
 
 -- The bar's own machine, drawing through SketchyBar. Every item file shares it (require caches it).
-local bar = M.machine(function(name, on) sbar.set(name, { popup = { drawing = on } }) end,
+-- Popups rehearsing now (name -> the y_offset to put back): one the pointer opens meanwhile comes
+-- back where it belongs at once.
+M.rehearsing = {}
+local bar = M.machine(function(name, on)
+  local y = on and M.rehearsing[name]
+  if y then
+    M.rehearsing[name] = nil
+    sbar.set(name, { popup = { y_offset = y } })
+  end
+  sbar.set(name, { popup = { drawing = on } })
+end,
   function(seconds, fn) sbar.delay(seconds, fn) end)
 M.bar = bar
 local claimed = {}
@@ -213,7 +223,8 @@ end
 -- makes a click pin it; on_open runs as it opens (to refresh what it shows), on_close as it closes.
 function M.hover(owner, items, opts)
   opts = opts or {}
-  bar.add(owner.name, { on_open = opts.on_open, on_close = opts.on_close, quiet = opts.quiet })
+  bar.add(owner.name, { on_open = opts.on_open, on_close = opts.on_close, quiet = opts.quiet,
+                        rehearse = opts.rehearse })
   for _, item in ipairs(items) do
     claimed[item.name] = true
     item:subscribe("mouse.entered", function() bar.enter(owner.name, "pill") end)
@@ -244,6 +255,57 @@ function M.neutral(items)
       item:subscribe("mouse.entered", function() bar.neutral() end)
     end
   end
+end
+
+-- MARK: Rehearsal
+-- A popup's first open after SketchyBar starts took 200 to 400 ms, later ones 80 to 110 (with the
+-- 80 ms intent): the first time each row's window takes its size, SkyLight reloads the window's
+-- backing store, one round trip to the window server per window, on SketchyBar's main thread
+-- (sampled). So once the bar has loaded, every popup opens once far below the screens, where
+-- nobody sees it, and closes again: its windows take their sizes there, and its first real open
+-- is as quick as any other. A popup whose rows are made only as it opens (opts.rehearse false:
+-- the app menus, whose rows are lent as one opens) isn't rehearsed.
+M.OFFSCREEN = 20000
+M.REHEARSAL = 0.5 -- seconds each rehearsal stays drawn
+
+-- set(name, props) and later(seconds, fn) as for the machine; y_of(name) is the popup's
+-- y_offset to put back.
+function M.rehearse(m, set, later, y_of)
+  local shown = {}
+  local names = {}
+  for name, spec in pairs(m.menus) do
+    if spec.rehearse ~= false then names[#names + 1] = name end
+  end
+  table.sort(names)
+  for _, name in ipairs(names) do
+    if not m.is_open(name) then
+      shown[#shown + 1] = name
+      M.rehearsing[name] = y_of(name)
+      set(name, { popup = { y_offset = M.OFFSCREEN, drawing = true } })
+    end
+  end
+  later(M.REHEARSAL, function()
+    for _, name in ipairs(shown) do
+      -- Hidden first, then moved back, so it never shows for a frame where it belongs. One the
+      -- pointer opened meanwhile is back already (the machine's show).
+      local y = M.rehearsing[name]
+      if y then
+        M.rehearsing[name] = nil
+        if not m.is_open(name) then set(name, { popup = { drawing = false } }) end
+        set(name, { popup = { y_offset = y } })
+      end
+    end
+  end)
+end
+
+-- The bar's rehearsal (items/init.lua runs it once every item exists).
+function M.rehearse_bar()
+  M.rehearse(bar, function(name, props) sbar.set(name, props) end,
+    function(seconds, fn) sbar.delay(seconds, fn) end,
+    function(name)
+      local ok, q = pcall(sbar.query, name)
+      return ok and type(q) == "table" and q.popup and tonumber(q.popup.y_offset) or 6
+    end)
 end
 
 function M.close() bar.close() end

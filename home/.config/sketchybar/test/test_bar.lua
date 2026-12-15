@@ -616,4 +616,24 @@ test("api.lua: a background off with a color stays off, whatever order SbarLua s
   package.loaded.api = nil
 end)
 
+test("rehearsal: once loaded, every popup opens far below the screen and closes, and goes back", function()
+  local W = S.load({ env = { BAR_REHEARSE = "1" } })
+  local M = package.loaded.menus
+  W.advance(2.1)
+  eq(W.items.moon.props.popup.drawing, true, "the moon's drawn")
+  eq(W.items.moon.props.popup.y_offset, M.OFFSCREEN, "off screen")
+  eq(W.items.users.props.popup.y_offset, M.OFFSCREEN, "every popup")
+  eq(W.items["app_menus.title.1"].props.popup and W.items["app_menus.title.1"].props.popup.y_offset, nil,
+    "but the app menus, whose rows are lent as one opens")
+  -- The pointer opens one meanwhile: it stays open where it belongs.
+  W.fire("mouse.entered", nil, "users")
+  W.advance(0.1)
+  eq(W.items.users.props.popup.y_offset, 6, "the one the pointer opened comes back at once")
+  W.advance(0.4)
+  eq(W.items.moon.props.popup.drawing, false, "closed again")
+  eq(W.items.moon.props.popup.y_offset, 6, "back where it hangs")
+  eq(W.items.users.props.popup.drawing, true, "the hovered one stays open")
+  eq(W.items.users.props.popup.y_offset, 6, "where it belongs")
+end)
+
 S.done()

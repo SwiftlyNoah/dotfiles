@@ -61,6 +61,7 @@ function S.load(opts)
               stderr = "", now = opts.now or S.now, bar = {}, default = {} }
   local env = merge({
     HOME = S.home, BAR_NAME = "sketchybar", STUDIO_SENSORS_DIR = S.home .. "/studio", TZ = real.getenv("TZ"),
+    BAR_REHEARSE = "0", -- the popups' rehearsal at load (menus.lua) only where a test asks for it
   }, opts.env or {})
   local rules = {}
   for _, r in ipairs(opts.rules or {}) do rules[#rules + 1] = r end
