@@ -30,6 +30,8 @@ local ADVANCE = 0.6 -- Maple Mono's advance, in ems
 local G = { check = "\u{F012C}", dot = "\u{F09DE}", mixed = "\u{F0374}", closed = "\u{F0142}", open = "\u{F0140}",
   more = "\u{F01D8}" }
 local MORE_TITLE = "⋯"
+-- A popup's cell: a divider's height (props). A row's clear background, under the pointer lit.
+local ROW_CELL, CLEAR = 9, 0x00000000
 
 sbar.add("event", "noah_app_menus")
 sbar.add("event", "noah_app_menu")
@@ -143,6 +145,9 @@ local function clickable(r)
   return r and (r.kind == "group" or r.kind == "more" or (r.kind == "item" and r.enabled)) and true or false
 end
 
+-- The app's own menu (its name) holds rows too.
+F.item:set({ popup = { height = ROW_CELL } })
+
 for p = 1, POOLS do
   local pool = { slots = {}, rows = {}, owner = F.item.name, index = nil, used = 0, hovered = nil }
   pools[p] = pool
@@ -155,11 +160,11 @@ for p = 1, POOLS do
     item:subscribe("mouse.clicked", function() clicked(pool, k) end)
     item:subscribe("mouse.entered", function()
       pool.hovered = k
-      if clickable(pool.rows[k]) then item:set({ background = { drawing = true } }) end
+      if clickable(pool.rows[k]) then item:set({ background = { color = L.highlight_color } }) end
     end)
     item:subscribe("mouse.exited", function()
       if pool.hovered == k then pool.hovered = nil end
-      if not (pool.rows[k] and pool.rows[k].kind == "separator") then item:set({ background = { drawing = false } }) end
+      if not (pool.rows[k] and pool.rows[k].kind == "separator") then item:set({ background = { color = CLEAR } }) end
     end)
     pool.slots[k] = item
   end
@@ -167,6 +172,10 @@ end
 
 -- Every property a row sets, so a slot that showed another kind of row keeps none of it. All rows
 -- of a popup share one width, `chars` wide, the shortcuts in a column after the longest title.
+-- Each row is as tall as Lilac Moon's tokens say (L.row: a row 26, a divider 9, its line 1), as a
+-- menu's are: the popups' cell is only the divider's (ROW_CELL), and a row's background, drawn
+-- always and clear but under the pointer, holds it at a row's height. (A cell of a whole row made
+-- every divider a blank row: Finder's View menu ran 120 pt taller than the system's.)
 local function props(r, k, pool, width, name_chars)
   local indent = 10 + (r.depth or 0) * 14
   local text = r.text or ""
@@ -180,17 +189,18 @@ local function props(r, k, pool, width, name_chars)
     padding_right = L.join,
     icon = { drawing = true, string = "", width = indent + 16, align = "right", padding_left = 0, padding_right = 6,
       font = L.text(13.0), color = L.c("text") },
-    label = { string = text, font = L.fonts.row, color = L.c("text"), padding_left = L.join, padding_right = 18,
-      width = width },
+    label = { drawing = true, string = text, font = L.fonts.row, color = L.c("text"), padding_left = L.join,
+      padding_right = 18, width = width },
     -- The lilac selection under the pointer, as in every other popup (L.row_props).
-    background = { height = L.row.height, corner_radius = L.row.corner_radius,
-      drawing = k == pool.hovered and clickable(r), color = L.highlight_color },
+    background = { drawing = true, height = L.row.height, corner_radius = L.row.corner_radius,
+      color = k == pool.hovered and clickable(r) and L.highlight_color or CLEAR },
+    width = "dynamic",
   }
   if r.kind == "separator" then
+    -- No text, so nothing but the line sets its height: the item's width is the row's.
     o.icon.drawing = false
-    o.label.string = " "
-    o.label.padding_left = indent
-    o.label.width = width + 16 + 6 + L.join - indent + 10
+    o.label.drawing, o.label.string = false, " "
+    o.width = width + 16 + 6 + L.join - indent + 10
     o.background = { drawing = true, height = 1, corner_radius = 0, color = L.c("overlay") }
   elseif r.kind == "info" then
     o.label.color = L.c("subtle")
@@ -284,7 +294,7 @@ for i = 1, SLOTS do
     background = { drawing = false, color = L.c("overlay"), height = 22, corner_radius = 7 },
     padding_left = i == 1 and L.join or 0,
     padding_right = 0,
-    popup = { align = "left" },
+    popup = { align = "left", height = ROW_CELL },
   })
   slots[i] = slot
   pill_members[#pill_members + 1] = slot.name

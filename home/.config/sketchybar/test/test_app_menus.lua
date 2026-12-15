@@ -70,7 +70,8 @@ local function highlighted(W)
     for k = 1, 36 do
       local item = W.items["app_menus.row." .. p .. "." .. k]
       local bg = item.props.background or {}
-      if W.drawing(item.name) and bg.drawing and bg.height ~= 1 then n = n + 1 end
+      -- A row's background is always drawn, clear (0) but under the pointer.
+      if W.drawing(item.name) and bg.drawing and bg.height ~= 1 and bg.color ~= 0 then n = n + 1 end
     end
   end
   return n
@@ -293,6 +294,30 @@ test("a row under the pointer lights in the lilac selection, as every popup's ro
   eq(bg.corner_radius, L.row.corner_radius, "the row radius")
   eq(bg.height, L.row.height, "the row height")
   eq(row.props.padding_left, L.join, "L.join in from the popup's side")
+end)
+
+test("a divider is a divider's height, not a row's: the cell is 9 and each row holds its 26", function()
+  local W = load()
+  local L = require("lilac")
+  titles(W)
+  hover(W, "app_menus.title.1")
+  eq(W.items["app_menus.title.1"].props.popup.height, 9, "the popup's cell")
+  local divider, row
+  for p = 1, 3 do
+    for k = 1, 36 do
+      local item = W.items["app_menus.row." .. p .. "." .. k]
+      if item.props.position == "popup.app_menus.title.1" and W.drawing(item.name) then
+        if item.props.background.height == 1 then divider = divider or item else row = row or item end
+      end
+    end
+  end
+  assert(divider and row, "File has both")
+  eq(divider.props.label.drawing, false, "no text to make the divider taller")
+  assert(type(divider.props.width) == "number" and divider.props.width > 0, "the divider spans the rows")
+  eq(row.props.background.drawing, true, "a row's background holds its height")
+  eq(row.props.background.height, L.row.height, "a row's height")
+  eq(row.props.background.color, 0, "clear while the pointer is elsewhere")
+  eq(row.props.width, "dynamic", "a row is as wide as its text")
 end)
 
 test("the rehearsal draws every pool's rows in the app name's popup off screen, then hides them", function()
