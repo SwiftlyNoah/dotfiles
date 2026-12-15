@@ -195,11 +195,16 @@ end
 
 -- Runs fn (sets) as the motion `name` animates them: M.animate("hover_in", function() ... end).
 -- A cut (fn alone) with no frames, with reduce motion, or where sbar has no animate.
+-- SbarLua sends an animation at once, with every set the handler made before it, and leaves the
+-- rest of the handler outside its transaction: each later set went alone, waiting on SketchyBar,
+-- so a handoff showed the next popup a frame or more before the last one hid. The transaction
+-- opens again after it, so the rest still goes as one message when the handler returns.
 function M.animate(name, fn)
   local m = M.motion[name]
   assert(m, "no motion named " .. tostring(name))
   if m.frames <= 0 or M.reduce_motion or not (sbar and sbar.animate) then return fn() end
-  return sbar.animate(m.curve, m.frames, fn)
+  sbar.animate(m.curve, m.frames, fn)
+  if sbar.begin_config then sbar.begin_config() end
 end
 
 -- MARK: States
