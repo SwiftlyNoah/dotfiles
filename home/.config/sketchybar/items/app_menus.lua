@@ -394,10 +394,37 @@ for _, slot in ipairs(slots) do
     end
   end)
 end
+-- The rehearsal (menus.lua): every pool's rows at once in the app name's popup, off screen, so
+-- each row's window takes its shape before any menu opens (SketchyBar keeps a popup row's window
+-- wide once shaped, and narrows only what shows). Then hidden again, but for a pool the pointer
+-- opened meanwhile.
+local rehearsal = {}
+rehearsal.before = function()
+  rehearsal.used = {}
+  for p, pool in ipairs(pools) do
+    rehearsal.used[p] = pool.used
+    for k, item in ipairs(pool.slots) do
+      if pool.owner ~= F.item.name then
+        M.move(item, F.item.name)
+        item:set({ position = "popup." .. F.item.name })
+      end
+      item:set(props({ kind = "item", text = "", enabled = false, mark = "", shortcut = "" }, k, pool, 120, 8))
+    end
+    pool.owner, pool.index, pool.rows = F.item.name, nil, {}
+  end
+end
+rehearsal.after = function()
+  for p, pool in ipairs(pools) do
+    if pool.used == rehearsal.used[p] then
+      for _, item in ipairs(pool.slots) do item:set({ drawing = false }) end
+    end
+  end
+end
+
 U.hover(F.item, { F.item }, {
   pin = true,
   quiet = private,
-  rehearse = false,
+  rehearse = rehearsal,
   on_open = function() lend(F.item.name) end,
   on_close = function() closed(F.item.name) end,
 })

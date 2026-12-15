@@ -263,8 +263,9 @@ end
 -- backing store, one round trip to the window server per window, on SketchyBar's main thread
 -- (sampled). So once the bar has loaded, every popup opens once far below the screens, where
 -- nobody sees it, and closes again: its windows take their sizes there, and its first real open
--- is as quick as any other. A popup whose rows are made only as it opens (opts.rehearse false:
--- the app menus, whose rows are lent as one opens) isn't rehearsed.
+-- is as quick as any other. opts.rehearse false: not rehearsed (an app menu title, whose rows are
+-- lent as it opens); a table { before = fn, after = fn }: before() fills the popup for its
+-- rehearsal and after() empties it (the app's name, which rehearses every pool of app menu rows).
 M.OFFSCREEN = 20000
 M.REHEARSAL = 0.5 -- seconds each rehearsal stays drawn
 
@@ -281,6 +282,8 @@ function M.rehearse(m, set, later, y_of)
     if not m.is_open(name) then
       shown[#shown + 1] = name
       M.rehearsing[name] = y_of(name)
+      local hooks = m.menus[name].rehearse
+      if type(hooks) == "table" and hooks.before then hooks.before() end
       set(name, { popup = { y_offset = M.OFFSCREEN, drawing = true } })
     end
   end
@@ -294,6 +297,8 @@ function M.rehearse(m, set, later, y_of)
         if not m.is_open(name) then set(name, { popup = { drawing = false } }) end
         set(name, { popup = { y_offset = y } })
       end
+      local hooks = m.menus[name].rehearse
+      if type(hooks) == "table" and hooks.after then hooks.after() end
     end
   end)
 end

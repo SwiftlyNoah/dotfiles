@@ -274,4 +274,26 @@ test("a row under the pointer lights in the lilac selection, as every popup's ro
   eq(row.props.padding_left, L.join, "L.join in from the popup's side")
 end)
 
+test("the rehearsal draws every pool's rows in the app name's popup off screen, then hides them", function()
+  local W = S.load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG, BAR_REHEARSE = "1" } })
+  W.fire("noah_privacy", { ON = "0" })
+  titles(W)
+  W.advance(2.1)
+  local drawn = 0
+  for p = 1, 3 do
+    for k = 1, 36 do
+      local item = W.items["app_menus.row." .. p .. "." .. k]
+      if item.props.position == "popup.front_app" and W.drawing(item.name) then drawn = drawn + 1 end
+    end
+  end
+  eq(drawn, 108, "every row in the app name's popup")
+  eq(W.items.front_app.props.popup.drawing, true, "drawn")
+  eq(W.items["app_menus.title.1"].props.popup.drawing, nil, "a title's popup isn't rehearsed")
+  W.advance(0.5)
+  eq(W.items.front_app.props.popup.drawing, false, "closed again")
+  eq(shown(W, "front_app"), "", "its rows hidden")
+  hover(W, "app_menus.title.1")
+  eq(shown(W, "app_menus.title.1"), "New Window ⌘N | -- | Close Window ⇧⌘W | Share", "and a menu opens as ever")
+end)
+
 S.done()

@@ -38,6 +38,12 @@ and every popup or comes back; the gap between a popup and the bar counts as the
 mouse.exited.global's exit goes only to the items the pointer was on, not every item: a hundred
 popup rows woke the config a hundred times at each exit.
 
+A popup row's window is made 560 pt wide (wider if its row is) when it first takes a shape, and
+keeps that shape when its row only narrows (window.c, window_fits): a new shape costs the window
+server a fresh backing store, about 5 ms a window on the main thread, so an app menu lent rows
+another menu had used took 250 to 470 ms to open, and now takes about 100. What lies past the row
+is left clear, and a click there does nothing.
+
 Also: a reload stops the config that ran before it (hotload.c). One still loading, as when a
 reload comes moments after the bar starts, went on adding its items after the reload cleared
 them, ahead of the new config's: the bar came back in the wrong order (the app's name at the
@@ -106,15 +112,17 @@ index 379e992..b3c725c 100644
        struct draw_item_payload {
          struct window* window;
 diff --git a/src/bar_item.c b/src/bar_item.c
-index 39311e4..055edf6 100644
+index 39311e4..5539e00 100644
 --- a/src/bar_item.c
 +++ b/src/bar_item.c
-@@ -554,6 +554,8 @@ struct window* bar_item_get_window(struct bar_item* bar_item, uint32_t adid) {
+@@ -554,6 +554,10 @@ struct window* bar_item_get_window(struct bar_item* bar_item, uint32_t adid) {
    if (!bar_item->windows[adid - 1]) {
      bar_item->windows[adid - 1] = malloc(sizeof(struct window));
      window_init(bar_item->windows[adid - 1]);
 +    bar_item->windows[adid - 1]->layered = !bar_item->blur_radius
 +                                           && !getenv("SKETCHYBAR_NO_LAYERS");
++    bar_item->windows[adid - 1]->roomy = bar_item->parent != NULL
++                                         && !getenv("SKETCHYBAR_NO_ROOMY");
      window_create(bar_item->windows[adid - 1],
                    (CGRect){{g_nirvana.x,g_nirvana.y}, {1, 1}});
      if (!bar_item->shadow) window_disable_shadow(bar_item->windows[adid - 1]);
@@ -223,7 +231,7 @@ index a201a05..c461cf5 100644
      bar_item_mouse_exited(bar_item);
    }
 diff --git a/src/event.c b/src/event.c
-index 07a0232..5027c42 100644
+index 07a0232..5b66c10 100644
 --- a/src/event.c
 +++ b/src/event.c
 @@ -69,6 +69,10 @@ static void event_mach_message(void* context) {
@@ -237,7 +245,17 @@ index 07a0232..5027c42 100644
  static void event_mouse_up(void* context) {
    CGPoint point = CGEventGetLocation(context);
    uint32_t wid = get_wid_from_cg_event(context);
-@@ -337,12 +341,85 @@ static void event_space_windows_changed(void* context) {
+@@ -93,6 +97,9 @@ static void event_mouse_up(void* context) {
+   if (bar_item && window) {
+     point_in_window_coords.x = point.x - window->origin.x;
+     point_in_window_coords.y = point.y - window->origin.y;
++    // A popup row's window can be wider than the row (window.c, window_fits): past its end is
++    // no part of it.
++    if (window->roomy && point_in_window_coords.x > window->frame.size.width) return;
+   }
+ 
+   bar_item_on_click(bar_item,
+@@ -337,12 +344,85 @@ static void event_space_windows_changed(void* context) {
  }
  
  static void event_hotload(void* context) {
@@ -323,7 +341,7 @@ index 07a0232..5027c42 100644
  typedef void callback_type(void*);
  static callback_type* event_handler[] = {
    [APPLICATION_FRONT_SWITCHED] = event_application_front_switched,
-@@ -371,6 +448,8 @@ static callback_type* event_handler[] = {
+@@ -371,6 +451,8 @@ static callback_type* event_handler[] = {
    [ANIMATOR_REFRESH]           = event_animator_refresh,
    [MACH_MESSAGE]               = event_mach_message,
    [HOTLOAD]                    = event_hotload,
@@ -332,7 +350,7 @@ index 07a0232..5027c42 100644
    [SPACE_WINDOWS_CHANGED]      = event_space_windows_changed,
  };
  
-@@ -407,7 +486,13 @@ void event_post(struct event *event) {
+@@ -407,7 +489,13 @@ void event_post(struct event *event) {
      }
    }
  
@@ -577,10 +595,10 @@ index 8f7a882..e8e22c3 100644
  void popup_calculate_bounds(struct popup* popup, struct bar* bar);
 diff --git a/src/surface.h b/src/surface.h
 new file mode 100644
-index 0000000..709c998
+index 0000000..af62302
 --- /dev/null
 +++ b/src/surface.h
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,31 @@
 +#pragma once
 +#include <CoreGraphics/CoreGraphics.h>
 +#include <stdint.h>
@@ -601,7 +619,11 @@ index 0000000..709c998
 +
 +struct surface* surface_create(uint32_t wid, CGSize size, bool font_smoothing);
 +void surface_resize(struct surface* surface, CGSize size, bool font_smoothing);
++// The same, in a window whose shape (and clear backing) stays as it is.
++void surface_resize_within(struct surface* surface, CGSize size, bool font_smoothing);
 +void surface_flush(struct surface* surface);
++// Clears the window's own backing (white after a reshape) under the surface.
++void surface_clear_window(struct surface* surface);
 +void surface_destroy(struct surface* surface);
 +
 +// Every surface drawn while handling one event lands in one Core Animation commit (each commit
@@ -610,10 +632,10 @@ index 0000000..709c998
 +void surfaces_commit(void);
 diff --git a/src/surface.m b/src/surface.m
 new file mode 100644
-index 0000000..b834a15
+index 0000000..8c0253c
 --- /dev/null
 +++ b/src/surface.m
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,167 @@
 +#include "surface.h"
 +#include "misc/extern.h"
 +#import <Foundation/Foundation.h>
@@ -628,9 +650,14 @@ index 0000000..b834a15
 +- (void)invalidate;
 +@end
 +
++// The whole backing, past the surface too (a popup row's window can be wider than its surface).
 +static void surface_clear_backing(struct surface* surface) {
-+  CGContextClearRect(surface->backing, (CGRect){ CGPointZero, surface->size });
++  CGContextClearRect(surface->backing, (CGRect){ CGPointZero, { 16384, 16384 } });
 +  CGContextFlush(surface->backing);
++}
++
++void surface_clear_window(struct surface* surface) {
++  if (surface && surface->backing) surface_clear_backing(surface);
 +}
 +
 +static CGContextRef surface_context(CGSize size, bool font_smoothing) {
@@ -701,8 +728,20 @@ index 0000000..b834a15
 +
 +static void surfaces_open(void);
 +
++static void surface_take_size(struct surface* surface, CGSize size, bool font_smoothing);
++
 +void surface_resize(struct surface* surface, CGSize size, bool font_smoothing) {
 +  if (!surface || CGSizeEqualToSize(surface->size, size)) return;
++  surface_take_size(surface, size, font_smoothing);
++  surface_clear_backing(surface);
++}
++
++void surface_resize_within(struct surface* surface, CGSize size, bool font_smoothing) {
++  if (!surface || CGSizeEqualToSize(surface->size, size)) return;
++  surface_take_size(surface, size, font_smoothing);
++}
++
++static void surface_take_size(struct surface* surface, CGSize size, bool font_smoothing) {
 +  surfaces_open();
 +  CGContextRef context = surface_context(size, font_smoothing);
 +  if (!context) return;
@@ -714,7 +753,6 @@ index 0000000..b834a15
 +  [CATransaction setDisableActions:YES];
 +  ((CALayer*)surface->layer).bounds = (CGRect){ CGPointZero, size };
 +  [CATransaction commit];
-+  surface_clear_backing(surface);
 +}
 +
 +void surface_flush(struct surface* surface) {
@@ -766,7 +804,7 @@ index 0000000..b834a15
 +  g_surfaces_open = false;
 +}
 diff --git a/src/window.c b/src/window.c
-index 92453ac..df7846b 100644
+index 92453ac..37a5091 100644
 --- a/src/window.c
 +++ b/src/window.c
 @@ -1,6 +1,7 @@
@@ -777,18 +815,19 @@ index 92453ac..df7846b 100644
  
  extern struct bar_manager g_bar_manager;
  extern int64_t g_disable_capture;
-@@ -8,6 +9,10 @@ int g_space = 0;
+@@ -8,6 +9,11 @@ int g_space = 0;
  
  void window_init(struct window* window) {
    window->context = NULL;
 +  window->layered = false;
++  window->roomy = false;
 +  window->surface = NULL;
 +  window->shown_surface = NULL;
 +  window->spare_surface = NULL;
    window->parent = NULL;
    window->frame = CGRectNull;
    window->id = 0;
-@@ -16,6 +21,21 @@ void window_init(struct window* window) {
+@@ -16,6 +22,21 @@ void window_init(struct window* window) {
    window->needs_move = false;
    window->needs_resize = false;
    window->order_mode = W_ABOVE;
@@ -810,7 +849,7 @@ index 92453ac..df7846b 100644
  }
  
  static CFTypeRef window_create_region(struct window* window, CGRect frame) {
-@@ -24,17 +44,16 @@ static CFTypeRef window_create_region(struct window* window, CGRect frame) {
+@@ -24,17 +45,16 @@ static CFTypeRef window_create_region(struct window* window, CGRect frame) {
    return frame_region;
  }
  
@@ -834,7 +873,7 @@ index 92453ac..df7846b 100644
    CFTypeRef empty_region = CGRegionCreateEmptyRegion();
    SLSNewWindowWithOpaqueShapeAndContext(g_connection,
                                          kCGBackingStoreBuffered,
-@@ -42,27 +61,26 @@ void window_create(struct window* window, CGRect frame) {
+@@ -42,27 +62,26 @@ void window_create(struct window* window, CGRect frame) {
                                          empty_region,
                                          13 | (1 << 18),
                                          &set_tags,
@@ -875,7 +914,7 @@ index 92453ac..df7846b 100644
  
    if (g_bar_manager.sticky) {
      if (!g_space) {
-@@ -77,7 +95,7 @@ void window_create(struct window* window, CGRect frame) {
+@@ -77,7 +96,7 @@ void window_create(struct window* window, CGRect frame) {
        CFRelease(space_list);
      }
  
@@ -884,7 +923,7 @@ index 92453ac..df7846b 100644
                                                    sizeof(uint32_t),
                                                    1,
                                                    kCFNumberSInt32Type);
-@@ -89,26 +107,62 @@ void window_create(struct window* window, CGRect frame) {
+@@ -89,26 +108,62 @@ void window_create(struct window* window, CGRect frame) {
  
      CFRelease(window_list);
    }
@@ -949,7 +988,7 @@ index 92453ac..df7846b 100644
    g_transaction = SLSTransactionCreate(g_connection);
  }
  
-@@ -117,7 +171,8 @@ void windows_unfreeze() {
+@@ -117,7 +172,8 @@ void windows_unfreeze() {
      SLSTransactionCommit(g_transaction, 0);
      CFRelease(g_transaction);
      g_transaction = NULL;
@@ -959,7 +998,7 @@ index 92453ac..df7846b 100644
    }
  }
  
-@@ -137,6 +192,8 @@ void window_set_frame(struct window* window, CGRect frame) {
+@@ -137,6 +193,8 @@ void window_set_frame(struct window* window, CGRect frame) {
  
  void window_move(struct window* window, CGPoint point) {
    window->origin = point;
@@ -968,7 +1007,7 @@ index 92453ac..df7846b 100644
  
    if (__builtin_available(macOS 12.0, *)) {
      // Monterey and later
-@@ -157,18 +214,264 @@ void window_move(struct window* window, CGPoint point) {
+@@ -157,18 +215,294 @@ void window_move(struct window* window, CGPoint point) {
    }
  }
  
@@ -1095,10 +1134,40 @@ index 92453ac..df7846b 100644
 +  CFRelease(region);
 +}
 +
++// A popup row's window keeps its shape when it only narrows, its surface (what shows) taking the
++// new size: reshaping a window makes SkyLight reload its backing store, a round trip to the
++// window server per window on the main thread, and a popup's rows narrow and widen with every
++// menu (the app menus: 36 rows a popup, every handoff). The room left over on the right is clear,
++// and a click there does nothing (event.c).
++#define ROOMY_WIDTH 560.0
++static bool window_fits(struct window* window, CGSize shape) {
++  return window->roomy && window->surface
++         && shape.height == window->frame.size.height
++         && window->frame.size.width <= shape.width
++         && window->frame.size.width >= 1;
++}
++
++static void window_fit(struct window* window) {
++  surface_resize_within(window->surface, window->frame.size, g_bar_manager.font_smoothing);
++  window->context = window->surface->context;
++}
++
 +// Gives the window its size where the window server has it, and its surface the same size.
 +static void window_reshape(struct window* window) {
-+  window_set_shape(window->id, window->placed, window->frame.size);
-+  window->shape = window->frame.size;
++  if (window_fits(window, window->shape)) {
++    window_fit(window);
++    return;
++  }
++  CGSize shape = window->frame.size;
++  // Made wide at once, so a row rarely grows past its shape again.
++  if (window->roomy && window->surface && shape.width < ROOMY_WIDTH) shape.width = ROOMY_WIDTH;
++  window_set_shape(window->id, window->placed, shape);
++  window->shape = shape;
++  if (window->roomy && window->surface) {
++    window_fit(window);
++    surface_clear_window(window->surface);
++    return;
++  }
 +  if (window->surface) {
 +    surface_resize(window->surface, window->frame.size, g_bar_manager.font_smoothing);
 +    window->context = window->surface->context;
@@ -1240,7 +1309,7 @@ index 92453ac..df7846b 100644
        // Ventura and later
        SLSSetWindowShape(g_connection, window->id,
                                        g_nirvana.x,
-@@ -204,6 +507,86 @@ bool window_apply_frame(struct window* window, bool forced) {
+@@ -204,6 +538,86 @@ bool window_apply_frame(struct window* window, bool forced) {
    return false;
  }
  
@@ -1327,7 +1396,7 @@ index 92453ac..df7846b 100644
  void window_send_to_space(struct window* window, uint64_t dsid) {
    CFArrayRef window_list = cfarray_of_cfnumbers(&window->id,
                                                  sizeof(uint32_t),
-@@ -219,17 +602,23 @@ void window_send_to_space(struct window* window, uint64_t dsid) {
+@@ -219,17 +633,23 @@ void window_send_to_space(struct window* window, uint64_t dsid) {
  
  void window_close(struct window* window) {
    if (!window->id) return;
@@ -1354,7 +1423,7 @@ index 92453ac..df7846b 100644
  
    if (__builtin_available(macOS 14.0, *)) {
      // Sonoma and later
-@@ -263,6 +652,22 @@ void window_assign_mouse_tracking_area(struct window* window, CGRect rect) {
+@@ -263,6 +683,22 @@ void window_assign_mouse_tracking_area(struct window* window, CGRect rect) {
  }
  
  void window_set_blur_radius(struct window* window, uint32_t blur_radius) {
@@ -1377,7 +1446,7 @@ index 92453ac..df7846b 100644
    SLSSetWindowBackgroundBlurRadius(g_connection, window->id, blur_radius);
  }
  
-@@ -271,6 +676,11 @@ void context_set_font_smoothing(CGContextRef context, bool smoothing) {
+@@ -271,6 +707,11 @@ void context_set_font_smoothing(CGContextRef context, bool smoothing) {
  }
  
  void window_disable_shadow(struct window* window) {
@@ -1389,7 +1458,7 @@ index 92453ac..df7846b 100644
    CFIndex shadow_density = 0;
    CFNumberRef shadow_density_cf = CFNumberCreate(kCFAllocatorDefault,
                                                   kCFNumberCFIndexType,
-@@ -285,7 +695,7 @@ void window_disable_shadow(struct window* window) {
+@@ -285,7 +726,7 @@ void window_disable_shadow(struct window* window) {
                                               &kCFTypeDictionaryKeyCallBacks,
                                               &kCFTypeDictionaryValueCallBacks);
  
@@ -1399,7 +1468,7 @@ index 92453ac..df7846b 100644
    CFRelease(shadow_props_cf);
  }
 diff --git a/src/window.h b/src/window.h
-index 5e26fd2..850e32d 100644
+index 5e26fd2..7cbe6f7 100644
 --- a/src/window.h
 +++ b/src/window.h
 @@ -1,5 +1,6 @@
@@ -1409,13 +1478,15 @@ index 5e26fd2..850e32d 100644
  
  #define kCGSExposeFadeTagBit         (1ULL <<  1)
  #define kCGSPreventsActivationTagBit (1ULL <<  16)
-@@ -22,6 +23,37 @@ struct window {
+@@ -22,6 +23,39 @@ struct window {
    CGRect frame;
    CGPoint origin;
    CGContextRef context;
 +  // Drawn through a layer surface (item windows; set before window_create), else through a
 +  // window context (the bar and popup backgrounds, which blur what is behind them).
 +  bool layered;
++  // A popup row's window: it keeps its shape when it narrows (see window_fits).
++  bool roomy;
 +  struct surface* surface;
 +
 +  // Where the window server has the window now (origin is where it goes next), and the size of
@@ -1447,7 +1518,7 @@ index 5e26fd2..850e32d 100644
  };
  
  void window_init(struct window* window);
-@@ -47,3 +79,12 @@ void context_set_font_smoothing(CGContextRef context, bool smoothing);
+@@ -47,3 +81,12 @@ void context_set_font_smoothing(CGContextRef context, bool smoothing);
  
  void windows_freeze();
  void windows_unfreeze();
