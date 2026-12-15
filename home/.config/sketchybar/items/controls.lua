@@ -260,10 +260,15 @@ bluetooth:subscribe("mouse.clicked", function()
   sbar.exec(U.cmd("blueutil --power " .. (bt_on == false and "1" or "0") .. "; " .. U.bar .. " --trigger noah_controls"))
 end)
 
+local lit = L.interactive(controls, { controls })
 U.hover(controls, { controls }, {
   pin = true,
-  on_open = function() refresh() end,
+  on_open = function()
+    lit.open(true)
+    refresh()
+  end,
   on_close = function()
+    lit.open(false)
     armed = false
     show_bluetooth()
   end,

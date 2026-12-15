@@ -53,6 +53,16 @@ M.fonts = {
 -- ground gives subtle 5.0:1 and muted 3.1:1, enough for a key, a hint or a notice. Pine is
 -- 3.9:1, so text never uses it.
 
+-- What sits between two parts of one line ("Mine · 37% of 5h", "Bluetooth · on").
+M.sep = " · "
+
+-- Maple Mono's advance is 0.6 em: n characters of the popup's row font, in whole points (a glyph
+-- from a fallback font runs wider: pass its share as `cells`. Maple Mono NF has ⌃ ⌥ ⇧ ⌘ itself).
+M.ADVANCE = 0.6
+function M.text_width(n, cells, size)
+  return math.ceil(n * (cells or 1) * (size or 12.5) * M.ADVANCE)
+end
+
 -- Nerd Font glyphs (Material Design), all in Maple Mono NF.
 M.glyph = {
   moon = "\u{F0F65}", -- crescent

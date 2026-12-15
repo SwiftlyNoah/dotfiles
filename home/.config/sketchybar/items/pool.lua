@@ -147,7 +147,14 @@ pool:subscribe({ "routine", "system_woke" }, function()
 end)
 
 -- A click opens Noah's Pool's panel at the pointer, in place of this popup.
-U.hover(pool, { pool }, { on_open = render })
+local lit = L.interactive(pool, { pool })
+U.hover(pool, { pool }, {
+  on_open = function()
+    lit.open(true)
+    render()
+  end,
+  on_close = function() lit.open(false) end,
+})
 pool:subscribe("mouse.clicked", function()
   M.close()
   sbar.exec(U.open("noahspool://menu"))

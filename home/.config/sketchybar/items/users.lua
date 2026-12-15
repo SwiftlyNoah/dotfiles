@@ -134,15 +134,18 @@ end
 
 -- A popup can close under the pointer with no mouse.exited, so closing takes the highlight off.
 local asked
+local lit = L.interactive(users, { users })
 U.hover(users, { users }, {
   pin = true,
   -- The list shows at once; Noah's Mac checks it again in the background, at most every 30 s.
   on_open = function()
+    lit.open(true)
     if asked and os.time() - asked < 30 then return end
     asked = os.time()
     sbar.exec(U.open("noahsmac://users"))
   end,
   on_close = function()
+    lit.open(false)
     if hovered then unhover(hovered) end
     hovered = nil
   end,

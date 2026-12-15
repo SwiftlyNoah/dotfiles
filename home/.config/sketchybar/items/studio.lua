@@ -72,7 +72,8 @@ local cpu = sbar.add("graph", "studio.cpu", 36, {
   icon = { string = L.glyph.chip, color = L.c("subtle") },
   -- A fixed width, room for "100%" (four 7.8 pt characters of the mono font) and the inset, so the
   -- pills beside it don't shift as it changes.
-  label = { string = "…", width = L.join + 32 + L.inset, align = "left" },
+  -- The trace keeps 2 * L.join from its percentage, so the line never touches the digits.
+  label = { string = "…", width = L.join + 32 + L.inset, align = "left", padding_left = 2 * L.join },
   popup = { align = "right" },
 })
 
@@ -241,7 +242,12 @@ end
 
 cpu:subscribe({ "routine", "forced", "system_woke" }, function() update(true) end)
 -- One hover for the whole pill; a click pins it open, for the fan controls.
-U.hover(cpu, { cpu, mem, disk }, { pin = true })
+local lit = L.interactive("studio", { cpu, mem, disk })
+U.hover(cpu, { cpu, mem, disk }, {
+  pin = true,
+  on_open = function() lit.open(true) end,
+  on_close = function() lit.open(false) end,
+})
 P.watch(function()
   if last then show(last, false) end
 end)
