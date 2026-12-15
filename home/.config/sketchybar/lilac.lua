@@ -134,4 +134,255 @@ end
 -- Severity, as the portal colors it: love acts now, gold soon, foam is a heads up.
 M.severity = { high = "love", medium = "gold", low = "foam" }
 
+-- MARK: Motion
+-- Calm, moonlit, precise: things arrive quickly and leave a little slower, ease out by default,
+-- never bounce. Durations are SketchyBar's frames (1/60 s each, by the clock, so the same on the
+-- 100 Hz screen); curves are SketchyBar's own (src/misc/helpers.h):
+--   sin        sin(πx/2): eases out, the default for anything that arrives or answers the pointer
+--   tanh       eases in and out: a thing that changes in place (a width, a color swap)
+--   circ       a sharp ease out: lands fast and settles, for what opens
+--   quadratic  eases in: for what leaves on purpose (rarely: leaving is usually instant)
+--   linear     only for what tracks a value continuously
+-- (bounce and overshoot are named in 2.23 but fall back to linear: never use them.)
+-- The design page ("Lilac Moon design language.html") draws each with CSS linear() sampled
+-- from these same functions, so what it shows is what the bar does.
+M.motion = {
+  hover_in = { curve = "sin", frames = 6 }, -- 100 ms: the pointer arrives on a pill or chip
+  hover_out = { curve = "sin", frames = 12 }, -- 200 ms: it leaves, softer than it came
+  press = { curve = "sin", frames = 3 }, -- 50 ms: a click lands
+  release = { curve = "sin", frames = 9 }, -- 150 ms: and lets go
+  open = { curve = "circ", frames = 9 }, -- 150 ms: a popup lands its last LIFT points
+  close = { curve = "linear", frames = 0 }, -- instant: a popup leaves at once, as a menu does
+  change = { curve = "tanh", frames = 15 }, -- 250 ms: an item's color or size changes in place
+  tick = { curve = "sin", frames = 18 }, -- 300 ms: a value moves (a slider, the volume)
+  -- How far a popup travels as it opens, in points: down from LIFT above its place to it.
+  lift = 3,
+  -- The hover intent and the hand-offs, in seconds (menus.lua's state machine):
+  --   intent   the pointer rests this long on a pill before its popup opens (a sweep opens none)
+  --   leave    after leaving a hovered pill, before its popup closes (time to reach the popup)
+  --   neutral  on a pill of no popup, before the open one closes
+  --   away     off the bar and every popup, before the open one closes
+  --   swap     a handoff hides the last popup this long after the next one draws
+  delay = { intent = 0.08, leave = 0.3, neutral = 0.15, away = 0.25, swap = 0.05 },
+}
+
+-- Whether macOS asks for less motion (Accessibility, Display, Reduce motion): then every
+-- animation is a cut, as macOS's own are.
+do
+  local ok, h = pcall(io.popen, "/usr/bin/defaults read com.apple.universalaccess reduceMotion 2>/dev/null")
+  local out = ok and h and h:read("a") or ""
+  if ok and h then h:close() end
+  M.reduce_motion = out:match("^%s*1") ~= nil
+end
+
+-- The duration of a motion token in seconds.
+function M.seconds(name)
+  return M.motion[name].frames / 60
+end
+
+-- Runs fn (sets) as the motion `name` animates them: M.animate("hover_in", function() ... end).
+-- A cut (fn alone) with no frames, with reduce motion, or where sbar has no animate.
+function M.animate(name, fn)
+  local m = M.motion[name]
+  assert(m, "no motion named " .. tostring(name))
+  if m.frames <= 0 or M.reduce_motion or not (sbar and sbar.animate) then return fn() end
+  return sbar.animate(m.curve, m.frames, fn)
+end
+
+-- MARK: States
+-- A pill's surface in each state. Text keeps its own color in every state but disabled; only the
+-- pill's ground and edge move, so a hover never shifts a glyph or a baseline.
+--   rest      the raised surface with its hairline
+--   hover     the pointer on it: a step lighter, the edge a step clearer
+--   open      its popup shows: overlay with a faint iris edge, the moon's light on it
+--   pressed   a click landing: the lilac selection, the iris edge clearer
+--   disabled  can't act: the surface sinks toward the band, its text muted
+--   private   private mode is on (only the now pill, which says so): an iris edge
+M.state = {
+  rest = { color = M.c("surface", 0.9), border_color = M.c("high", 0.55) },
+  hover = { color = M.c("overlay", 0.9), border_color = M.c("high", 0.9) },
+  open = { color = M.c("overlay", 1), border_color = M.c("iris", 0.45) },
+  pressed = { color = M.c("selection", 1), border_color = M.c("iris", 0.7) },
+  disabled = { color = M.c("surface", 0.5), border_color = M.c("high", 0.3) },
+  private = { color = M.c("surface", 0.9), border_color = M.c("iris", 0.45) },
+}
+
+-- Text and icon colors by role (contrast above): what I read, what qualifies it, what can't act.
+M.ink = {
+  read = M.c("text"),
+  strong = M.c("bright"),
+  quiet = M.c("subtle"),
+  off = M.c("muted"),
+  accent = M.c("iris"),
+}
+
+-- The rest of the shapes. Radii are concentric: an inner shape's radius is its outer one's less
+-- the space between them, so a chip in a pill and a row in a popup follow their frame's curve.
+--   pill  30 high, 11 round, on the 40 pt band (5 above and below)
+--   chip  22 high, 4 in from the pill's edge, so 7 round (the Spaces, the app's menu titles)
+--   row   26 high in a 12 round popup, 4 in from its edge, so 8 round
+M.chip = { height = 22, corner_radius = 7 }
+M.row = {
+  height = 26, -- a row of text; a header 28, a note 22, a divider 9 (its line 1)
+  corner_radius = 8,
+  inset = 14, -- from the popup's edge to a row's first glyph
+  icon = 22, -- the icon column a row's text lines up after
+  trail = 16, -- after a row's last glyph
+}
+
+-- MARK: Interaction
+-- Every pill with a popup or a click wears its state through these. One record per pill (the
+-- item, or the bracket that is the pill), so a pill of several items hovers as one.
+local pills = {}
+
+local function pill_of(name)
+  local p = pills[name]
+  if not p then
+    p = { hovered = 0, open = false, pressed = false, disabled = false, private = false, shown = "rest" }
+    pills[name] = p
+  end
+  return p
+end
+
+-- The state a pill shows: pressed over open over hover over private over disabled over rest.
+function M.state_of(p)
+  if p.pressed then return "pressed" end
+  if p.open then return "open" end
+  if p.hovered > 0 and not p.disabled then return "hover" end
+  if p.private then return "private" end
+  if p.disabled then return "disabled" end
+  return "rest"
+end
+
+-- Moves the pill named `name` to the state its record says, with the motion `how` (else: hover_in
+-- to a livelier state, hover_out back to rest).
+local LIVELY = { hover = true, open = true, pressed = true }
+local function show(name, how)
+  local p = pill_of(name)
+  local want = M.state_of(p)
+  if want == p.shown then return end
+  how = how or (LIVELY[want] and "hover_in" or "hover_out")
+  p.shown = want
+  local s = M.state[want]
+  M.animate(how, function()
+    sbar.set(name, { background = { color = s.color, border_color = s.border_color } })
+  end)
+end
+
+-- Makes a pill answer the pointer: items (the pill's members) hover it, and the pill (the name
+-- of the item or bracket whose background is the pill) shows hover, open and pressed. Returns
+-- the pill's record with open(on), press(), disable(on) and private(on).
+function M.interactive(pill, items, opts)
+  opts = opts or {}
+  local name = type(pill) == "table" and pill.name or pill
+  local p = pill_of(name)
+  for _, item in ipairs(items) do
+    local inside = false
+    item:subscribe("mouse.entered", function()
+      if inside then return end
+      inside = true
+      p.hovered = p.hovered + 1
+      show(name)
+    end)
+    local function out()
+      if not inside then return end
+      inside = false
+      p.hovered = math.max(0, p.hovered - 1)
+      show(name)
+    end
+    item:subscribe("mouse.exited", out)
+    -- Leaving the bar altogether can skip an item's own exit.
+    item:subscribe("mouse.exited.global", out)
+    if opts.press ~= false then
+      item:subscribe("mouse.clicked", function() M.press(name) end)
+    end
+  end
+  return {
+    open = function(on) M.open(name, on) end,
+    press = function() M.press(name) end,
+    disable = function(on)
+      p.disabled = on and true or false
+      show(name, "change")
+    end,
+    private = function(on)
+      p.private = on and true or false
+      show(name, "change")
+    end,
+  }
+end
+
+-- The pill named `name` shows its popup open (on) or not.
+function M.open(name, on)
+  local p = pill_of(name)
+  p.open = on and true or false
+  show(name, on and "hover_in" or "hover_out")
+end
+
+-- A click lands on the pill: pressed for the press, then back to what it was.
+function M.press(name)
+  local p = pill_of(name)
+  p.pressed = true
+  show(name, "press")
+  local function release()
+    p.pressed = false
+    show(name, "release")
+  end
+  if sbar and sbar.delay then sbar.delay(M.seconds("press") + 0.03, release) else release() end
+end
+
+-- For the tests: a pill's record.
+M.pills = pills
+
+-- MARK: Popup parts
+-- One look for every popup's rows, so the moon's menu, Controls, the Studio and the app menus
+-- read as one family. Each returns SketchyBar props to merge into a row's own.
+
+-- A row: text in the row font, its icon in a fixed column, the hover highlight ready (drawn by
+-- M.highlight). kind: "row" (default), "head" (a section's title), "note" (a quiet line), "key"
+-- (a key and value row: the icon is the key, in a column `key` wide).
+function M.row_props(kind, opts)
+  opts = opts or {}
+  local props = {
+    icon = { font = M.text(13.0), color = M.c("subtle"), padding_left = M.row.inset, padding_right = 0,
+             width = M.row.icon },
+    label = { font = M.fonts.row, color = M.c("text"), padding_left = M.join, padding_right = M.row.trail },
+    background = { height = M.row.height, corner_radius = M.row.corner_radius, drawing = false,
+                   color = M.highlight_color },
+  }
+  if kind == "head" then
+    props.icon.drawing = false
+    props.label.font, props.label.color, props.label.padding_left = M.fonts.head, M.c("subtle"), M.row.inset
+    props.background.height = 28
+  elseif kind == "note" then
+    props.label.color = M.c("subtle")
+    props.background.height = 22
+  elseif kind == "key" then
+    props.icon.font, props.icon.width = M.fonts.key, opts.key or 124
+    props.label.padding_left = 0
+  end
+  return props
+end
+
+-- A row's hover highlight: the lilac selection, as text selected in the terminal, so the row
+-- under the pointer reads as Lilac Moon's "this one". Instant on, as a menu's is.
+M.highlight_color = M.c("selection", 0.85)
+
+-- A divider: a 1 pt hairline in overlay, the row `width` wide, M.row.inset in from either side.
+function M.divider_props(width)
+  return {
+    icon = { drawing = false },
+    label = { string = " ", width = width, padding_left = M.row.inset, padding_right = M.row.inset },
+    background = { drawing = true, height = 1, color = M.c("overlay"), corner_radius = 0 },
+  }
+end
+
+-- A chip (a Space, an app's menu title) on or off: on wears its accent (iris unless given) with
+-- base text, off is clear with quiet text.
+function M.chip_props(on, accent, alpha)
+  return {
+    label = { color = on and M.c("base") or M.c("subtle") },
+    background = { color = M.c(accent or "iris", on and (alpha or 0.9) or 0) },
+  }
+end
+
 return M

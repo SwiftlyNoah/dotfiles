@@ -129,6 +129,13 @@ function S.load(opts)
     local out, code = W.shell(cmd, "exec")
     W.queue[#W.queue + 1] = function() if fn then fn(out, code) end end
   end
+  -- An animation runs its sets at once, and is recorded: { curve, frames, names it set }.
+  W.animations = {}
+  function sbar.animate(curve, frames, fn)
+    local record = { curve = curve, frames = frames }
+    W.animations[#W.animations + 1] = record
+    fn()
+  end
   function sbar.delay(seconds, fn)
     W.seq = W.seq + 1
     W.timers[#W.timers + 1] = { at = W.now + seconds, seq = W.seq, fn = fn }
