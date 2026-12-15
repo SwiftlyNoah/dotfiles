@@ -471,8 +471,9 @@ in
       };
 
     # The Studio's sensor log (apps/studio-sensors): macmon's power, load, memory pressure and
-    # temperatures every 10 seconds, plus who is using the Mac, in /Users/Shared/studio-sensors
-    # for every account and for `studio-stats` (home/bin) over ssh from other Macs. It runs as the
+    # temperatures every 10 seconds, plus who is using the Mac and the network, in
+    # /Users/Shared/studio-sensors for every account and for `studio-stats` (home/bin) over ssh
+    # from other Macs. It runs as the
     # account `studioSensors.user` names in local/config.json (a friend's, at his request), from
     # boot, logged in or not; a Mac whose local config names none gets no job.
     studio-sensors =

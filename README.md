@@ -778,8 +778,9 @@ the Dock and menu bar need.
 - **What the Mac is doing, for both of you**: with `studioSensors` in the system account's
   settings, a job ([`apps/studio-sensors`](apps/studio-sensors)) logs
   [macmon](https://github.com/vladkens/macmon)'s readings every 10 seconds as the account it
-  names, from boot: power, CPU and GPU load, memory pressure, temperatures, and how much each
-  account is using. `studio-stats` shows them (`--json`, `--day`, `--watch`), on the Mac itself
+  names, from boot: power, CPU and GPU load, memory pressure, temperatures, how much each
+  account is using, and the network (each port's throughput, which one carries the internet,
+  latency and loss to the gateway and the internet, and when any of that changes). `studio-stats` shows them (`--json`, `--day`, `--watch`), on the Mac itself
   or from any other Mac over ssh, so either of you can see what there's room to run.
 - **The fans, by hand for a while**: with `fanControl` in the system account's settings, a root
   job ([`apps/fan-control`](apps/fan-control)) sets the Mac's fans through the SMC from a one-line
