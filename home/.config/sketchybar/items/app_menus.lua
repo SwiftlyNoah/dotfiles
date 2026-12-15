@@ -31,7 +31,7 @@ local G = { check = "\u{F012C}", dot = "\u{F09DE}", mixed = "\u{F0374}", closed 
   more = "\u{F01D8}" }
 local MORE_TITLE = "⋯"
 -- A popup's cell: a divider's height (props). A row's clear background, under the pointer lit.
-local ROW_CELL, CLEAR = 9, 0x00000000
+local ROW_CELL, CLEAR = L.row.cell, L.clear
 
 sbar.add("event", "noah_app_menus")
 sbar.add("event", "noah_app_menu")

@@ -15,7 +15,7 @@ local U = require("util")
 local M = require("menus")
 
 -- The popup's cell: a divider's height (props). A row's background is clear but under the pointer.
-local CELL, CLEAR = 9, 0x00000000
+local CELL, CLEAR = L.row.cell, L.clear
 local MENU = U.home .. "/Library/Application Support/Noah's Mac/menu.json"
 
 sbar.add("event", "noah_moon")
