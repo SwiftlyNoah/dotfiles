@@ -1,6 +1,6 @@
 -- Left: the moon, the Spaces and the app in front. Center: what's now and next. Right, from the
--- edge in: the clock, Controls, the user switcher, the Studio, the pool, alerts, and the volume
--- while it changes.
+-- edge in: the clock, Controls, the user switcher, Amphetamine (awake), Maccy (clipboard), the
+-- Studio, the pool, alerts, and the volume while it changes.
 -- Every item on the bar (popups aside) joins one layer, edge.band, made at the end: a bracket
 -- spanning the whole band, drawn all but invisible, so a click anywhere on the band is the bar's
 -- and never reaches macOS's menu bar under it (an app's menus, or its clock, which opens
@@ -36,7 +36,7 @@ local failed = {}
 for _, name in ipairs({
   "edges", -- first of all: the outermost item on each side
   "privacy", -- the others ask it whether to show private text
-  "moon", "focus", "spaces", "front_app", "app_menus", "now", "clock", "controls", "users", "studio", "pool", "alerts", "tray", "volume",
+  "moon", "focus", "spaces", "front_app", "app_menus", "now", "clock", "controls", "users", "awake", "clipboard", "studio", "pool", "alerts", "tray", "volume",
 }) do
   local ok, err = xpcall(require, debug.traceback, "items." .. name)
   if not ok then

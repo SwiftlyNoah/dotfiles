@@ -108,10 +108,11 @@ test("without BAR_TEST the load asks Noah's Mac, Noah's Pool and Hammerspoon (tw
   for _, c in ipairs(W.commands) do
     if c.via == "exec" and reaches_out(c.cmd) then ran[#ran + 1] = c end
   end
-  eq(#ran, 5, "side effects at load")
+  eq(#ran, 6, "side effects at load")
   assert(find(ran, "^open %-g 'noahsmac://moon'$") and find(ran, "^open %-g 'noahspool://pool'")
-    and find(ran, "BarPrivacy%.push%(true%)") and find(ran, "BarFocus%(%)") and find(ran, "AppMenus%.look%(true%)"),
-    "the five load-time asks")
+    and find(ran, "BarPrivacy%.push%(true%)") and find(ran, "BarFocus%(%)") and find(ran, "AppMenus%.look%(true%)")
+    and find(ran, "hs%.sqlite3%.open"),
+    "the six load-time asks (the last a read-only look at Maccy's history)")
   W.fire("noah_controls") -- nothing while shut
   W.fire("mouse.clicked", nil, "controls")
   local switch = W.items["controls.output.1"].props.click_script or ""
