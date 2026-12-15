@@ -58,6 +58,9 @@ local disk = sbar.add("item", "studio.disk", {
 
 local mem = sbar.add("item", "studio.mem", {
   position = "right",
+  -- The popup hangs from memory, the pill's last figure that always shows, so its right edge
+  -- lines up with the pill's as every other popup's does (from CPU it ended 56 pt short).
+  popup = { align = "right" },
   icon = { string = L.glyph.gauge, color = L.c("foam"), padding_left = 0 },
   label = { string = "…" },
 })
@@ -74,7 +77,6 @@ local cpu = sbar.add("graph", "studio.cpu", 36, {
   -- pills beside it don't shift as it changes.
   -- The trace keeps 2 * L.join from its percentage, so the line never touches the digits.
   label = { string = "…", width = L.join + 32 + L.inset, align = "left", padding_left = 2 * L.join },
-  popup = { align = "right" },
 })
 
 L.bracket("studio", { disk.name, mem.name, cpu.name }, "right")
@@ -94,7 +96,7 @@ local fit = L.fitter({
 local rows = {}
 for i = 1, ROWS do
   local props = {
-    position = "popup." .. cpu.name,
+    position = "popup." .. mem.name,
     drawing = false,
     icon = { font = L.fonts.key, color = L.c("subtle"), width = KEY, padding_left = L.row.inset - L.join, max_chars = 15 },
     label = { font = L.fonts.row, color = L.c("text"), padding_left = L.join, max_chars = 70 },
@@ -114,7 +116,7 @@ local duration = 2
 local fan_row, fan_for, fan_auto
 if HAS_FANS then
   local function popup_row(name, opts)
-    opts.position = "popup." .. cpu.name
+    opts.position = "popup." .. mem.name
     opts.icon = opts.icon or {}
     opts.icon.font = opts.icon.font or L.fonts.key
     opts.icon.width, opts.icon.padding_left = KEY, L.row.inset - L.join
@@ -127,7 +129,7 @@ if HAS_FANS then
   popup_row("head", { icon = { string = "Fans", font = L.fonts.head, color = L.c("subtle") }, label = { string = "" } })
   fan_row = popup_row("state", { icon = { string = "Speed", color = L.c("subtle") }, label = { string = "…" } })
   fan_slider = sbar.add("slider", "studio.fan.slider", 200, {
-    position = "popup." .. cpu.name,
+    position = "popup." .. mem.name,
     slider = {
       highlight_color = L.c("foam"),
       background = { height = 6, corner_radius = 3, color = L.c("overlay") },
@@ -269,7 +271,7 @@ end
 cpu:subscribe({ "routine", "forced", "system_woke" }, function() update(true) end)
 -- One hover for the whole pill; a click pins it open, for the fan controls.
 local lit = L.interactive("studio", { cpu, mem, disk })
-U.hover(cpu, { cpu, mem, disk }, {
+U.hover(mem, { cpu, mem, disk }, {
   pin = true,
   on_open = function() lit.open(true) end,
   on_close = function()
