@@ -1,6 +1,9 @@
 #!/usr/bin/env lua
 -- The Lilac Moon bar. SketchyBar draws it; home.nix installs SketchyBar, SbarLua and the app
 -- font, and links this folder live, so saving a file here and `sketchybar --reload` shows it.
+-- Should hovering stop opening popups after one, `launchctl kickstart -k
+-- gui/$(id -u)/org.nix-community.home.sketchybar` starts the bar clean (Hammerspoon's watchdog
+-- restarts it that way too).
 --
 -- Where each pill's facts come from (each kept in one place):
 --   moon    Noah's Mac (apps/noahs-mac, Bar.swift): the room's color and wind down

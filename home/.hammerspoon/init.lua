@@ -749,18 +749,22 @@ pushFocus(true)
 -- The bar's watchdog. SketchyBar has lost its windows while it kept running (2026-12-02, a click
 -- through to macOS's clock opening Notification Center), leaving no bar. Each look at the windows
 -- (BarPrivacy.push below) also finds the band, a full-width window at the top of the main screen,
--- and once it has been missing for 9 seconds SketchyBar is reloaded. It holds back whenever the
--- band can't be seen anyway (screen locked or asleep: on 2026-12-03 a night of those restarts
--- left launchd refusing to start the bar at all), and to one reload a minute and five an hour,
--- counted in a file so a Hammerspoon reload doesn't forget them. What it does goes to its log.
+-- and once it has been missing for 9 seconds SketchyBar is restarted. It holds back whenever the
+-- band isn't meant to show: the screen locked or asleep (on 2026-12-03 a night of those restarts
+-- left launchd refusing to start the bar at all), or a full-screen app in front, where SketchyBar
+-- hides its bar by design (a full-screen video used to set off a reload 9 seconds in, every
+-- time). And it holds to one restart a minute and five an hour, counted in a file so a
+-- Hammerspoon reload doesn't forget them. What it does goes to its log.
 -- Noah's Mac's guard (apps/noahs-mac/Sources/BarGuard.swift) owns the rest: a SketchyBar that
 -- isn't running, doesn't answer or is half loaded. So this leaves a stopped SketchyBar alone and
 -- holds off for a minute after the guard restarts it (its bar-guard.json, Swift dates).
--- The other way round, each reload's time is in BAR_RELOADS, ~/.local/state/bar-watchdog.json,
--- written whole before the reload starts: {"reloads":[1765000000,1765003600]}, Unix seconds,
--- oldest first, only the last hour's. The guard can read it to hold off a minute after a reload.
+-- The other way round, each restart's time is in BAR_RELOADS, ~/.local/state/bar-watchdog.json,
+-- written whole before the restart starts: {"reloads":[1765000000,1765003600]}, Unix seconds,
+-- oldest first, only the last hour's. The guard can read it to hold off a minute after one.
 local BAR_LOG = HOME .. "/Library/Logs/sketchybar/watchdog.log"
 local BAR_RELOADS = HOME .. "/.local/state/bar-watchdog.json"
+-- SketchyBar's launchd job (home.nix's programs.sketchybar).
+local BAR_JOB = "gui/" .. (hs.execute("/usr/bin/id -u") or ""):gsub("%s", "") .. "/org.nix-community.home.sketchybar"
 local GUARD_RESTARTS = HOME .. "/Library/Application Support/Noah's Mac/bar-guard.json"
 local SWIFT_EPOCH = 978307200 -- the guard writes Swift dates: seconds since 2001
 local function barLog(line)
@@ -807,10 +811,16 @@ local function screensAway()
   barLog("the screens were marked away, but I'm using them; looking again")
   return false
 end
+-- Whether the space showing on a screen is a full-screen app's (macOS's own space type).
+local function fullScreenOn(screen)
+  local space = screen and hs.spaces.activeSpaceOnScreen(screen)
+  return space ~= nil and hs.spaces.spaceType(space) == "fullscreen"
+end
 local function watchBand(band)
-  -- A reload that never reported back holds off the next only for 30 seconds.
+  -- A restart that never reported back holds off the next only for 30 seconds.
   if barReloading and os.time() - barReloading > 30 then barReloading = false end
-  if band or screensAway() or barReloading or hs.fs.attributes(barPath) == nil then
+  if band or screensAway() or barReloading or hs.fs.attributes(barPath) == nil
+    or fullScreenOn(hs.screen.primaryScreen()) then
     barMissingSince, barHolding = nil, false
     return
   end
@@ -835,16 +845,19 @@ local function watchBand(band)
     barLog("couldn't save the reload count to " .. BAR_RELOADS)
   end
   barReloading = now
-  -- A reload rebuilds the bar's windows in the running SketchyBar and returns at once (a
-  -- launchctl restart can hang while launchd throttles the job).
-  barLog("the band was missing for 9 seconds; reloading SketchyBar")
-  local task = hs.task.new(barPath, function(code)
+  -- A restart of the launchd job, not `sketchybar --reload`: a reload rebuilds the bar inside the
+  -- running SketchyBar, whose own state (the hover watch, a stage waiting to show) outlives it,
+  -- and a reload has left the bar drawing but deaf to the pointer, its popups never opening, until
+  -- a restart. A new SketchyBar starts clean. Run in the background, since launchctl can wait
+  -- while launchd throttles the job.
+  barLog("the band was missing for 9 seconds; restarting SketchyBar")
+  local task = hs.task.new("/bin/launchctl", function(code)
     barReloading = false
-    if code ~= 0 then barLog("sketchybar --reload exited " .. code) end
-  end, { "--reload" })
+    if code ~= 0 then barLog("launchctl kickstart exited " .. code) end
+  end, { "kickstart", "-k", BAR_JOB })
   if not (task and task:start()) then
     barReloading = false
-    barLog("couldn't start sketchybar --reload")
+    barLog("couldn't start launchctl kickstart")
   end
 end
 
@@ -1022,7 +1035,9 @@ end
 -- The frame: the bar's band continues down the sides and along the bottom of every screen as a
 -- thin Lilac Moon border in the band's own translucent color, with rounded inner corners, so the
 -- desktop sits inside one frame instead of under a strip. Drawn click-through above windows,
--- which stay inside it.
+-- which stay inside it. While a full-screen app (a video, a game) has a screen, that screen's
+-- frame steps aside, as SketchyBar's band does there, and comes back as the app leaves full screen
+-- (syncFrames below).
 -- side + gap (16) is where the bar's outer pills start and end too (bar.lua's padding), so they
 -- line up with the windows' edges.
 local FRAME = { top = 40, side = 10, radius = 16, gap = 6 }
@@ -1032,8 +1047,9 @@ local function frameColor()
   return { hex = hex, alpha = 0.66 } -- the band's color (home/.config/sketchybar/bar.lua)
 end
 BarFrames = {}
+local syncFrames
 local function drawFrames()
-  for _, c in ipairs(BarFrames) do c:delete() end
+  for _, f in ipairs(BarFrames) do f.canvas:delete() end
   BarFrames = {}
   if hs.fs.attributes(barPath) == nil then return end
   local color = frameColor()
@@ -1051,12 +1067,31 @@ local function drawFrames()
         roundedRectRadii = { xRadius = FRAME.radius, yRadius = FRAME.radius },
         frame = { x = FRAME.side, y = FRAME.top, w = f.w - 2 * FRAME.side, h = f.h - FRAME.top - FRAME.side } }
     )
-    c:show()
-    BarFrames[#BarFrames + 1] = c
+    BarFrames[#BarFrames + 1] = { canvas = c, screen = screen, shown = false }
+  end
+  syncFrames()
+end
+-- Each screen's frame shown, unless a full-screen app has that screen. A short fade, so neither
+-- way is a flash: going full screen, macOS slides the app's space in over 0.4 s or so, and the
+-- frame fades out under it; coming back it fades in as the desktop arrives, with SketchyBar's
+-- band. With hideOnly (a window going full screen or coming back, which macOS says as the slide
+-- starts) it only hides: shown then, it was drawn over the video for a frame before the slide.
+syncFrames = function(hideOnly)
+  for _, f in ipairs(BarFrames) do
+    local show = not fullScreenOn(f.screen)
+    if show ~= f.shown and not (show and hideOnly) then
+      f.shown = show
+      if show then f.canvas:show(0.15) else f.canvas:hide(0.1) end
+    end
   end
 end
 drawFrames()
 BarFrameScreens = hs.screen.watcher.new(function() hs.timer.doAfter(1, drawFrames) end):start()
+-- A space change (into or out of a full-screen app's space) shows or hides it as the slide ends;
+-- the window filter below hears a window go full screen a moment sooner, as the slide starts, and
+-- the 2 second look puts right anything both missed.
+BarFrameSpaces = hs.spaces.watcher.new(function() syncFrames() end):start()
+BarFrameHeal = hs.timer.doEvery(2, function() syncFrames() end)
 
 local function keepBelowBar(window)
   if not window or not window:isStandard() or window:isFullScreen() then return end
@@ -1079,6 +1114,8 @@ BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
   BarWindows = hs.window.filter.new()
     :subscribe({ hs.window.filter.windowCreated, hs.window.filter.windowMoved, hs.window.filter.windowVisible },
       function(window) hs.timer.doAfter(0.05, function() keepBelowBar(window) end) end)
+    :subscribe({ hs.window.filter.windowFullscreened, hs.window.filter.windowUnfullscreened },
+      function() syncFrames(true) end)
   for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
 end, 1)
 

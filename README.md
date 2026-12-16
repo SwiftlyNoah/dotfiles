@@ -79,7 +79,10 @@ to the chimes.
   that account through Control Center's Fast User Switching panel, which Hammerspoon opens and presses,
   and the login window is the fallback), Controls
   (volume, the sound outputs with AirPlay speakers among them, Bluetooth) and the clock with seconds. It shows names and titles only while
-  nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
+  nothing is sharing or recording the screen, nobody is viewing this Mac through Screen Sharing and
+  no display is mirrored (⌃⌥H hides them too); a call or dictation alone, with only the microphone
+  or camera on, doesn't hide them. A full-screen app gets the whole screen: the band and the frame
+  step aside and come back with the desktop.
   macOS's own menu bar and Dock never appear: the menu bar never hides and the bar is drawn
   over it, a solid band that covers it whole (the app menus are in the bar, and ⌘⇧/ and ⌃F2 still work), Hammerspoon
   keeps windows below the band, and ⌥⌘D brings the Dock back. On a MacBook the middle sits
@@ -88,8 +91,9 @@ to the chimes.
   launchd when it stops answering, loads only half its config or its clock stops (with a
   notification, at most once a minute and five times an hour, and each step in
   `~/Library/Logs/noahs-mac.log`), and meanwhile its own moon is back in the menu bar, where I
-  see it once the band is gone; and Hammerspoon reloads it when it runs but its band window is
-  gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked. If one
+  see it once the band is gone; and Hammerspoon restarts it through launchd when it runs but its band window is
+  gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked, nor
+  Hammerspoon while a full-screen app has the screen. If one
   pill's Lua breaks, the rest still draw and a small red pill names the broken one. Every pill
   takes its insets, gaps and text sizes from `lilac.lua`. `test/run.sh` loads the whole bar
   headless against invented data in under a second (`nix flake check` runs it too), and
