@@ -157,6 +157,8 @@
               lua home/.hammerspoon/room-input.test.lua
               # How the app menus Hammerspoon reads become the bar's rows.
               lua home/.hammerspoon/app-menus.test.lua
+              # When the bar goes private, and why.
+              lua home/.hammerspoon/bar-privacy.test.lua
               # The bar parses and passes its tests with the Lua it runs (SbarLua's, 5.5).
               shellcheck -x home/.config/sketchybar/test/*.sh
               LUA=${pkgs.lua5_5}/bin/lua sh home/.config/sketchybar/test/run.sh

@@ -193,6 +193,7 @@ final class Tester {
     await menuExportTests()
     await guardTests()
     await switcherTests()
+    await barLookTests()
   }
 
   func menuTests() async {

@@ -647,10 +647,10 @@ else
 end
 
 -- The Lilac Moon bar (home/.config/sketchybar). Three things it can't do itself:
--- - Private mode. While anything captures the screen (a Zoom or Meet share, a recording: macOS
---   then shows its StatusIndicator, as it does for the camera and microphone), while a display
---   is mirrored (a projector), or while ⌃⌥H holds it on, the bar's now line shows times and
---   counts, never what's on my day. It hears `noah_privacy`; the bar asks for it with
+-- - Private mode. While anything captures the screen (a Zoom, Meet, Teams or FaceTime share, a
+--   recording, someone viewing this Mac through Screen Sharing; never the microphone or camera
+--   alone), while a display is mirrored (a projector), or while ⌃⌥H holds it on, the bar's now
+--   line shows times and counts, never what's on my day (bar-privacy.lua). It hears `noah_privacy`; the bar asks for it with
 --   `hs -c 'BarPrivacy.push(true)'` when it starts, and stays private until it hears.
 -- - today.json and freshness.json are rewritten every noah-os tick: `noah_today` tells the bar
 --   at once instead of it reading them over and over.
@@ -919,6 +919,8 @@ function BarUsers.switch(fullName)
 end
 
 BarPrivacy = { manual = false, why = "", on = nil }
+-- Which moments make the bar private, and the reason it shows: bar-privacy.lua, beside this file.
+local privacy = dofile(roomInputPath:match("^(.*)/") .. "/bar-privacy.lua")
 local function mirrored()
   -- A mirrored display isn't its own screen to hs.screen; CoreGraphics knows. Asked only when
   -- the displays change, since system_profiler takes a moment.
@@ -926,45 +928,40 @@ local function mirrored()
   return out and out:find("Mirror: On") ~= nil
 end
 local mirroring = mirrored()
--- One look at the windows on screen answers two things: whether macOS shows its StatusIndicator
--- (it does while anything captures the screen, camera or microphone), and whether the band is up.
--- Noah's Mac reads the window list off its main thread every second and writes "captured band
--- time" here (apps/noahs-mac/Sources/BarLook.swift): listing the windows here took 40 to 60 ms of
--- Hammerspoon's main thread, and the key and mouse taps waited behind it. Listed here only when
--- that file is stale (the app not running).
+-- One look answers two things: whether anything is capturing the screen, and whether the band is
+-- up. Noah's Mac asks WindowServer 4 times a second and reads the window list once a second, off
+-- its main thread, and writes "captured band time" here (apps/noahs-mac/Sources/BarLook.swift):
+-- listing the windows here took 40 to 60 ms of Hammerspoon's main thread, and the key and mouse
+-- taps waited behind it. Listed here only when that file is stale (the app not running).
 local BAR_LOOK = HOME .. "/Library/Application Support/Noah's Mac/bar-look"
 local function lookFile()
   local file = io.open(BAR_LOOK, "r")
   if not file then return nil end
-  local line = file:read("l") or ""
+  local line = file:read("l")
   file:close()
-  local captured, band, at = line:match("^(%d) (%d) (%d+)")
-  if not at or math.abs(os.time() - tonumber(at)) > 5 then return nil end
-  return captured == "1", band == "1"
+  return privacy.parse(line, os.time())
+end
+local function micOrCamera()
+  for _, mic in ipairs(hs.audiodevice.allInputDevices()) do
+    if mic:inUse() then return true end
+  end
+  for _, camera in ipairs(hs.camera.allCameras()) do
+    if camera:isInUse() then return true end
+  end
+  return false
 end
 local function look()
   local captured, band = lookFile()
   if captured ~= nil then return captured, band end
   local screen = hs.screen.primaryScreen()
-  local width = screen and screen:fullFrame().w
-  local captured, band = false, width == nil
-  for _, w in ipairs(hs.window.list(true) or {}) do
-    local owner, b = w.kCGWindowOwnerName or "", w.kCGWindowBounds
-    if owner == "Window Server" and w.kCGWindowName == "StatusIndicator" then captured = true end
-    if width and b and b.Y == 0 and b.Width >= width - 1 and owner:find("sketchybar", 1, true) then band = true end
-  end
-  return captured, band
+  return privacy.fromWindows(hs.window.list(true), screen and screen:fullFrame().w, micOrCamera())
 end
 -- With `all`, privacy goes out together with everything else the bar was last told, in one call:
 -- for the bar's hello (privacy.lua asks with true when it starts, and the backup pill has no ask
 -- of its own), the minute's heal and a wake.
 function BarPrivacy.push(all)
   local captured, band = look()
-  local why
-  if BarPrivacy.manual then why = "held on (ctrl alt H)"
-  elseif mirroring then why = "a display is mirrored"
-  elseif captured then why = "the screen, camera or microphone is in use"
-  end
+  local why = privacy.why(BarPrivacy.manual, mirroring, captured)
   BarPrivacy.on, BarPrivacy.why = why ~= nil, why or ""
   local on, reason = "ON=" .. (BarPrivacy.on and "1" or "0"), "WHY=" .. BarPrivacy.why
   if all then
@@ -978,31 +975,9 @@ function BarPrivacy.push(all)
   watchBand(band)
 end
 local function barHeal() BarPrivacy.push(true) end
--- Nothing tells Hammerspoon that a screen capture started, so the windows are looked at every
--- 2 seconds while the screens are awake. The camera and microphone do say when they start or
--- stop, and so does a new window (a share's toolbar, the screen picker): each of those gets a
--- look at once, and another a second later, since macOS can draw its indicator a moment after.
-local barSoon = {
-  hs.timer.delayed.new(0.2, function() BarPrivacy.push() end),
-  hs.timer.delayed.new(1.2, function() BarPrivacy.push() end),
-}
-local function lookSoon() for _, t in ipairs(barSoon) do t:start() end end
--- Each camera and microphone, watched; kept here, since a device object that's let go stops
--- its watcher. Called again whenever one comes or goes.
-BarDevices = {}
-local function watchDevices()
-  local devices = {}
-  for _, camera in ipairs(hs.camera.allCameras()) do
-    local key = "camera " .. (camera:uid() or "")
-    devices[key] = BarDevices[key] or camera:setPropertyWatcherCallback(lookSoon):startPropertyWatcher()
-  end
-  for _, mic in ipairs(hs.audiodevice.allInputDevices()) do
-    local key = "mic " .. (mic:uid() or "")
-    devices[key] = BarDevices[key]
-      or mic:watcherCallback(function(_, event) if event == "gone" then lookSoon() end end):watcherStart()
-  end
-  BarDevices = devices
-end
+-- Noah's Mac posts each change of its look (a capture starting or stopping, the band coming or
+-- going), so the bar goes private within a quarter second; the 2 second look below is for the
+-- band's watchdog, and for privacy only when the app isn't running.
 -- Only where the bar is installed (a Lilac Moon account: home.nix's programs.sketchybar).
 if hs.fs.attributes(barPath) then
   hs.hotkey.bind({ "ctrl", "alt" }, "H", function()
@@ -1010,17 +985,10 @@ if hs.fs.attributes(barPath) then
     hs.alert.show(BarPrivacy.manual and "Bar: private" or "Bar: back to normal", 0.8)
     BarPrivacy.push()
   end)
+  BarLookNotice = hs.distributednotifications.new(function() BarPrivacy.push() end,
+    "com.noahbrauner.noahs-mac.bar-look"):start()
   BarLook = hs.timer.doEvery(2, function() if not screensAway() then BarPrivacy.push() end end)
   BarHeal = hs.timer.doEvery(60, barHeal)
-  -- A failure here mustn't stop the rest of this file from loading.
-  local ok, err = pcall(function()
-    hs.camera.setWatcherCallback(watchDevices)
-    hs.camera.startWatcher()
-    hs.audiodevice.watcher.setCallback(function(event) if event == "dev#" then watchDevices() end end)
-    hs.audiodevice.watcher.start()
-    watchDevices()
-  end)
-  if not ok then barLog("couldn't watch the camera and microphone: " .. tostring(err)) end
 end
 BarScreenWatcher = hs.screen.watcher.new(function()
   mirroring = mirrored()
@@ -1111,14 +1079,14 @@ BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
   BarWindows = hs.window.filter.new()
     :subscribe({ hs.window.filter.windowCreated, hs.window.filter.windowMoved, hs.window.filter.windowVisible },
       function(window) hs.timer.doAfter(0.05, function() keepBelowBar(window) end) end)
-    :subscribe(hs.window.filter.windowCreated, lookSoon)
   for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
 end, 1)
 
 -- This file is a live link into the dotfiles repo: watch the real file, and reload on a save,
--- and the same for room-input.lua beside it.
+-- and the same for room-input.lua and bar-privacy.lua beside it.
 ConfigWatcher = hs.pathwatcher.new(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"), hs.reload):start()
 RoomInputWatcher = hs.pathwatcher.new(roomInputPath, hs.reload):start()
+BarPrivacyWatcher = hs.pathwatcher.new(roomInputPath:match("^(.*)/") .. "/bar-privacy.lua", hs.reload):start()
 hs.autoLaunch(true)
 hs.dockIcon(false)
 hs.menuIcon(false)
