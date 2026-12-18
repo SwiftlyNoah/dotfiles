@@ -90,6 +90,25 @@
             }
           ];
         };
+
+      # One account's home (home.nix) alone, on a Mac whose system another account manages.
+      # `settings` stands in for local/config.json (the checks below).
+      mkHome =
+        {
+          settings ? localConfig,
+        }:
+        home-manager.lib.homeManagerConfiguration {
+          pkgs = import nixpkgs {
+            inherit system;
+            config.allowUnfree = true;
+          };
+          extraSpecialArgs = {
+            inherit user hostName;
+            localConfig = settings;
+            systemOwner = false;
+          };
+          modules = [ ./home.nix ];
+        };
     in
     {
       # Every Mac comes as <name> and <name>-without-xcode. Another Mac is one more line in
@@ -104,17 +123,7 @@
       # settings already come from that account's darwin switch, and this one must never run
       # its own, which would replace them. rebuild.sh picks this on its own when the system
       # belongs to another account (home/bin/mac-system-owner). No sudo: it changes only $HOME.
-      homeConfigurations.${user} = home-manager.lib.homeManagerConfiguration {
-        pkgs = import nixpkgs {
-          inherit system;
-          config.allowUnfree = true;
-        };
-        extraSpecialArgs = {
-          inherit user localConfig hostName;
-          systemOwner = false;
-        };
-        modules = [ ./home.nix ];
-      };
+      homeConfigurations.${user} = mkHome { };
 
       formatter.${system} = pkgs.nixfmt;
 
@@ -162,6 +171,9 @@
               # The bar parses and passes its tests with the Lua it runs (SbarLua's, 5.5).
               shellcheck -x home/.config/sketchybar/test/*.sh
               LUA=${pkgs.lua5_5}/bin/lua sh home/.config/sketchybar/test/run.sh
+              # Hammerspoon's init.lua passes its stub tests with the Lua it runs (5.4).
+              shellcheck home/.hammerspoon/test/run.sh
+              LUA=${pkgs.lua5_4}/bin/lua sh home/.hammerspoon/test/run.sh
               jq empty palette.json
               python3 palette.py --check
               # sshd's phone-keys command (configuration.nix, phoneKeys) against forged lines and hostile files.
@@ -356,6 +368,32 @@
             ) == [ "backup.targets: two targets this Mac serves have the same name (in any case)" ]
           ) "two served targets whose names differ only in case are refused";
           pkgs.runCommand "backup-serve" { } "touch $out";
+
+        # herdr's login agent and SSH guard (home.nix, herdrLoginSession): on by default for the
+        # account that manages the Mac's system only, since another account may be reached only
+        # over SSH, where they would refuse every herdr client; `herdrLoginSession` decides it
+        # either way.
+        herdr-login-session =
+          let
+            settings = value: localConfig // { herdrLoginSession = value; };
+            systemAccount =
+              value:
+              (mkMac {
+                inherit user system;
+                settings = settings value;
+              }).config.home-manager.users.${user};
+            otherAccount = value: (mkHome { settings = settings value; }).config;
+            agent = home: home.launchd.agents ? herdr-server;
+            guard = home: lib.hasInfix "herdr-server ensure" home.programs.zsh.envExtra;
+            on = home: agent home && guard home;
+            off = home: !(agent home) && !(guard home);
+          in
+          assert lib.assertMsg (on (systemAccount null)) "the system's account gets them by default";
+          assert lib.assertMsg (off (otherAccount null)) "another account gets neither by default";
+          assert lib.assertMsg (
+            off (systemAccount false) && on (otherAccount true)
+          ) "herdrLoginSession overrides the default";
+          pkgs.runCommand "herdr-login-session" { } "touch $out";
       };
     };
 }

@@ -1,0 +1,437 @@
+#!/bin/zsh
+# First aid for this Mac: the known fixes for a camera, Bluetooth, the bar, sound and the shared
+# browsers, in one place, for when there is no time to debug (on a call, by voice, or from the
+# phone over herdr). Plain output and no questions.
+#
+#   mac-fix list                    the fixes
+#   mac-fix camera                  restarts the camera daemons
+#   mac-fix bluetooth               turns Bluetooth off and on again
+#   mac-fix bluetooth pair <name>   connects a device by its name (any part of it, in any case);
+#                                   one that is paired but won't connect, or isn't paired, is
+#                                   looked for nearby and paired fresh
+#   mac-fix bar                     restarts SketchyBar, then checks on Noah's Mac and Hammerspoon
+#   mac-fix audio                   restarts coreaudiod, the sound daemon
+#   mac-fix browser                 agent-browser-doctor --fix: 1Password in the shared browsers
+#
+#   --dry-run   shows every command it would run and runs none. It still reads what is running
+#               (pgrep, launchctl print), so the commands it shows are the ones it would run now.
+#   --sudo      runs the steps that need root through sudo, which asks for the password. Without
+#               it they are printed, ready to paste: mac-fix never calls sudo on its own.
+#
+# Every action is one line in ~/Library/Logs/mac-fix.log (MAC_FIX_LOG): the time, the fix, the
+# command and how it went. Tools come from PATH, so the tests can stand in for each one.
+# Exit status: 0 done (or a root step printed, or the bar left to the restart already under
+# way), 1 a step failed or a tool is missing, 2 not a fix.
+emulate -L zsh
+setopt no_unset pipe_fail
+zmodload zsh/datetime zsh/zselect
+zmodload -F zsh/files b:zf_mkdir
+
+readonly log=${MAC_FIX_LOG:-$HOME/Library/Logs/mac-fix.log}
+readonly domain=gui/$UID
+integer dry=0 sudo=0
+args=()
+for arg in "$@"; do
+  case $arg in
+    --dry-run) dry=1 ;;
+    --sudo) sudo=1 ;;
+    -h|--help) args+=(list) ;;
+    *) args+=($arg) ;;
+  esac
+done
+readonly fix=${args[1]:-list}
+
+listing() {
+  print -r -- "mac-fix camera                  restart the camera daemons (needs your password)
+mac-fix bluetooth               turn Bluetooth off and on again
+mac-fix bluetooth pair <name>   connect a mouse, keyboard or headphones by name
+mac-fix bar                     bring the bar back: SketchyBar, Noah's Mac and Hammerspoon
+mac-fix audio                   restart the sound daemon (needs your password)
+mac-fix browser                 repair 1Password in the shared browsers
+--dry-run shows each command without running it; --sudo runs the steps that need your password."
+}
+
+# One line in the log, stamped like once's. A log that can't be written doesn't stop a fix.
+note() {
+  (( dry )) && return
+  local stamp
+  strftime -s stamp '%Y-%m-%dT%H:%M:%S%z' $EPOCHSECONDS
+  { zf_mkdir -p ${log:h} && print -r -- "${stamp[1,-3]}:${stamp[-2,-1]} $fix: $*" >>$log; } 2>/dev/null ||
+    print -u2 -r -- "mac-fix: couldn't write to $log"
+}
+
+shown() { REPLY=${(j: :)${(q-)@}}; }
+
+# A command with a time limit in seconds (perl's alarm, as vpn does), for the ones that can hang:
+# launchctl while launchd throttles a job, Bluetooth, Hammerspoon's command line.
+timed() {
+  local limit=$1
+  shift
+  if [[ -x /usr/bin/perl ]]; then
+    /usr/bin/perl -e 'alarm shift; exec { $ARGV[0] } @ARGV or exit 127' $limit "$@"
+  else
+    "$@"
+  fi
+}
+
+# act [-q] <seconds> <command...>: runs a command that changes something (0 seconds: no limit; -q
+# drops what it prints) and logs it with its outcome; a dry run only shows it. Returns its status.
+act() {
+  local quiet=0 limit st
+  [[ $1 == -q ]] && { quiet=1; shift; }
+  limit=$1
+  shift
+  shown "$@"
+  if (( dry )); then
+    print -r -- "would run: $REPLY"
+    return 0
+  fi
+  print -r -- "running: $REPLY"
+  if (( quiet )); then timed $limit "$@" >/dev/null
+  elif (( limit )); then timed $limit "$@"
+  else "$@"
+  fi
+  st=$?
+  if (( st == 0 )); then note "$REPLY: ok"
+  elif (( st == 142 )); then note "$REPLY: no answer in $limit s"
+  else note "$REPLY: failed (exit $st)"
+  fi
+  return $st
+}
+
+# A step that needs root: run through sudo with --sudo, otherwise printed for Noah to run.
+root() {
+  if (( sudo )); then
+    act 0 sudo "$@"
+    return
+  fi
+  shown sudo "$@"
+  print -r -- "This needs your password, so I didn't run it: $REPLY"
+  print -r -- "Paste that, or run: mac-fix $fix --sudo"
+  note "printed for you to run: $REPLY"
+}
+
+pause() {
+  (( dry )) && return
+  local -i hundredths=$(( ${MAC_FIX_PAUSE:-$1} * 100 ))
+  (( hundredths > 0 )) && zselect -t $hundredths
+  return 0
+}
+
+need() {
+  (( $+commands[$1] )) && return
+  print -r -- "$1 isn't installed. ${2:-}"
+  note "$1 isn't installed"
+  return 1
+}
+
+# The camera daemons, all started by launchd when an app asks for a camera, so stopping them is
+# the restart. On macOS 27: VDCAssistant (the classic camera assistant), UVCAssistant (a USB
+# camera, a system extension), cameracaptured (capture sessions), and AppleCameraAssistant (a
+# MacBook's built-in camera). They run as _cmiodalassistants, so stopping them needs root.
+camera() {
+  root killall VDCAssistant AppleCameraAssistant UVCAssistant cameracaptured || return 1
+  print -r -- "Then turn the camera off and on in the call, or pick it again in the app's settings."
+}
+
+# coreaudiod runs as _coreaudiod and launchd starts it again at once. launchctl kickstart can't
+# restart it while System Integrity Protection is on, so killall is the way, as root.
+audio() {
+  root killall coreaudiod || return 1
+  print -r -- "Sound comes back within a few seconds. An app that was playing may need its output picked again."
+}
+
+# blueutil (home.nix) turns the power off and on as Noah, with no root. With --sudo the Bluetooth
+# daemon is restarted too (launchd starts it again), the step that helps when the power cycle doesn't.
+bluetooth() {
+  case ${args[2]:-} in
+    pair) pair; return ;;
+    '') ;;
+    *) print -u2 -r -- "usage: mac-fix bluetooth [pair <name>]"; return 2 ;;
+  esac
+  if ! need blueutil "It comes with the dotfiles (home.nix); ~/.dotfiles/rebuild.sh installs it."; then
+    # The daemon's restart works without it. Without --sudo nothing ran, so the fix fails.
+    root killall bluetoothd || return 1
+    (( sudo ))
+    return
+  fi
+  if (( sudo )); then
+    root killall bluetoothd || return 1
+    pause 3
+  else
+    act 10 blueutil --power 0 || return 1
+    pause 2
+  fi
+  power_on || return 1
+  (( dry )) && return
+  print -r -- "Bluetooth is on. Devices reconnect within a few seconds."
+  (( sudo )) && return
+  print -r -- "If one doesn't: mac-fix bluetooth pair <name>. If none do, restart the Bluetooth daemon: mac-fix bluetooth --sudo"
+}
+
+# Turns Bluetooth on, asking up to three times, until blueutil reads it as on. A dry run asks
+# Bluetooth nothing.
+power_on() {
+  integer try
+  if (( dry )); then
+    print -r -- "would run, while Bluetooth reads as off: blueutil --power 1"
+    return 0
+  fi
+  for try in {1..3}; do
+    [[ $(timed 10 blueutil --power 2>/dev/null) == 1 ]] && return 0
+    act 10 blueutil --power 1
+    pause 2
+  done
+  [[ $(timed 10 blueutil --power 2>/dev/null) == 1 ]] && return 0
+  print -r -- "Bluetooth didn't come back on. Turn it on in Control Center, or restart its daemon: mac-fix bluetooth --sudo"
+  note "Bluetooth didn't come back on"
+  return 1
+}
+
+# The rows of a blueutil JSON list whose name matches $want, as "address<tab>connected<tab>name"
+# in $found: the exact name (in any case) when there is one, otherwise every name containing it.
+match() {
+  local rows row name
+  local -a exact part
+  rows=$(print -r -- $1 | jq -r '.[] | [.address, (.connected // false | tostring), (.name // "")] | @tsv') ||
+    return 1
+  for row in ${(f)rows}; do
+    name=${${row#*$'\t'}#*$'\t'}
+    [[ -n $name ]] || continue
+    [[ ${(L)name} == ${(L)want} ]] && exact+=($row)
+    [[ ${(L)name} == *${(L)want}* ]] && part+=($row)
+  done
+  found=(${exact:-$part})
+}
+
+# Says which devices matched more than once, so Noah can name one.
+ambiguous() {
+  local row
+  print -r -- "More than one $1 device matches \"$want\":"
+  for row in $found; print -r -- "  ${${row#*$'\t'}#*$'\t'}"
+  print -r -- "Run it again with more of the name."
+  note "\"$want\" matches more than one $1 device"
+}
+
+connected() { # address: whether it connects within 5 seconds
+  integer try
+  for try in {1..5}; do
+    [[ $(timed 5 blueutil --is-connected $1 2>/dev/null) == 1 ]] && return 0
+    pause 1
+  done
+  return 1
+}
+
+pair() {
+  # The rest of the words are the name, so "mac-fix bluetooth pair magic mouse" works by voice.
+  local want=${(j: :)args[3,-1]} address= name= paired= near
+  local -a found
+  if [[ -z $want ]]; then
+    print -u2 -r -- "usage: mac-fix bluetooth pair <name>"
+    return 2
+  fi
+  need blueutil "It comes with the dotfiles (home.nix); ~/.dotfiles/rebuild.sh installs it." || return 1
+  need jq || return 1
+  power_on || return 1
+  if (( dry )); then
+    print -r -- "would look for \"$want\" in: blueutil --paired --format json"
+    print -r -- "would run: blueutil --connect <its address>, if it is paired"
+    print -r -- "would look for it nearby when it isn't paired or won't connect: blueutil --inquiry 10 --format json"
+    print -r -- "would run: blueutil --unpair <address> (only if it was paired), blueutil --pair <address>, blueutil --connect <address>"
+    return 0
+  fi
+  paired=$(timed 15 blueutil --paired --format json) || { print -r -- "blueutil couldn't list the paired devices."; return 1; }
+  match $paired || { print -r -- "blueutil's list of paired devices didn't read."; return 1; }
+  if (( $#found > 1 )); then ambiguous paired; return 1; fi
+  if (( $#found == 1 )); then
+    address=${found[1]%%$'\t'*} name=${${found[1]#*$'\t'}#*$'\t'}
+    if [[ ${${found[1]#*$'\t'}%%$'\t'*} == true ]]; then
+      print -r -- "$name is already connected."
+      note "$name was already connected"
+      return 0
+    fi
+    if act 15 blueutil --connect $address && connected $address; then
+      print -r -- "$name is connected."
+      return 0
+    fi
+    print -r -- "$name is paired but won't connect, so I'll pair it again."
+  fi
+  print -r -- "Looking for \"$want\" nearby for 10 seconds. Turn it off and on now so it can be found."
+  near=$(timed 40 blueutil --inquiry 10 --format json) || { print -r -- "blueutil couldn't look for devices nearby."; return 1; }
+  if [[ -n $address ]]; then
+    # The paired device's address, whatever name it gives while it is being found.
+    [[ $near == *\"$address\"* ]] || found=()
+  else
+    match $near || { print -r -- "blueutil's list of devices nearby didn't read."; return 1; }
+    if (( $#found > 1 )); then ambiguous nearby; return 1; fi
+    (( $#found )) && address=${found[1]%%$'\t'*} name=${${found[1]#*$'\t'}#*$'\t'}
+  fi
+  if (( ! $#found )); then
+    print -r -- "I couldn't find \"$want\" nearby. Turn it off and on (or hold its pairing button), keep it close, and run this again."
+    note "\"$want\" wasn't found nearby"
+    return 1
+  fi
+  if [[ $paired == *\"$address\"* ]]; then
+    act 15 blueutil --unpair $address || return 1
+  fi
+  act 60 blueutil --pair $address || return 1
+  if act 15 blueutil --connect $address && connected $address; then
+    print -r -- "$name is paired and connected."
+    return 0
+  fi
+  print -r -- "$name is paired but didn't connect. Turn it off and on; it should connect by itself."
+  return 1
+}
+
+# The bar has two supervisors of its own (README, the bar paragraph). Noah's Mac's guard
+# (apps/noahs-mac/Sources/BarGuard.swift) restarts SketchyBar when it stops answering, the same way
+# this does: launchctl kickstart -k on its job, which it exposes no other way. Hammerspoon's
+# watchdog (home/.hammerspoon/init.lua) reloads it when its band is gone. So the three never fight:
+# when either brought the bar back less than a minute ago (each keeps the times in a file, the
+# guard's in Swift dates), this leaves that restart to finish instead of starting another, as each
+# of them does for the other. After this restart the bar answers within seconds, so the guard's
+# misses clear and the watchdog finds its band; if it doesn't, the guard's own limited retries are
+# the next step.
+readonly bar_job=org.nix-community.home.sketchybar
+readonly guard_file="$HOME/Library/Application Support/Noah's Mac/bar-guard.json"
+readonly watchdog_file=$HOME/.local/state/bar-watchdog.json
+readonly swift_epoch=978307200 # Swift dates count from 2001
+
+state() { # label: its launchd state ("running", "not running"), or nothing when it isn't loaded
+  local out line
+  out=$(launchctl print $domain/$1 2>/dev/null) || return 1
+  for line in ${(f)out}; [[ $line == $'\tstate = '* ]] && { REPLY=${line#*= }; return 0; }
+  REPLY=
+}
+
+# Whether the guard or the watchdog restarted the bar in the last minute: who, in $by, and how
+# many seconds ago, in $ago. A time from the future holds nothing off, as in both of them.
+recent() {
+  (( $+commands[jq] )) || return 1
+  ago=60
+  latest "Noah's Mac" $guard_file .restarts $swift_epoch
+  latest Hammerspoon $watchdog_file .reloads 0
+  (( ago < 60 ))
+}
+latest() { # who, file, the list in it, its epoch: the newest time when it is newer than $ago
+  local t
+  t=$(jq -r "$3 | max // empty | . + $4 | floor" $2 2>/dev/null)
+  [[ $t == <-> ]] && (( EPOCHSECONDS - t >= 0 && EPOCHSECONDS - t < ago )) || return 0
+  ago=$(( EPOCHSECONDS - t )) by=$1
+}
+
+# Whether the bar is up: it answers with its band (made last, so its whole config loaded), from
+# the GUI session. A shell in launchd's Background session (ssh, a herdr server started from ssh)
+# can't reach SketchyBar, so there launchd's word that it runs is all there is.
+bar_up() {
+  if (( aqua )); then timed 3 sketchybar --query edge.band >/dev/null 2>&1
+  else state $bar_job && [[ $REPLY == running ]]
+  fi
+}
+
+bar() {
+  local plist=$HOME/Library/LaunchAgents/$bar_job.plist by session
+  integer ago aqua try up
+  session=$(launchctl managername 2>/dev/null)
+  [[ $session == Aqua ]] && aqua=1
+  if recent; then
+    print -r -- "$by restarted the bar $ago seconds ago. Give it a minute; if it's still gone, run mac-fix bar again."
+    note "held off: $by restarted SketchyBar $ago s ago"
+    return 0
+  fi
+  if state $bar_job; then
+    act 20 launchctl kickstart -k $domain/$bar_job || return 1
+  elif [[ -f $plist ]]; then
+    # Not loaded (booted out, or a launchd that gave up on it): load it again, which starts it.
+    if [[ $(launchctl print-disabled $domain 2>/dev/null) == *\"$bar_job\"\ =\>\ disabled* ]]; then
+      act 10 launchctl enable $domain/$bar_job || return 1
+    fi
+    act 20 launchctl bootstrap $domain $plist || return 1
+  else
+    print -r -- "SketchyBar has no launch agent here ($plist). It comes with a Lilac Moon account's rebuild (programs.sketchybar in home.nix)."
+    note "no launch agent for SketchyBar"
+    return 1
+  fi
+  if (( dry )); then
+    print -r -- "would wait up to 10 seconds for the bar to come back"
+  else
+    for try in {1..20}; do
+      bar_up && { up=1; break; }
+      pause 0.5
+    done
+    if (( ! up )); then
+      print -r -- "SketchyBar didn't come back within 10 seconds. Its errors are in ~/Library/Logs/sketchybar/sketchybar.err.log."
+      note "SketchyBar didn't come back within 10 s"
+      return 1
+    fi
+    if (( aqua )); then print -r -- "The bar is back."
+    else print -r -- "SketchyBar is running again. (This shell is in launchd's ${session:-unknown} session, so I can't ask the bar itself.)"
+    fi
+    note "SketchyBar is back"
+  fi
+  # Noah's Mac: the guard, and the moon while the bar is gone. kickstart without -k starts it
+  # only when it isn't running.
+  if state org.nix-community.home.noahs-mac && [[ $REPLY != running ]]; then
+    act 20 launchctl kickstart $domain/org.nix-community.home.noahs-mac
+  fi
+  hammerspoon $aqua "$session"
+}
+
+# Hammerspoon keeps windows below the band and tells the bar what it can't see itself (privacy,
+# Focus, Time Machine). Started when it isn't running; asked to send the bar everything again
+# when it is, and restarted when it doesn't answer, as it would when hung.
+hammerspoon() {
+  local aqua=$1 session=$2
+  if ! pgrep -xq -U $UID Hammerspoon; then
+    if (( aqua )); then
+      act 10 open -g -j -a Hammerspoon
+    elif state org.nix-community.home.login-hammerspoon; then
+      # The login job opens it from the GUI session (after its 15 second wait), where open works.
+      act 20 launchctl kickstart $domain/org.nix-community.home.login-hammerspoon &&
+        print -r -- "Hammerspoon starts in about 15 seconds."
+    else
+      print -r -- "Hammerspoon isn't running, and I can't open it from this shell. Open it on the Mac."
+      note "Hammerspoon isn't running; left for you to open"
+    fi
+    return
+  fi
+  if (( ! aqua )); then
+    print -r -- "Hammerspoon is running. This shell is in launchd's ${session:-unknown} session and can't reach it, so I left it alone."
+    return 0
+  fi
+  if (( ! $+commands[hs] )); then
+    print -r -- "Hammerspoon is running. (Its hs command isn't on PATH, so I can't ask it more.)"
+    return 0
+  fi
+  if act -q 10 hs -q -t 5 -c 'BarPrivacy.push(true)'; then
+    (( dry )) || print -r -- "Hammerspoon answered and sent the bar its state."
+    return 0
+  fi
+  print -r -- "Hammerspoon didn't answer, so I'm restarting it."
+  act 5 pkill -x -U $UID Hammerspoon
+  integer try
+  for try in {1..10}; do
+    pgrep -xq -U $UID Hammerspoon || break
+    pause 0.5
+  done
+  if pgrep -xq -U $UID Hammerspoon; then act 5 pkill -9 -x -U $UID Hammerspoon; fi
+  act 10 open -g -j -a Hammerspoon
+}
+
+browser() {
+  need agent-browser-doctor "It is in ~/.dotfiles/home/bin, which every shell here has on PATH." || return 1
+  act 0 agent-browser-doctor --fix
+}
+
+case $fix in
+  list) listing; exit 0 ;;
+  camera|audio|bar|browser) (( $#args == 1 )) || { print -u2 -r -- "usage: mac-fix $fix [--dry-run] [--sudo]"; exit 2; } ;;
+  bluetooth) ;;
+  *)
+    print -u2 -r -- "mac-fix: there is no fix called \"$fix\". These are the fixes:"
+    listing >&2
+    exit 2
+    ;;
+esac
+(( dry )) && print -r -- "Dry run: I'll show each command and run none."
+$fix

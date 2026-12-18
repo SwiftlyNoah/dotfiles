@@ -1,17 +1,19 @@
 #!/bin/zsh
-# Checks mac-check's Automatic updates and Notifications lines against stubbed SoftwareUpdate
-# preferences and terminal-notifier answers, and the result it leaves in job health.
+# Checks mac-check's Automatic updates, Notifications and herdr server lines against stubbed
+# SoftwareUpdate preferences, terminal-notifier answers and audit sessions, and the result it
+# leaves in job health.
 # Run: zsh home/bin/mac-check.test.zsh
 # Every tool mac-check calls is a function here, which zsh runs before anything on PATH, so
 # no real check runs and a broken stub fails instead of reaching the real tool. Job health
-# goes to a temp folder.
+# goes to a temp folder, and the herdr server lines get a temp HOME, with or without the
+# herdr-server login agent.
 emulate -L zsh
 mac_check=${0:A:h}/mac-check
 export JOB_HEALTH_DIR=$(mktemp -d)
 trap 'rm -rf $JOB_HEALTH_DIR' EXIT
 integer fails=0
-tools=(defaults fdesetup pmset sysadminctl tmutil df git profiles scutil terminal-notifier
-  /usr/libexec/ApplicationFirewall/socketfilterfw)
+tools=(defaults fdesetup pmset sysadminctl tmutil df git profiles scutil terminal-notifier herdr lsof ps python3
+  launchctl /usr/libexec/ApplicationFirewall/socketfilterfw)
 
 same() { # want, got
   [[ $2 == $1 ]] && print "ok    $1" || { print "FAIL  want: $1\n      got:  $2"; fails+=1; }
@@ -88,10 +90,41 @@ notifications "FAIL  Notifications: terminal-notifier shows nothing on screen (a
 # An older terminal-notifier has no -diagnose: nothing to read, so it fails.
 notifications "FAIL  Notifications: off for terminal-notifier (authorization unknown), so no failure alerts anyone (turn on Allow notifications in $settings)"
 
+agent_home=$JOB_HEALTH_DIR/agent-home no_agent_home=$JOB_HEALTH_DIR/no-agent-home
+mkdir -p $agent_home/Library/LaunchAgents $no_agent_home/Library/LaunchAgents
+touch $agent_home/Library/LaunchAgents/org.nix-community.home.herdr-server.plist
+
+herdr_line() { # expected herdr server line ("" for none), the audit sessions of the server and
+  # the login, then the HOME to run in (one with the login agent)
+  local want=$1 got
+  got=$(
+    local server_asid=$2 login_asid=$3
+    HOME=${4:-$agent_home}
+    herdr() { [[ $* == "status server --json" ]] && print -r -- '{"running":true,"socket":"/tmp/x.sock"}'; }
+    lsof() { [[ $* == "-t -a -c herdr -- /tmp/x.sock" ]] && print 4242; }
+    launchctl() {
+      [[ $1 == print && $2 == gui/<-> ]] || return 113
+      print -l -- "$2 = {" "	security context = {" "		asid = $login_asid"
+    }
+    python3() { [[ $1 == -I && $2 == -c && $4 == 4242 ]] && print $server_asid; }
+    run_mac_check
+  )
+  got=${(M)${(f)got}:#(PASS|FAIL)  herdr server:*}
+  same "${want:-no herdr server line}" "${got:-no herdr server line}"
+}
+
+herdr_line "PASS  herdr server: pid 4242, in the login session, started from a terminal there" 100021 100021
+# An account without the login agent (herdrLoginSession off, one reached only over SSH) runs its
+# server outside the login session by design, so there is nothing to check.
+herdr_line "" 100148 100021 $no_agent_home
+# The server the MacBook's herdr started over SSH on 2026-12-08.
+herdr_line "FAIL  herdr server: pid 4242 runs outside the login session (started over SSH or by a background job), so its panes can't use the login keychain, gh or Touch ID. Fix: herdr server stop (it ends every pane; herdr brings the layout back), then herdr in a new WezTerm window" \
+  100148 100021
+
 # Job health, from the last run above, where the stubs make most checks fail.
 health=$JOB_HEALTH_DIR/mac-check.json
 jq -e '.label == "mac-check" and .ok == false and .every_minutes == 1440
-  and (.summary | test("^[0-9]+/10 pass, FAIL: .*Notifications$"))
+  and (.summary | test("^[0-9]+/11 pass, FAIL: .*herdr server, Notifications$"))
   and (.log | endswith("/Library/Logs/mac-check.log"))' $health >/dev/null &&
   print "ok    job health names the failing checks" ||
   { print "FAIL  job health names the failing checks\n      got:  $(<$health)"; fails+=1; }
