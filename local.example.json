@@ -31,6 +31,7 @@
   "airPlayReceivers": [],
   "menuBarApp": true,
   "studioSensors": null,
+  "studioWatch": null,
   "poolStatusItem": true,
   "herdrLoginSession": null,
   "fanControl": false,

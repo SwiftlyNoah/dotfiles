@@ -369,6 +369,39 @@
           ) "two served targets whose names differ only in case are refused";
           pkgs.runCommand "backup-serve" { } "touch $out";
 
+        # studio-watch's job (home.nix): only on the Mac `studioWatch.host` names (a made-up one here),
+        # at minutes 0, 5, ... 55 as 12 calendar entries, while every other calendar job keeps its one.
+        studio-watch =
+          let
+            agents =
+              host:
+              (mkMac {
+                inherit user system host;
+                settings = localConfig // {
+                  studioWatch = {
+                    host = "Laptop";
+                    notify = "/Users/test/.local/bin/claude-pool";
+                    tailscale = "/usr/local/bin/tailscale";
+                  };
+                };
+              }).config.home-manager.users.${user}.launchd.agents;
+            laptop = agents "laptop";
+            studio = agents "Studio";
+            calendar = agent: agent.config.StartCalendarInterval or null;
+            others = lib.filterAttrs (name: agent: name != "studio-watch" && calendar agent != null) laptop;
+          in
+          assert lib.assertMsg (
+            laptop ? "studio-watch" && !(studio ? "studio-watch")
+          ) "only studioWatch.host gets studio-watch";
+          assert lib.assertMsg (
+            map (entry: entry.Minute) (calendar laptop."studio-watch") == lib.genList (step: step * 5) 12
+          ) "studio-watch runs at minutes 0, 5, ... 55";
+          assert lib.assertMsg (
+            others != { }
+            && builtins.all (agent: builtins.length (calendar agent) == 1) (builtins.attrValues others)
+          ) "every other calendar job keeps one entry";
+          pkgs.runCommand "studio-watch" { } "touch $out";
+
         # herdr's login agent and SSH guard (home.nix, herdrLoginSession): on by default for the
         # account that manages the Mac's system only, since another account may be reached only
         # over SSH, where they would refuse every herdr client; `herdrLoginSession` decides it

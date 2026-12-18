@@ -125,6 +125,8 @@ let
   backup = localConfig.backup or null;
   isThisMac =
     name: hostName != null && builtins.isString name && lib.toLower name == lib.toLower hostName;
+  # Whether this Mac watches the Studio (home/bin/studio-watch): `studioWatch.host` names it.
+  studioWatchHere = isThisMac ((localConfig.studioWatch or null).host or null);
   backupHere =
     backup != null
     && (
@@ -533,7 +535,7 @@ in
               ProcessType = "Interactive";
             }
           else
-            { StartCalendarInterval = [ job.at ]; }
+            { StartCalendarInterval = lib.toList job.at; }
         )
         // lib.optionalAttrs (job ? watch) { WatchPaths = [ job.watch ]; }
         // {
@@ -628,6 +630,16 @@ in
               Hour = 3;
               Minute = 0;
             };
+          };
+        }
+        # Every 5 minutes, on the Mac `studioWatch.host` names (the MacBook): whether the Mac Studio
+        # is gone, above all waiting at the FileVault screen after a restart, pushed to my phone
+        # through claude-pool's local notices. A calendar job, so the runs a sleep missed come as
+        # one at wake (StartInterval would drop them).
+        // lib.optionalAttrs studioWatchHere {
+          studio-watch = {
+            args = [ "check" ];
+            at = map (step: { Minute = step * 5; }) (lib.range 0 11);
           };
         }
         # With `backup` in your own settings, on the Mac it names as `host` (backupHere):
