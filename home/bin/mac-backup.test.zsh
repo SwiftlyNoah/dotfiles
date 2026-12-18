@@ -35,6 +35,9 @@ export MAC_BACKUP_SECURITY="$root/key chain/security" STUB_KEYCHAIN=$root/keycha
 # A made-up /Volumes, and a stand-in tmutil whose one Time Machine destination is in it.
 export MAC_BACKUP_VOLUMES=$root/Volumes MAC_BACKUP_TMUTIL=$root/tmutil
 export RESTIC_CACHE_DIR=$root/cache DOTFILES_LOCAL_CONFIG=$root/config.json
+# A made-up LocalHostName: scutil can fail on a busy Mac, which would make this Mac's name differ
+# between the test and mac-backup.
+export MAC_BACKUP_HOST=Test-Mac
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset RESTIC_REPOSITORY RESTIC_PASSWORD RESTIC_PASSWORD_FILE RESTIC_PASSWORD_COMMAND RESTIC_HOST
 mkdir -p $HOME $MAC_BACKUP_TMP $STUB_KEYCHAIN ${MAC_BACKUP_SECURITY:h}
@@ -464,7 +467,7 @@ if [[ -e $STUB_SERVE/cut && $* == *" serve restic "* ]] && ! mkdir $STUB_SERVE/c
 fi
 exec /bin/sh -c ${${line#*command=\"}%%\"*}' >$MAC_BACKUP_SSH
 chmod +x $MAC_BACKUP_SSH
-this_host=$(scutil --get LocalHostName 2>/dev/null) || this_host=${HOST%%.*}
+this_host=$MAC_BACKUP_HOST
 offsite() { # [serve JSON], [more of the target's keys]
   print -r -- "{\"backup\": {\"host\": \"$this_host\", \"targets\": [{\"name\": \"offsite\", \"ssh\": \"serving-mac\"${1:+, \"serve\": $1}${2:-, \"staleAfterDays\": 3}}],
     \"sources\": [{\"path\": \"~/me\"}], \"bundles\": []}}" >$DOTFILES_LOCAL_CONFIG
