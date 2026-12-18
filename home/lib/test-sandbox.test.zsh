@@ -11,6 +11,8 @@
 emulate -L zsh
 lib=${0:A:h}/test-sandbox.zsh
 source $lib # only defines its functions
+# Asked before anything here sets a variable of its own: $out is the build's output.
+test_sandbox_in_nix_build && in_build=1 || in_build=0
 tmp=$(mktemp -d)
 tmp=${tmp:A}
 trap 'rm -rf $tmp' EXIT
@@ -20,7 +22,7 @@ zsh_bin=${commands[zsh]:-/bin/zsh}
 pass() { print -- "ok    $1"; }
 fail() { print -- "FAIL  $1\n      ${2:-}"; fails+=1; }
 check() { # what, zsh condition
-  if eval $2; then pass $1; else fail $1 "$2\n      status: $st\n      out: $out"; fi
+  if eval $2; then pass $1; else fail $1 "$2\n      status: $st\n      said: $said"; fi
 }
 
 # The minimal profile nix puts every build under on a Mac (sandbox = false), which makes macOS
@@ -40,27 +42,27 @@ test_sandbox \$0
 [[ \${1:-} == canary ]] && test_sandbox_canary
 print -r -- \"went on as \${TEST_SANDBOX_MODE:-nothing}\"" >$tmp/case.test.zsh
 
-run() { # variables for the case's environment, then -- and the case's arguments; sets $st, $out
+run() { # variables for the case's environment, then -- and the case's arguments; sets $st, $said
   local -a vars=(PATH=$PATH TMPDIR=$tmp)
   while [[ $1 != -- ]]; do vars+=($1); shift; done
   shift
-  env -i $vars $wrap $zsh_bin -f $tmp/case.test.zsh "$@" >$tmp/out 2>&1
+  env -i $vars $wrap $zsh_bin -f $tmp/case.test.zsh "$@" >$tmp/said 2>&1
   st=$?
-  out=$(<$tmp/out)
+  said=$(<$tmp/said)
 }
 nix_build=(HOME=/homeless-shelter NIX_BUILD_TOP=$tmp/build out=/nix/store/00000000000000000000000000000000-tests)
 
 run $nix_build --
 check "in a nix build that refuses sandbox-exec: the test goes on as the build user, never skipped" \
-  '(( st == 0 )) && [[ $out == *"note  case.test.zsh runs as this nix build'"'"'s user"* && $out == *"went on as build-user" && $out != *skip* ]]'
+  '(( st == 0 )) && [[ $said == *"note  case.test.zsh runs as this nix build'"'"'s user"* && $said == *"went on as build-user" && $said != *skip* ]]'
 
 run $nix_build IN_NIX_SHELL=impure --
 check "in a nix dev shell that refuses sandbox-exec: fails, exit 71" \
-  '(( st == 71 )) && [[ $out == *"FAIL  case.test.zsh (exit 71"* && $out != *"went on"* ]]'
+  '(( st == 71 )) && [[ $said == *"FAIL  case.test.zsh (exit 71"* && $said != *"went on"* ]]'
 
 run HOME=$tmp/home --
 check "anywhere else that refuses sandbox-exec: fails, exit 71" \
-  '(( st == 71 )) && [[ $out != *"went on"* ]]'
+  '(( st == 71 )) && [[ $said != *"went on"* ]]'
 
 run ${nix_build:#out=*} out=$tmp/out-not-in-the-store --
 check "an output outside the nix store is no nix build: fails, exit 71" '(( st == 71 ))'
@@ -68,12 +70,12 @@ check "an output outside the nix store is no nix build: fails, exit 71" '(( st =
 # The canary, not the variables, lets a test go on: as a person (the user at the screen, or one
 # who owns a home folder), the same variables get nothing past it.
 run $nix_build -- canary
-if test_sandbox_in_nix_build; then
+if (( in_build )); then
   check "the real nix build user passes the canary and the test goes on" \
-    '(( st == 0 )) && [[ $out == *"ok    a nix build user: "* && $out == *"went on as build-user" ]]'
+    '(( st == 0 )) && [[ $said == *"ok    a nix build user: "* && $said == *"went on as build-user" ]]'
 else
   check "a person who sets a nix build's variables by hand is stopped by the canary" \
-    '(( st == 1 )) && [[ $out == *"FAIL  not a nix build user that can reach no one: "* && $out != *"went on"* ]]'
+    '(( st == 1 )) && [[ $said == *"FAIL  not a nix build user that can reach no one: "* && $said != *"went on"* ]]'
 fi
 
 (( fails == 0 ))

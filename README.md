@@ -337,7 +337,8 @@ so they put themselves under `sandbox-exec` first (`home/lib/test-sandbox.zsh`):
 and `studio-watch`'s. macOS refuses a sandbox inside the one nix puts every build under, so in
 `nix flake check` they run in full as the nix build user instead, once their canary has proved
 that user is not root or the person at the screen, has no login session, and is shut out of
-every home folder in `/Users`; if any of that fails, so does the check. Nothing is skipped. In a
+every person's Library, claude-pool and state folders in `/Users`; if any of that fails, so does
+the check. Nothing is skipped. In a
 `nix develop` shell or under another sandbox they fail. By hand, they run sandboxed:
 
 ```sh

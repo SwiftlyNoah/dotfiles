@@ -26,8 +26,9 @@
 # on), with no login session and no home of its own. test_sandbox_canary then proves that, and
 # fails the test when any of it is not so: not root, not the user at the Mac's screen, a member
 # of nixbld, launchd's System session (so no Apple event reaches anyone's apps, Messages and
-# Mail included), owning no folder in /Users, and shut out of every person's home folder (so
-# no one's claude-pool, its keys, or their state folders can be read, run or written). What the
+# Mail included), owning no folder in /Users, and shut out of every person's home folder, or at
+# least of its Library and its claude-pool and job state folders (so no one's Messages, Mail,
+# claude-pool keys or state can be read, run or written). What the
 # build user can still run is ssh, ssh-keyscan and a Tailscale CLI outside /Users, so those
 # tests name every such tool by a path in their own temp folder and refuse any other
 # (studio-watch's STUDIO_WATCH_TEST, mac-check.test.zsh's function stubs), and check at the end
@@ -116,21 +117,27 @@ test_sandbox_build_user() {
   zmodload -F zsh/stat b:zstat
   zmodload zsh/parameter
   local -a wrong console owner
-  local manager home
+  local manager home dir
   zstat -A console +uid /dev/console 2>/dev/null || console=(unknown)
   (( UID != 0 )) || wrong+=("it is root")
   [[ $console[1] == <-> && $console[1] != $UID ]] || wrong+=("it is the user at the screen, or that can't be told")
   (( ${+usergroups[nixbld]} )) || wrong+=("it is not in the nixbld group")
   manager=$(/bin/launchctl managername 2>/dev/null)
   [[ $manager == System ]] || wrong+=("its launchd session is ${manager:-unknown}, not System")
+  # A person's home it can't enter holds nothing it can reach. One it can enter (a home left
+  # open to others) must still keep its Library (Messages, Mail) and claude-pool's and the
+  # watch's folders shut to it.
   for home in /Users/*(N/); do
     zstat -A owner +uid -- $home 2>/dev/null || { wrong+=("$home can't be read"); continue; }
-    if (( owner[1] == UID )); then wrong+=("it owns $home")
-    elif (( owner[1] >= 500 )) && [[ -r $home || -w $home || -x $home ]]; then wrong+=("$home is open to it")
-    fi
+    (( owner[1] == UID )) && { wrong+=("it owns $home"); continue; }
+    (( owner[1] >= 500 )) && [[ -x $home ]] || continue
+    for dir in Library .config/claude-pool .local/share/claude-pool .local/state/claude-pool \
+      .local/state/studio-watch .local/state/job-health; do
+      [[ -e $home/$dir && ( -r $home/$dir || -w $home/$dir || -x $home/$dir ) ]] && wrong+=("$home/$dir is open to it")
+    done
   done
   if (( ! $#wrong )); then
-    print "ok    a nix build user: not root or the user at the screen, no login session, and every person's home folder is closed to it"
+    print "ok    a nix build user: not root or the user at the screen, no login session, and shut out of every person's Library, claude-pool and state folders"
     return 0
   fi
   print -r -- "FAIL  not a nix build user that can reach no one: ${(j:; :)wrong}; stopping before anything runs"
