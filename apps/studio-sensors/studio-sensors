@@ -4,8 +4,15 @@
 Runs as the account `studioSensors.user` names in local/config.json (configuration.nix starts it
 at boot as a launchd daemon, logged in or not). Each reading is one compact JSON line:
 
-  power (W), CPU and GPU load (%), memory pressure and swap, temperatures, fans, and who is using
-  the Mac (CPU and memory per account, plus the three busiest processes by name only).
+  power (W), CPU and GPU load (%), memory pressure and swap, temperatures, fans, who is using
+  the Mac (CPU and memory per account, plus the three busiest processes by name only), and the
+  network: each wired or Wi-Fi interface's throughput in and out, which one carries the default
+  route, one ping to the gateway and one to the internet, and what changed since the last reading
+  (an interface up or down, the default route moving, Wi-Fi joining a network) as events.
+
+The network part holds no addresses and no network names: interfaces by device name and hardware
+port, Wi-Fi networks by the first 8 characters of macOS's profile hash (the name itself is
+redacted for anything without Location Services). See `Network` below for its shape.
 
 macmon's per-core arrays are left out: a day is about 6 MB instead of about 26.
 
@@ -14,8 +21,10 @@ Files, in /Users/Shared/studio-sensors (every account can read them; nothing in 
   YYYY-MM-DD.jsonl   one line per reading, local date; files older than KEEP_DAYS are removed
 The running account also gets ~/sensor_logs, a link to that folder.
 
-It reads only: macmon (no sudo needed on Apple silicon) and `ps`. It never stops, starts or
-signals another process.
+It reads only: macmon (no sudo needed on Apple silicon), `ps`, `netstat`, `ifconfig`, `route`,
+`scutil` and `networksetup`, and sends two small probes per reading (`ping` to the internet, a
+one-hop `traceroute` to the gateway). It never stops, starts or signals another process, and
+never changes a network setting.
 """
 
 from __future__ import annotations
@@ -25,6 +34,7 @@ import json
 import os
 import pwd
 import shutil
+import re
 import subprocess
 import sys
 import time
@@ -35,6 +45,9 @@ INTERVAL_MS = 10_000
 KEEP_DAYS = 120  # past the M5 Ultra keep-or-cancel call (about 2027-01-10) with room to spare
 GB = 1024**3
 SERVICE_PREFIXES = ("nb",)  # the portal's own users: nbportal, nbbuild, nbdeploy
+INTERNET = "1.1.1.1"  # the internet probe's target: anycast, near everywhere, answers pings
+BUILT_IN = ("Ethernet", "Wi-Fi")  # the Mac's own ports, listed even while down
+PORTS_EVERY_S = 600  # how often the hardware port list is read again (a USB adapter plugged in)
 
 
 def r(x: float | None, n: int = 1) -> float | None:
@@ -88,7 +101,193 @@ def who_is_using(ncpu: int, people: set[str]) -> tuple[dict, list]:
     return users, top
 
 
-def compact(raw: dict, ncpu: int, people: set[str]) -> dict:
+def run(cmd: list[str], timeout: float = 5) -> str:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except (subprocess.SubprocessError, OSError):
+        return ""
+
+
+class Network:
+    """The network part of each reading, kept light: four quick reads and two probes in parallel.
+
+    "net": {
+      "route": "en10",                    default route's interface, or null when there is none
+      "ifs": {"en10": {"port": "USB 10/100/1G/2.5G/5G LAN", "up": true,
+                       "in_kbps": 812.4, "out_kbps": 96.0}},   kilobits a second since the last
+                                          reading; absent on the first reading or a counter reset
+      "ping_ms": {"gw": 1.2, "inet": 18.5},   round trip; null when no reply came within a second,
+                                          absent when not tried (no default route)
+      "wifi": {"network": "604959cd", "channel": 104},   absent when Wi-Fi is not joined
+      "events": [{"kind": "down", "if": "en1"}, {"kind": "route", "from": "en1", "to": "en10"},
+                 {"kind": "up", "if": "en1"}, {"kind": "wifi", "network": "604959cd" | null}]
+    }                                     events only when something changed since the last reading
+
+    The interfaces are the Mac's wired and Wi-Fi ports (networksetup's hardware ports, without the
+    Thunderbolt ones, which only matter as a bridge): the built-in Ethernet and Wi-Fi always, any
+    other port once it has been up or carried a byte. The gateway is timed by a one-hop probe toward
+    the internet target, since many gateways (Harvard's among them) drop pings to themselves but
+    still say a packet's time ran out.
+    """
+
+    def __init__(self) -> None:
+        self.ports: dict[str, str] = {}
+        self.ports_at = 0.0
+        self.counts: dict[str, tuple[int, int]] = {}
+        self.counted_at: float | None = None
+        self.state: dict | None = None
+        self.seen_up: set[str] = set()
+
+    def read_ports(self) -> None:
+        out = run(["/usr/sbin/networksetup", "-listallhardwareports"])
+        ports, port = {}, None
+        for line in out.splitlines():
+            if line.startswith("Hardware Port: "):
+                port = line[len("Hardware Port: "):].strip()
+            elif line.startswith("Device: ") and port:
+                dev = line[len("Device: "):].strip()
+                if dev.startswith("en") and not port.startswith("Thunderbolt"):
+                    ports[dev] = port
+                port = None
+        if ports:
+            self.ports, self.ports_at = ports, time.monotonic()
+
+    def link_states(self) -> dict[str, bool]:
+        """Each port's link: active or not, from one `ifconfig`."""
+        up, dev = {}, None
+        for line in run(["/sbin/ifconfig"]).splitlines():
+            m = re.match(r"^(\w+): flags=", line)
+            if m:
+                dev = m.group(1)
+            elif dev in self.ports and line.strip().startswith("status: "):
+                up[dev] = line.strip() == "status: active"
+        return {d: up.get(d, False) for d in self.ports}
+
+    def byte_counts(self) -> dict[str, tuple[int, int]]:
+        """Bytes in and out since boot per port, from the link rows of one `netstat -ibn`."""
+        counts = {}
+        for line in run(["/usr/sbin/netstat", "-ibn"]).splitlines():
+            parts = line.split()
+            if len(parts) >= 10 and parts[0] in self.ports and parts[2].startswith("<Link#"):
+                try:
+                    counts[parts[0]] = (int(parts[6]), int(parts[9]))
+                except ValueError:
+                    pass
+        return counts
+
+    @staticmethod
+    def default_route() -> tuple[str | None, str | None]:
+        iface = gw = None
+        for line in run(["/sbin/route", "-n", "get", "default"]).splitlines():
+            k, _, v = line.strip().partition(": ")
+            if k == "interface":
+                iface = v.strip() or None
+            elif k == "gateway":
+                gw = v.strip() or None
+        return iface, gw
+
+    def wifi(self) -> dict | None:
+        dev = next((d for d, p in self.ports.items() if p == "Wi-Fi"), None)
+        if not dev:
+            return None
+        try:
+            out = subprocess.run(
+                ["/usr/sbin/scutil"], input=f"show State:/Network/Interface/{dev}/AirPort\n",
+                capture_output=True, text=True, timeout=5,
+            ).stdout
+        except (subprocess.SubprocessError, OSError):
+            return None
+        keys = {}
+        for line in out.splitlines():
+            k, sep, v = line.strip().partition(" : ")
+            if sep:
+                keys[k] = v.strip()
+        profile = re.sub(r"[^0-9a-f]", "", keys.get("ProfileID", "").lower())[:8]
+        if not profile or "BSSID" not in keys:
+            return None
+        channel = keys.get("CHANNEL", "")
+        return {"network": profile, "channel": int(channel) if channel.isdigit() else None}
+
+    @staticmethod
+    def probes(routed: bool) -> dict:
+        """One ping to the internet and one one-hop probe to the gateway, at once, a second each."""
+        if not routed:
+            return {}
+        try:
+            inet = subprocess.Popen(
+                ["/sbin/ping", "-n", "-c", "1", "-W", "1000", "-t", "2", INTERNET],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            )
+            gw = subprocess.Popen(
+                ["/usr/sbin/traceroute", "-n", "-m", "1", "-q", "1", "-w", "1", INTERNET],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            )
+        except OSError:
+            return {}
+
+        def ms(proc: subprocess.Popen, pattern: str) -> float | None:
+            try:
+                out, _ = proc.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                return None
+            m = re.search(pattern, out or "")
+            return r(float(m.group(1)), 2) if m else None
+
+        return {"gw": ms(gw, r"^\s*1\s+\S+\s+([\d.]+) ms"), "inet": ms(inet, r"time=([\d.]+) ms")}
+
+    def reading(self) -> dict:
+        now = time.monotonic()
+        if not self.ports or now - self.ports_at > PORTS_EVERY_S:
+            self.read_ports()
+        up = self.link_states()
+        counts = self.byte_counts()
+        route, _gw = self.default_route()
+        wifi = self.wifi()
+        ifs = {}
+        dt_s = None if self.counted_at is None else now - self.counted_at
+        for dev, port in sorted(self.ports.items()):
+            if up.get(dev):
+                self.seen_up.add(dev)
+            elif not (port in BUILT_IN or dev in self.seen_up or any(counts.get(dev, ()))):
+                continue  # a port that has never carried anything: virtual adapters, an unused iPhone
+            i: dict = {"port": port, "up": up.get(dev, False)}
+            was, cur = self.counts.get(dev), counts.get(dev)
+            if dt_s and dt_s > 0 and was and cur and cur[0] >= was[0] and cur[1] >= was[1]:
+                i["in_kbps"] = r((cur[0] - was[0]) * 8 / 1000 / dt_s)
+                i["out_kbps"] = r((cur[1] - was[1]) * 8 / 1000 / dt_s)
+            ifs[dev] = i
+        self.counts, self.counted_at = counts, now
+        net: dict = {"route": route, "ifs": ifs}
+        ping = self.probes(route is not None)
+        if ping:
+            net["ping_ms"] = ping
+        if wifi:
+            net["wifi"] = wifi
+        state = {"up": {d: i["up"] for d, i in ifs.items()}, "route": route, "wifi": wifi and wifi["network"]}
+        events = self.changes(self.state, state)
+        if events:
+            net["events"] = events
+        self.state = state
+        return net
+
+    @staticmethod
+    def changes(was: dict | None, now: dict) -> list[dict]:
+        if was is None:
+            return []
+        events: list[dict] = []
+        for dev, up in now["up"].items():
+            if dev in was["up"] and was["up"][dev] != up:
+                events.append({"kind": "up" if up else "down", "if": dev})
+        if was["route"] != now["route"]:
+            events.append({"kind": "route", "from": was["route"], "to": now["route"]})
+        if was["wifi"] != now["wifi"]:
+            events.append({"kind": "wifi", "network": now["wifi"]})
+        return events
+
+
+def compact(raw: dict, ncpu: int, people: set[str], network: Network) -> dict:
     mem = raw.get("memory") or {}
     temp = raw.get("temp") or {}
     users, top = who_is_using(ncpu, people)
@@ -119,6 +318,7 @@ def compact(raw: dict, ncpu: int, people: set[str]) -> dict:
         "fans_rpm": [f.get("rpm") for f in raw.get("fans") or []],
         "users": users,
         "top": top,
+        "net": network.reading(),
     }
 
 
@@ -164,6 +364,7 @@ def main() -> None:
         sys.exit("studio-sensors: macmon is not on PATH")
     ncpu = os.cpu_count() or 1
     people = human_users()
+    network = Network()
     while True:
         proc = subprocess.Popen(
             [macmon, "pipe", "-i", str(INTERVAL_MS)],
@@ -175,7 +376,7 @@ def main() -> None:
                 raw = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            rec = compact(raw, ncpu, people)
+            rec = compact(raw, ncpu, people, network)
             write_latest(rec)
             append_day(rec)
         proc.wait()

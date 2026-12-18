@@ -110,9 +110,13 @@ final class Tester {
     return condition()
   }
 
-  func menu(_ state: RoomState, now: String = "2030-01-15T20:41:10-05:00", page: Bool = true) -> RoomMenu {
-    RoomMenu.build(state, now: at(now), zone: zone, pageAvailable: page)
+  func menu(_ state: RoomState, now: String = "2030-01-15T20:41:10-05:00", page: Bool = true, scenes: [RoomScene]? = nil) -> RoomMenu {
+    RoomMenu.build(state, now: at(now), zone: zone, pageAvailable: page, scenes: scenes)
   }
+
+  /// The export of a room service with the fun scenes: Party, Campfire and Aurora, one scene it
+  /// can't read, and the older fixture's scenes.
+  var funScenes: RoomScenes { RoomScenes.decode(try! Data(contentsOf: tests.appending(path: "scenes-public-fun.json")))! }
 
   /// Every word the menu shows.
   func words(_ menu: RoomMenu) -> [String] {
@@ -188,6 +192,8 @@ final class Tester {
     await feedTests()
     await menuExportTests()
     await guardTests()
+    await switcherTests()
+    await barLookTests()
   }
 
   func menuTests() async {
@@ -236,6 +242,50 @@ final class Tester {
              "submenu scenes have dots and no hotkeys")
     }
 
+    await test("with the fun scenes: Party at the top with ⌃⌥P, the fun family in More scenes after the moods") {
+      let fun = funScenes
+      let m = menu(.live(room("cli/status.json")), scenes: fun.scenes)
+      equal(Array(topTitles(m).prefix(5)), ["i:Automations on · at the desk", "Focus", "Watch", "Party", "More scenes >"])
+      let party = m.entries.compactMap { if case .item(let i) = $0, i.action == .scene("party") { i } else { nil } }.first
+      equal(party?.hotkey?.glyphs, "⌃⌥P")
+      equal(party?.dot, nil)
+      equal(party?.enabled, true)
+      equal(RoomMenu.topScenes(fun.scenes), ["focus", "watch", "party"])
+      guard let more = submenu("More scenes", in: m.entries) else { return expect(false, "no More scenes") }
+      let titles = more.entries.map { entry -> String in
+        if case .item(let item) = entry { item.title } else { "-" }
+      }
+      // The export's own order and names inside each family; Away is Room off's.
+      equal(titles, ["Focus", "Fan only", "-", "Lilac Moon", "-", "Party", "Campfire", "Aurora", "-", "Lights out"])
+      expect(more.entries.allSatisfy { if case .item(let i) = $0 { i.dot != nil && i.hotkey == nil } else { true } },
+             "submenu scenes have dots and no hotkeys")
+      equal(sceneChecks(menu(.live(room("cli/status.json") { o in o["scene"] = ["last": "party"] }), scenes: fun.scenes)),
+            ["Party", "Party"])
+      equal(fun.dots["party"], ["#ea9a97", "#9ccfd8"])
+      equal(fun.dots["campfire"], ["#e5622e"])
+      // A light in a shape the app doesn't know shows no color, and a scene it can't read is left
+      // out without losing the rest.
+      equal(fun.dots["aurora"], ["#3e8fb0"])
+      equal(fun.scenes.count, 7)
+      equal(fun.scenes.first { $0.key == "party" }, RoomScene(key: "party", name: "Party", family: "fun"))
+      equal(Room.sceneName("party"), "Party")
+      equal(Room.sceneName("night-path"), "Night path")
+      equal(Room.sceneName("campfire", among: fun.scenes), "Campfire")
+      equal(Room.sceneName("sunrise-glow"), "Sunrise glow")
+    }
+
+    await test("an older room service: no Party and no ⌃⌥P, and before the export answers, the fixed scenes") {
+      let older = RoomScenes.decode(try! Data(contentsOf: tests.appending(path: "scenes-public.json")))!
+      equal(RoomMenu.topScenes(older.scenes), ["focus", "watch"])
+      equal(RoomMenu.topScenes(nil), ["focus", "watch"])
+      let m = menu(.live(room("cli/status.json")), scenes: older.scenes)
+      expect(!topTitles(m).contains("Party"), "no Party")
+      equal(items(m).filter { $0.hotkey != nil }.map(\.title), ["Focus", "Watch"])
+      // An empty list is no list: the fixed scenes, as before the export answers.
+      equal(Room.listed([]).flatMap { $0 }.map(\.key), Room.listed(nil).flatMap { $0 }.map(\.key))
+      equal(Room.listed(nil).count, 3)
+    }
+
     await test("Room off runs the away scene; the other actions map to their commands") {
       equal(RoomAction.roomOff.command, ["scene", "away"])
       equal(RoomAction.scene("lilac-moon").command, ["scene", "lilac-moon"])
@@ -267,7 +317,7 @@ final class Tester {
       equal(RoomAction.wakeLights(true).command, ["wake", "on"])
     }
 
-    await test("the wake-up time: its time and source, Use sleep schedule, and times for every morning or tomorrow only") {
+    await test("the wake-up time: its time and source, Use sleep schedule, a few times for tomorrow only, and every morning") {
       let auto = room("cli/status.json")
       equal(auto.wakeTime?.at, "08:00")
       equal(auto.wakeTime?.source, "sleep_schedule")
@@ -275,57 +325,67 @@ final class Tester {
       equal(topTitles(m).firstIndex(of: "Wake-up time >"), topTitles(m).firstIndex(of: "Wake-up lights").map { $0 + 1 })
       guard let top = submenu("Wake-up time", in: m.entries) else { return expect(false, "no Wake-up time submenu") }
       equal(top.subtitle, "8:00 am from the sleep schedule")
-      equal(top.entries.map { entry -> String in
-        switch entry {
-        case .item(let item): item.title
-        case .submenu(let title, _, _): "\(title) >"
-        case .separator: "-"
-        case .info(let text): "i:\(text)"
+      func outline(_ entries: [RoomEntry]) -> [String] {
+        entries.map { entry -> String in
+          switch entry {
+          case .item(let item): item.title
+          case .submenu(let title, _, _): "\(title) >"
+          case .separator: "-"
+          case .info(let text): "i:\(text)"
+          }
         }
-      }, ["Use sleep schedule", "-", "Every morning >", "Tomorrow only >"])
+      }
+      // Tomorrow only right there, half an hour either way or an hour later than usual; every
+      // morning one level in; any other minute, either way, through the picker.
+      equal(outline(top.entries), [
+        "Use sleep schedule", "-", "i:Tomorrow only · Wed Jan 16", "7:30 am", "8:30 am", "9:00 am", "-",
+        "Every morning >", "Pick a time",
+      ])
       let useSleep = items(m).first { $0.action == .wakeTime(nil, tomorrow: false) }
       equal(useSleep?.checked, true)
       equal(useSleep?.subtitle, "8:00 am")
-      guard let every = submenu("Every morning", in: m.entries), let once = submenu("Tomorrow only", in: m.entries) else {
-        return expect(false, "no time submenus")
+      let tomorrow = top.entries.compactMap { entry -> RoomEntry.Item? in
+        if case .item(let i) = entry, case .wakeTime(_?, true) = i.action { i } else { nil }
       }
-      let titles = { (entries: [RoomEntry]) in entries.compactMap { if case .item(let i) = $0 { i.title } else { nil } } }
-      // An hour either side of the next wake time, every 15 minutes: nine rows, not 25.
-      let aroundEight = ["7:00 am", "7:15 am", "7:30 am", "7:45 am", "8:00 am", "8:15 am", "8:30 am", "8:45 am", "9:00 am"]
-      equal(titles(every.entries), aroundEight)
-      equal(titles(once.entries), aroundEight)
-      equal(once.subtitle, "Wed Jan 16")
+      equal(tomorrow.map(\.action), [.wakeTime("07:30", tomorrow: true), .wakeTime("08:30", tomorrow: true), .wakeTime("09:00", tomorrow: true)])
+      equal(tomorrow.map(\.subtitle), ["Half an hour earlier", "Half an hour later", "An hour later"])
+      equal(items(m).filter { $0.title == "Pick a time" }.map(\.action), [.pickWakeTime(tomorrow: true)])
+      guard let every = submenu("Every morning", in: m.entries) else { return expect(false, "no Every morning") }
+      let titles = { (entries: [RoomEntry]) in
+        entries.compactMap { entry -> String? in
+          if case .item(let i) = entry, case .wakeTime(_?, _) = i.action { i.title } else { nil }
+        }
+      }
+      // An hour either side of the next wake time, every half hour: five rows.
+      equal(outline(every.entries), ["7:00 am", "7:30 am", "8:00 am", "8:30 am", "9:00 am"])
+      equal(every.subtitle, nil)
       expect(items(m).filter { if case .wakeTime(_?, _) = $0.action { $0.checked } else { false } }.isEmpty, "no time checked by the sleep schedule")
       expect(items(m).filter { if case .wakeTime = $0.action { true } else { false } }.allSatisfy(\.enabled), "enabled while live")
-      equal(items(m).first { $0.action == .wakeTime("07:30", tomorrow: true) }?.title, "7:30 am")
+      expect(items(menu(.down)).allSatisfy { $0.action == .openPage || !$0.enabled }, "nothing to pick while down")
 
       // Every morning 7:30 with 9:00 tomorrow only.
       let set = menu(.live(room("status-wake-time.json")), now: "2030-01-16T02:10:10-05:00")
-      equal(submenu("Wake-up time", in: set.entries)?.subtitle, "9:00 am tomorrow only")
+      guard let setTop = submenu("Wake-up time", in: set.entries) else { return expect(false, "no Wake-up time") }
+      equal(setTop.subtitle, "9:00 am tomorrow only")
       equal(items(set).first { $0.action == .wakeTime(nil, tomorrow: false) }?.checked, false)
       let checked = items(set).filter { if case .wakeTime = $0.action { $0.checked } else { false } }.map(\.action)
-      equal(checked, [.wakeTime("07:30", tomorrow: false), .wakeTime("09:00", tomorrow: true)])
+      equal(checked, [.wakeTime("09:00", tomorrow: true), .wakeTime("07:30", tomorrow: false)])
       equal(infos(set).last, "Next: Wake ramp at 8:40 am")
-      // Each list centers on its own checked time.
-      equal(submenu("Every morning", in: set.entries).map { titles($0.entries) }?.first, "6:30 am")
-      equal(submenu("Tomorrow only", in: set.entries).map { titles($0.entries) }?.first, "8:00 am")
-      equal(submenu("Tomorrow only", in: set.entries).map { titles($0.entries) }?.last, "10:00 am")
-      equal(RoomMenu.wakeTimes(around: nil).first, "07:00")
+      // Tomorrow's steps are from the usual 7:30, not the 9:00 set, which joins them in order.
+      equal(titles(setTop.entries), ["7:00 am", "8:00 am", "8:30 am", "9:00 am"])
+      let nine = setTop.entries.compactMap { entry -> RoomEntry.Item? in if case .item(let i) = entry, i.title == "9:00 am" { i } else { nil } }
+      equal(nine.map(\.checked), [true])
+      equal(nine.first?.subtitle, nil)
+      guard let setEvery = submenu("Every morning", in: set.entries) else { return expect(false, "no Every morning") }
+      equal(setEvery.subtitle, "7:30 am")
+      equal(titles(setEvery.entries), ["6:30 am", "7:00 am", "7:30 am", "8:00 am", "8:30 am"])
+      equal(RoomMenu.wakeTimes(around: nil), ["07:00", "07:30", "08:00", "08:30", "09:00"])
       equal(RoomMenu.wakeTimes(around: "00:10").first, "00:00")
       equal(RoomMenu.wakeTimes(around: "12:00").last, "13:00")
-      equal(RoomMenu.wakeTimes(around: "23:50"), ["21:45", "22:00", "22:15", "22:30", "22:45", "23:00", "23:15", "23:30", "23:45"])
-      // A time off the quarter hours centers on the nearest one, so the list stays on them.
-      equal(RoomMenu.wakeTimes(around: "07:10"), ["06:15", "06:30", "06:45", "07:00", "07:15", "07:30", "07:45", "08:00", "08:15"])
-      equal(RoomMenu.wakeTimes(around: "07:07")[4], "07:00")
-      let offGrid = room("cli/status.json") { o in
-        var w = o["wake_time"] as! [String: Any]
-        w["at"] = "07:10"
-        w["sleep_schedule"] = "07:10"
-        o["wake_time"] = w
-      }
-      guard let offList = submenu("Every morning", in: menu(.live(offGrid)).entries) else { return expect(false, "no Every morning") }
-      equal(titles(offList.entries).first, "6:15 am")
-      equal(titles(offList.entries).last, "8:15 am")
+      equal(RoomMenu.wakeTimes(around: "23:50"), ["21:30", "22:00", "22:30", "23:00", "23:30"])
+      // A time off the half hours centers on the nearest one, so the list stays on them.
+      equal(RoomMenu.wakeTimes(around: "07:10"), ["06:00", "06:30", "07:00", "07:30", "08:00"])
+      equal(RoomMenu.wakeTimes(around: "07:20")[2], "07:30")
       // Set for every morning, 7:10 is in its list too, checked.
       let offSet = room("cli/status.json") { o in
         var w = o["wake_time"] as! [String: Any]
@@ -335,8 +395,10 @@ final class Tester {
         o["wake_time"] = w
       }
       guard let setList = submenu("Every morning", in: menu(.live(offSet)).entries) else { return expect(false, "no Every morning") }
-      equal(titles(setList.entries), ["6:15 am", "6:30 am", "6:45 am", "7:00 am", "7:10 am", "7:15 am", "7:30 am", "7:45 am", "8:00 am", "8:15 am"])
+      equal(titles(setList.entries), ["6:00 am", "6:30 am", "7:00 am", "7:10 am", "7:30 am", "8:00 am"])
       equal(items(menu(.live(offSet))).filter { $0.checked && $0.action == .wakeTime("07:10", tomorrow: false) }.count, 1)
+      // Tomorrow's steps follow every morning's 7:10 too.
+      equal(RoomMenu.tomorrowTimes(offSet.wakeTime!).map(\.at), ["06:40", "07:40", "08:10"])
 
       // A time set elsewhere (noah room wake at 5:45) centers its list, checked.
       let early = room("status-wake-time.json") { o in
@@ -350,9 +412,7 @@ final class Tester {
       let em = menu(.live(early))
       equal(submenu("Wake-up time", in: em.entries)?.subtitle, "5:45 am every morning")
       guard let list = submenu("Every morning", in: em.entries) else { return expect(false, "no Every morning") }
-      equal(titles(list.entries).first, "4:45 am")
-      equal(titles(list.entries)[4], "5:45 am")
-      equal(titles(list.entries).count, 9)
+      equal(titles(list.entries), ["5:00 am", "5:30 am", "5:45 am", "6:00 am", "6:30 am", "7:00 am"])
       equal(items(em).filter { $0.checked && $0.action == .wakeTime("05:45", tomorrow: false) }.count, 1)
       // One the list can't reach is added, in order.
       let late = room("status-wake-time.json") { o in
@@ -361,23 +421,37 @@ final class Tester {
         o["wake_time"] = w
       }
       guard let lateList = submenu("Every morning", in: menu(.live(late)).entries) else { return expect(false, "no Every morning") }
-      equal(titles(lateList.entries).count, 10)
+      equal(titles(lateList.entries).count, 6)
       equal(titles(lateList.entries).last, "11:50 pm")
-      // No wake time anywhere.
+      // Steps that would leave the day are left out: 11:50 pm can only be half an hour earlier.
+      equal(RoomMenu.tomorrowTimes(late.wakeTime!).map(\.at), ["09:00", "23:20"])
+      // No wake time anywhere: tomorrow offers 7, 8 and 9 am, with no words under them.
       let none = room("cli/status.json") { o in
         var w = o["wake_time"] as! [String: Any]
         w["at"] = NSNull()
         w["sleep_schedule"] = NSNull()
         o["wake_time"] = w
       }
-      equal(submenu("Wake-up time", in: menu(.live(none)).entries)?.subtitle, "No wake time in the sleep schedule")
-      equal(items(menu(.live(none))).first { $0.action == .wakeTime(nil, tomorrow: false) }?.subtitle, nil)
+      let nm = menu(.live(none))
+      equal(submenu("Wake-up time", in: nm.entries)?.subtitle, "No wake time in the sleep schedule")
+      equal(items(nm).first { $0.action == .wakeTime(nil, tomorrow: false) }?.subtitle, nil)
+      equal(RoomMenu.tomorrowTimes(none.wakeTime!).map(\.at), ["07:00", "08:00", "09:00"])
+      expect(RoomMenu.tomorrowTimes(none.wakeTime!).allSatisfy { $0.words == nil }, "no steps from no time")
+      // Where the picker starts: the time set for that choice, else the next wake time, else 8:00.
+      equal(RoomMenu.pickerStart(room("status-wake-time.json").wakeTime, tomorrow: true), "09:00")
+      equal(RoomMenu.pickerStart(room("status-wake-time.json").wakeTime, tomorrow: false), "07:30")
+      equal(RoomMenu.pickerStart(auto.wakeTime, tomorrow: false), "08:00")
+      equal(RoomMenu.pickerStart(none.wakeTime, tomorrow: true), "08:00")
+      equal(RoomMenu.pickerStart(nil, tomorrow: true), "08:00")
       // An older room service has no setting: no submenu.
       let old = room("cli/status.json") { o in o.removeValue(forKey: "wake_time") }
       expect(!topTitles(menu(.live(old))).contains("Wake-up time >"), "no submenu without the setting")
       equal(RoomAction.wakeTime("07:30", tomorrow: false).command, ["wake", "at", "07:30"])
       equal(RoomAction.wakeTime("09:00", tomorrow: true).command, ["wake", "at", "09:00", "--tomorrow"])
       equal(RoomAction.wakeTime(nil, tomorrow: false).command, ["wake", "at", "auto"])
+      // The picker is the app's own: no command until it has a time.
+      equal(RoomAction.pickWakeTime(tomorrow: true).command, nil)
+      equal(RoomReport.of(.pickWakeTime(tomorrow: false), .ok(Data()), room: nil), RoomReport())
     }
 
     await test("the keyboard: its mode and brightness, q1-light's modes with the one showing checked, and brightness steps") {
@@ -963,7 +1037,8 @@ final class Tester {
       let actions: [RoomAction] = [
         .scene("focus"), .scene("lilac-moon"), .roomOff, .leaving, .bed, .pause, .resume,
         .wakeLights(true), .wakeLights(false), .wakeTime("06:45", tomorrow: false),
-        .wakeTime("05:30", tomorrow: true), .wakeTime(nil, tomorrow: false), .keyboardMode("press"),
+        .wakeTime("05:30", tomorrow: true), .wakeTime(nil, tomorrow: false), .pickWakeTime(tomorrow: true),
+        .pickWakeTime(tomorrow: false), .scene("party"), .keyboardMode("press"),
         .keyboardBrightness(75), .openPage,
       ]
       for action in actions {
@@ -972,6 +1047,7 @@ final class Tester {
       }
       expect(RoomAction(value: "scene:") == nil, "a scene with no name is no action")
       expect(RoomAction(value: "keyboard-brightness:loud") == nil, "a brightness must be a number")
+      expect(RoomAction(value: "wake-time-pick:someday") == nil, "a picker is for tomorrow or every morning")
       expect(RoomAction(value: "rm -rf") == nil, "anything else is no action")
     }
 

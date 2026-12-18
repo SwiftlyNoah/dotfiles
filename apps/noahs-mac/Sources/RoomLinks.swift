@@ -25,6 +25,7 @@ extension RoomAction {
     case .wakeTime(nil, _): "wake-time:auto"
     case .keyboardMode(let mode): "keyboard:\(mode)"
     case .keyboardBrightness(let percent): "keyboard-brightness:\(percent)"
+    case .pickWakeTime(let tomorrow): "wake-time-pick:\(tomorrow ? "tomorrow" : "every")"
     case .openPage: "open-page"
     }
   }
@@ -46,6 +47,7 @@ extension RoomAction {
       self = .wakeTime(tomorrow ? String(rest.dropLast(":tomorrow".count)) : rest, tomorrow: tomorrow)
     case "keyboard" where !rest.isEmpty: self = .keyboardMode(rest)
     case "keyboard-brightness": if let n = Int(rest) { self = .keyboardBrightness(n) } else { return nil }
+    case "wake-time-pick" where rest == "tomorrow" || rest == "every": self = .pickWakeTime(tomorrow: rest == "tomorrow")
     case "open-page": self = .openPage
     default: return nil
     }
