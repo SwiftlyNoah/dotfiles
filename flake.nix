@@ -13,7 +13,7 @@
     # workflow moves this to Homebrew's latest release. (The store path names nix-homebrew's
     # own pin, such as brew-7.0.15-patched, whatever source it gets.)
     brew-src = {
-      url = "github:Homebrew/brew/7.0.20";
+      url = "github:Homebrew/brew/7.0.21";
       flake = false;
     };
     nix-homebrew.inputs.brew-src.follows = "brew-src";
@@ -162,6 +162,12 @@
               python3 -c 'import sys, tomllib; [tomllib.load(open(f, "rb")) for f in sys.argv[1:]]' \
                 home/.config/herdr/config.toml
               find home -name '*.lua' -not -path 'home/.config/sketchybar/*' -exec luac -p {} +
+              # What the mouse's side buttons and Caps Lock do to the room, under plain Lua.
+              lua home/.hammerspoon/room-input.test.lua
+              # How the app menus Hammerspoon reads become the bar's rows.
+              lua home/.hammerspoon/app-menus.test.lua
+              # When the bar goes private, and why.
+              lua home/.hammerspoon/bar-privacy.test.lua
               # The bar parses and passes its tests with the Lua it runs (SbarLua's, 5.5).
               shellcheck -x home/.config/sketchybar/test/*.sh
               LUA=${pkgs.lua5_5}/bin/lua sh home/.config/sketchybar/test/run.sh

@@ -53,6 +53,10 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
     <key>CFBundleURLName</key><string>com.noahbrauner.noahs-mac</string>
     <key>CFBundleURLSchemes</key><array><string>noahsmac</string></array>
   </dict></array>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Noah's Mac looks for AirPlay speakers to list them among the sound outputs.</string>
+  <key>NSBonjourServices</key>
+  <array><string>_airplay._tcp</string></array>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict>

@@ -40,6 +40,8 @@ S.merge = merge
 -- The real thing, for the read-only commands a test may run, and only on fixture files. The
 -- fixtures don't change during a run, so each command runs once.
 local ran = {}
+-- For a test that rewrites a fixture: the commands run again.
+function S.forget() ran = {} end
 local function run_real(cmd)
   if not ran[cmd] then
     for path in cmd:gmatch("'(/[^']*)'") do
@@ -59,6 +61,7 @@ function S.load(opts)
               stderr = "", now = opts.now or S.now, bar = {}, default = {} }
   local env = merge({
     HOME = S.home, BAR_NAME = "sketchybar", STUDIO_SENSORS_DIR = S.home .. "/studio", TZ = real.getenv("TZ"),
+    BAR_REHEARSE = "0", -- the popups' rehearsal at load (menus.lua) only where a test asks for it
   }, opts.env or {})
   local rules = {}
   for _, r in ipairs(opts.rules or {}) do rules[#rules + 1] = r end
@@ -83,11 +86,11 @@ function S.load(opts)
   local function handle(name)
     local h = { name = name }
     function h:set(props) set(name, props) end
+    -- As SbarLua does: one function per item and event, a later subscribe replacing it (api.lua
+    -- makes them add up).
     function h:subscribe(events, fn)
       for _, e in ipairs(type(events) == "table" and events or { events }) do
-        local subs = W.items[name].subs
-        subs[e] = subs[e] or {}
-        table.insert(subs[e], fn)
+        W.items[name].subs[e] = { fn }
       end
     end
     function h:push(values) W.items[name].pushed[#W.items[name].pushed + 1] = values end
@@ -126,6 +129,13 @@ function S.load(opts)
   function sbar.exec(cmd, fn)
     local out, code = W.shell(cmd, "exec")
     W.queue[#W.queue + 1] = function() if fn then fn(out, code) end end
+  end
+  -- An animation runs its sets at once, and is recorded: { curve, frames, names it set }.
+  W.animations = {}
+  function sbar.animate(curve, frames, fn)
+    local record = { curve = curve, frames = frames }
+    W.animations[#W.animations + 1] = record
+    fn()
   end
   function sbar.delay(seconds, fn)
     W.seq = W.seq + 1
@@ -220,7 +230,7 @@ function S.load(opts)
   io.stderr = { write = function(self, ...) W.stderr = W.stderr .. table.concat({ ... }) return self end }
   package.path = real.path
   for name in pairs(package.loaded) do
-    if name == "bar" or name == "lilac" or name == "util" or name == "items" or name:match("^items%.")
+    if name == "bar" or name == "lilac" or name == "util" or name == "menus" or name == "api" or name == "items" or name:match("^items%.")
       or name == "sketchybar" or name == "icon_map" then
       package.loaded[name] = nil
     end
