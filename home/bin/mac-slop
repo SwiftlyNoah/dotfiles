@@ -35,7 +35,8 @@
 # with a commit under a backup bundles folder, outside the folders mac-backup leaves out
 # (home/lib/rebuildable.zsh, a source's excludes, and .worktrees for bundles), while
 # mac-backup's last run passed in job health. For tests: MAC_SLOP_PATH (the PATH it runs with),
-# MAC_SLOP_NOW (its clock, epoch seconds) and MAC_SLOP_CAP_MB (one cap for every cache).
+# MAC_SLOP_NOW (its clock, epoch seconds), MAC_SLOP_CAP_MB (one cap for every cache) and
+# MAC_SLOP_UV_SYSTEM (uv's system uv.toml).
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload zsh/datetime
@@ -109,7 +110,8 @@ older() { [[ $1 == <-> ]] && (( $1 < now - $2 * day )); } # epoch (anything else
 days_since() { REPLY=$(( (now - $1) / day )); }
 # Nothing under path changed in that many days. With a third argument, only files count, and
 # not git metadata, dependency folders or Finder's .DS_Store files (Finder rewrites them on its
-# own, which also dates their folder). A tree find can't read all of counts as changed. find
+# own, which also dates their folder), so a tree whose only change was a rename, a delete or a
+# copy keeping old dates counts as idle. A tree find can't read all of counts as changed. find
 # compares with a file dated that many days back, made once a run.
 typeset -A refs_made
 untouched() { # path, days, [skip]
@@ -327,11 +329,15 @@ declared() { # label, program paths...
 
 # Logs: over 50 MB, growing over 10 MB a day since the last run, untouched for 60 days, and
 # studio-migrate's leftovers. mac-tidy already rotates the logs of the dotfiles' own jobs
-# (home/lib/log-rotate.zsh), so one of those over 50 MB means that rotation is failing.
+# (home/lib/log-rotate.zsh), so one of those over 50 MB means that rotation is failing. A log
+# its writer rotates (own) counts only once it is idle.
 check_logs() {
   local sizes=$state/log-sizes.tsv f kb at prev_kb prev_at rate dir
   local -A previous idle_kb idle_n stat_ rotated
   local -a lines
+  # Logs whose writer rotates them and keeps one copy before: CoreSimulatorService's, which
+  # every simctl call while a simulator runs writes to. Only their age counts.
+  local -a own=($HOME/Library/Logs/CoreSimulator/CoreSimulator{,.prev}.log)
   job_logs
   for f in $reply; rotated[$f]=1
   [[ -r $sizes ]] && while IFS=$'\t' read -r f kb at; do previous[$f]="$kb $at"; done <$sizes
@@ -345,7 +351,9 @@ check_logs() {
       [[ $prev_kb == <-> && $prev_at == <-> ]] && (( now - prev_at >= 3600 )) &&
         rate=$(( (kb - prev_kb) * day / (now - prev_at) ))
     fi
-    if (( kb > LOG_BIG_MB * 1024 && ${+rotated[$f]} )); then
+    if (( $own[(Ie)$f] )) && ! older $stat_[mtime] $LOG_IDLE_DAYS; then
+      : # its writer keeps it to two files
+    elif (( kb > LOG_BIG_MB * 1024 && ${+rotated[$f]} )); then
       finding logs noah $kb "A job log over $LOG_BIG_MB MB, though mac-tidy rotates it" $f \
         "mac-tidy gzips this log every hour once it passes 10 MB, so that is failing: read mac-tidy's job health and the end of ~/Library/Logs/mac-tidy.log."
     elif (( kb > LOG_BIG_MB * 1024 )) && [[ $f == $HOME/.config/gcloud/logs/* ]]; then
@@ -428,7 +436,7 @@ backup_roots() {
     (.bundles[]? | strings | "B\t\(.)")' 2>/dev/null |
     while IFS=$'\t' read -r kind p; do
       if [[ $kind == E ]]; then
-        [[ -n $src ]] && backup_excludes[$src]+=$p$'\n'
+        [[ -n $src ]] && restic_glob $p && backup_excludes[$src]+=$REPLY$'\n'
         continue
       fi
       p=$(local_path $p) src=
@@ -440,11 +448,44 @@ backup_roots() {
     done
 }
 
+# A restic exclude as a zsh pattern, in REPLY: restic's * and ? and its [...] classes (a ^ first
+# negates one) stay patterns, a \ makes the character after it plain, and every other character
+# is plain, zsh's own # ~ | ( < and ^ among them. A pattern restic refuses (a class left open)
+# comes out all plain, so no exclude in local/config.json can stop the run.
+restic_glob() { # pattern
+  local p=$1 c
+  integer cls=0 # in a class: 2 at its start (after [ or [^), where zsh takes a ] as a member; 1 further in
+  REPLY=
+  while [[ -n $p ]]; do
+    c=$p[1] p=$p[2,-1]
+    if [[ $c == \\ && -n $p ]]; then
+      c=$p[1] p=$p[2,-1]
+    elif (( !cls )) && [[ $c == ['*?'] ]]; then
+      REPLY+=$c
+      continue
+    elif (( !cls )) && [[ $c == '[' ]]; then
+      REPLY+=$c cls=2
+      [[ $p == '^'* ]] && REPLY+='^' p=$p[2,-1]
+      continue
+    elif (( cls == 1 )) && [[ $c == ']' ]]; then
+      REPLY+=$c cls=0
+      continue
+    elif (( cls )) && [[ $c == - ]]; then
+      REPLY+=$c cls=1
+      continue
+    fi
+    [[ $c == [-!] ]] && REPLY+=\\$c || REPLY+=${(b)c} # (b) leaves these two, special in a class
+    (( cls )) && cls=1
+  done
+  (( cls )) && REPLY=${(b)1}
+  return 0
+}
+
 # Whether mac-backup takes a repo from under one of its folders: the repo is in it, and no folder
-# from there down to the repo matches a pattern mac-backup leaves out (REBUILDABLE, and the
-# patterns given). A pattern matches a name, or names joined by /, at any depth, in any case, as
-# restic's --iexclude does with a source's excludes; zsh's * also crosses a /, so a repo near a
-# pattern counts as left out and stays in the report.
+# from there down to the repo matches a pattern mac-backup leaves out (REBUILDABLE, and the zsh
+# patterns given, from restic_glob). A pattern matches a name, or names joined by /, at any
+# depth, in any case, as restic's --iexclude does with a source's excludes; zsh's * also crosses
+# a /, so a repo near a pattern counts as left out and stays in the report.
 backed_up() { # folder, repo, more patterns left out
   local repo=${2:A} p
   [[ $repo == $1(/*|) ]] || return 1
@@ -658,11 +699,12 @@ uv_kb() { # cache folder
 }
 
 # How uv puts packages in environments, in $REPLY: UV_LINK_MODE, else link-mode in its user
-# uv.toml, else in its system one, else clone (its default on macOS).
+# uv.toml, else in its system one (MAC_SLOP_UV_SYSTEM, /etc/uv/uv.toml), else clone (its
+# default on macOS).
 uv_link_mode() {
   local f
   local -a modes=(${UV_LINK_MODE:-})
-  for f in ${XDG_CONFIG_HOME:-$HOME/.config}/uv/uv.toml /etc/uv/uv.toml; do
+  for f in ${XDG_CONFIG_HOME:-$HOME/.config}/uv/uv.toml ${MAC_SLOP_UV_SYSTEM:-/etc/uv/uv.toml}; do
     (( $#modes )) && break
     modes=(${(f)"$(sed -n 's/^[[:space:]]*link-mode[[:space:]]*=[[:space:]]*"\([a-z-]*\)".*/\1/p' $f 2>/dev/null)"})
   done

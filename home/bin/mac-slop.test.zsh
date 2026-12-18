@@ -76,7 +76,7 @@ pwn() { print -rn -- 'path[$(:>'$tmp/pwned-$1')]'; } # mark
 slop() { # runs mac-slop with arguments (on PATH $SLOP_BIN, $tmp/bin by default); sets $st; SLOP_NOW, if set, is its clock
   env -i HOME=$H MAC_SLOP_PATH=${SLOP_BIN:-$tmp/bin} MAC_SLOP_NOW=${SLOP_NOW:-$T} MAC_SLOP_CAP_MB=1 \
     MAC_SLOP_CODE_ROOTS=$H/coding:$H/dev MAC_SLOP_DOTFILES=$H/.dotfiles MAC_SLOP_STATE=$tmp/state \
-    MAC_SLOP_HM_AGENTS=$tmp/hm MAC_SLOP_POOL_PRUNE=$tmp/stubs/prune-check-cache JOB_HEALTH_DIR=$tmp/health \
+    MAC_SLOP_HM_AGENTS=$tmp/hm MAC_SLOP_UV_SYSTEM=$tmp/etc/uv/uv.toml MAC_SLOP_POOL_PRUNE=$tmp/stubs/prune-check-cache JOB_HEALTH_DIR=$tmp/health \
     ${MAC_SLOP_REPORTS:+MAC_SLOP_REPORTS=$MAC_SLOP_REPORTS} ${TZ:+TZ=$TZ} ${UV_LINK_MODE:+UV_LINK_MODE=$UV_LINK_MODE} \
     STUB_CALLS=$tmp/calls STUB_DIR=$tmp/stubs \
     $zsh_bin -f $script "$@" >$tmp/out 2>$tmp/err
@@ -205,8 +205,13 @@ mkdir -p $L/old $H/.local/state/studio-migrate $tmp/state
 dd if=/dev/zero of=$L/big.log bs=1048576 count=0 seek=60 2>/dev/null
 dd if=/dev/zero of=$L/growing.log bs=1048576 count=0 seek=20 2>/dev/null
 dd if=/dev/zero of=$L/job.log bs=1048576 count=0 seek=60 2>/dev/null
+# CoreSimulatorService's logs: it rotates them itself, so they stay out of the report until idle.
+mkdir -p $L/CoreSimulator
+dd if=/dev/zero of=$L/CoreSimulator/CoreSimulator.prev.log bs=1048576 count=0 seek=65 2>/dev/null
+dd if=/dev/zero of=$L/CoreSimulator/CoreSimulator.log bs=1048576 count=0 seek=20 2>/dev/null
+recent $L/CoreSimulator/CoreSimulator{,.prev}.log
 # The last run's sizes, with two lines a log path holding a newline could have written there.
-print -rl -- "$L/growing.log"$'\t'1024$'\t'$(( T - day )) \
+print -rl -- "$L/growing.log"$'\t'1024$'\t'$(( T - day )) "$L/CoreSimulator/CoreSimulator.log"$'\t'1024$'\t'$(( T - day )) \
   "$L/fresh.log"$'\t'"$(pwn kb)"$'\t'1 \
   "$L/big.log"$'\t'1$'\t'"$(pwn at)" >$tmp/state/log-sizes.tsv
 # An earlier run's age marks, from long ago: each run dates them again from its own clock.
@@ -366,6 +371,7 @@ fi
 said "a log over 50 MB" "A log over 50 MB  $L/big.log"
 said "a log growing fast" "A log growing 19 MB a day  $L/growing.log"
 said "logs untouched for 60 days" "2 logs untouched for 60 days  $L/old"
+not_said "CoreSimulatorService's logs, which it rotates itself, are not reported" "$L/CoreSimulator"
 not_said "a fresh small log" "fresh.log"
 said "studio-migrate's leftovers" "studio-migrate's leftover state and logs  $H/.local/state/studio-migrate"
 said "a gcloud command's log over 50 MB, with what gcloud does with it" "A gcloud command's log over 50 MB  $G"
@@ -586,11 +592,16 @@ check "with lsof and plutil answering, --fix acts again" \
 # last run passed in job health, no older than twice its cadence plus 30 minutes. A repo with
 # no commit yet under ~/coding has nothing mac-backup could bundle, and mac-backup never looks
 # for repos in a folder it rebuilds (.cache) or in .worktrees. A source's exclude patterns
-# match a name at any depth below it, in any case, as mac-backup gives them to restic.
+# match a name at any depth below it, in any case, as mac-backup gives them to restic: restic's
+# own * ? and [...] are patterns there, and every other character, zsh's # ~ | ( and ^ too, is
+# a plain one.
 mkdir -p $D/local
-print -r -- '{"backup": {"sources": [{"path": "~/me", "exclude": ["arch*", "*.tmp"]}, "odd"], "bundles": ["~/coding"]}}' >$D/local/config.json
+print -r -- '{"backup": {"sources": [{"path": "~/me", "exclude": ["arch*", "*.tmp", "#*#", "*~", "x~y", "a|b", "c(",
+  "[^m]oo", "lit\\*"]}, "odd"], "bundles": ["~/coding"]}}' >$D/local/config.json
 git init -q -b main $H/coding/fresh/empty
 new_repo $H/me/Archive/old
+for r in 'proj~' 'x~y' 'a|b' 'c(' 'zoo' 'lit*'; new_repo $H/me/left/$r
+for r in 'x' 'moo' 'litz'; new_repo $H/me/kept/$r
 new_repo $H/coding/tool/.cache/vendored
 new_repo $H/coding/.worktrees/clone
 backup_health() { # ok (true or false), age in hours to mac-slop's clock
@@ -603,6 +614,9 @@ said "a repo with no remote mac-backup doesn't keep is still reported" "2 repos 
 check "the page says how mac-backup could keep it" '[[ $(<$page) == *"add its folder to backup.bundles in local/config.json"* ]]'
 not_said "a repo with no remote in a backup source is not reported" "A repo with no remote  $H/me/mod"
 said "a repo in a folder a backup source excludes is still reported" "A repo with no remote  $H/me/Archive/old"
+said "repos a source's excludes match, read as restic reads them, are still reported" \
+  "6 repos with no remote: a|b, c(, lit*, proj~, x~y, zoo  $H/me/left"
+not_said "repos a source's excludes don't match are not reported" "$H/me/kept"
 not_said "repos with no remote under a backup bundle are not reported" "with no remote: appier, noah-os"
 said "a repo with no commit under a backup bundle is still reported" "A repo with no remote  $H/coding/fresh/empty"
 said "a repo in a folder mac-backup rebuilds is still reported" "A repo with no remote  $H/coding/tool/.cache/vendored"
@@ -624,9 +638,16 @@ slop
 mb_of $uv_line
 check "uv set to copy by its uv.toml counts its environments in full" '(( mb >= 4.5 ))'
 print -r -- 'link-mode = "clone"' >$H/.config/uv/uv.toml
+mkdir -p $tmp/etc/uv && print -r -- 'link-mode = "copy"' >$tmp/etc/uv/uv.toml
 slop
 mb_of $uv_line
-check "uv set to clone by its uv.toml counts its environments by their __pycache__ only" '(( mb >= 2.5 && mb < 4.5 ))'
+check "uv set to clone by its uv.toml, over its system one, counts its environments by their __pycache__ only" \
+  '(( mb >= 2.5 && mb < 4.5 ))'
+rm -f $H/.config/uv/uv.toml
+slop
+mb_of $uv_line
+check "uv set to copy by its system uv.toml counts its environments in full" '(( mb >= 4.5 ))'
+rm -f $tmp/etc/uv/uv.toml
 # Set to link environments into its cache, uv's cache is never pruned.
 print -r -- 'link-mode = "symlink"' >$H/.config/uv/uv.toml
 : >$tmp/calls
