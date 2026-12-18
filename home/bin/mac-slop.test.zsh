@@ -583,10 +583,12 @@ check "with lsof and plutil answering, --fix acts again" \
 # ~/me as a source and ~/coding as bundles; ~/dev in neither. They count while mac-backup's
 # last run passed in job health, no older than twice its cadence plus 30 minutes. A repo with
 # no commit yet under ~/coding has nothing mac-backup could bundle, and mac-backup never looks
-# for repos in a folder it rebuilds (.cache) or in .worktrees.
+# for repos in a folder it rebuilds (.cache) or in .worktrees. A source's exclude patterns
+# match a name at any depth below it, in any case, as mac-backup gives them to restic.
 mkdir -p $D/local
-print -r -- '{"backup": {"sources": [{"path": "~/me"}, "odd"], "bundles": ["~/coding"]}}' >$D/local/config.json
+print -r -- '{"backup": {"sources": [{"path": "~/me", "exclude": ["arch*", "*.tmp"]}, "odd"], "bundles": ["~/coding"]}}' >$D/local/config.json
 git init -q -b main $H/coding/fresh/empty
+new_repo $H/me/Archive/old
 new_repo $H/coding/tool/.cache/vendored
 new_repo $H/coding/.worktrees/clone
 backup_health() { # ok (true or false), age in hours to mac-slop's clock
@@ -598,6 +600,7 @@ slop
 said "a repo with no remote mac-backup doesn't keep is still reported" "2 repos with no remote: one, two  $H/dev/old"
 check "the page says how mac-backup could keep it" '[[ $(<$page) == *"add its folder to backup.bundles in local/config.json"* ]]'
 not_said "a repo with no remote in a backup source is not reported" "A repo with no remote  $H/me/mod"
+said "a repo in a folder a backup source excludes is still reported" "A repo with no remote  $H/me/Archive/old"
 not_said "repos with no remote under a backup bundle are not reported" "with no remote: appier, noah-os"
 said "a repo with no commit under a backup bundle is still reported" "A repo with no remote  $H/coding/fresh/empty"
 said "a repo in a folder mac-backup rebuilds is still reported" "A repo with no remote  $H/coding/tool/.cache/vendored"
