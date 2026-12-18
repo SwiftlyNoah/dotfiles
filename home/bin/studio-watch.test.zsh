@@ -196,6 +196,13 @@ tailnet false $now; scan $LAN none; sw enroll --prelogin
 check "no answer before unlock: refused, the record unchanged" \
   '(( st == 2 )) && [[ $err == *"may not join Wi-Fi"* && $(state enrolled.distinct) == none ]]'
 
+# ---- never enrolled
+
+rm -rf $S $H
+at_check $T0
+check "never enrolled: not-enrolled on the first check, and no look at the Studio" \
+  'health ".ok == false and (.summary | startswith(\"not-enrolled: \"))" && [[ $out == *"not enrolled"* ]]'
+
 # ---- the Studio up all along
 
 fresh

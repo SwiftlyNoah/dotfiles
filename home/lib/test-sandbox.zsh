@@ -46,7 +46,9 @@ test_sandbox() { # the test file, its arguments
   if ! /usr/bin/sandbox-exec -D HOME=$HOME -D CANARY=$dir/canary -f $dir/profile.sb /usr/bin/true 2>/dev/null &&
     [[ -n ${NIX_BUILD_TOP:-} ]]; then
     rm -rf $dir
-    print -r -- "skip  ${1:t}: sandbox-exec can't start inside this nix build, so it runs only by hand: zsh ${1:A}"
+    local file=${1:A}
+    [[ $file == */home/* ]] && file=home/${file#*/home/}
+    print -r -- "skip  ${1:t}: sandbox-exec can't start inside this nix build, so it runs only by hand: zsh $file"
     exit 0
   fi
   TEST_SANDBOX_CANARY=$dir/canary TEST_SANDBOX_HOME=$HOME /usr/bin/sandbox-exec \
