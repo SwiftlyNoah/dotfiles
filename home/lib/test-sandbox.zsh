@@ -1,8 +1,7 @@
 # A test file that drives code able to reach Apple events, ssh, Tailscale, claude-pool or the
 # network runs itself under sandbox-exec, so a forgotten stub fails instead of reaching the real
 # thing. PATH stubs alone are not enough: a script can name a tool by its absolute path, and
-# nix's sandbox is off on this Mac, so `nix flake check` runs the tests as unprotected as an
-# agent running one by hand.
+# agents run test files by hand, outside any sandbox of nix's.
 #
 #   source .../lib/test-sandbox.zsh
 #   test_sandbox $0 "$@"     at the top of the test: runs the file again under the profile
@@ -17,7 +16,9 @@
 # events; outbound connections over IP (unix sockets stay open); and writes under the real
 # ~/.config/claude-pool, ~/.local/state/claude-pool, ~/.local/state/studio-watch and
 # ~/.local/state/job-health. When sandbox-exec cannot start (a sandbox that refuses another
-# inside it), the test fails rather than run without one.
+# inside it), the test fails rather than run without one. The one exception is a nix build
+# (NIX_BUILD_TOP set, as in `nix flake check`): this Mac's nix builders refuse any profile but an
+# empty one, so there the test is skipped, saying so, and runs only by hand on the Mac.
 
 typeset -g TEST_SANDBOX_PROFILE='(version 1)
 (allow default)
@@ -42,6 +43,12 @@ test_sandbox() { # the test file, its arguments
   dir=${dir:A} # the sandbox matches resolved paths: /private/var, not /var
   print -r -- $TEST_SANDBOX_PROFILE >$dir/profile.sb
   mkdir $dir/canary
+  if ! /usr/bin/sandbox-exec -D HOME=$HOME -D CANARY=$dir/canary -f $dir/profile.sb /usr/bin/true 2>/dev/null &&
+    [[ -n ${NIX_BUILD_TOP:-} ]]; then
+    rm -rf $dir
+    print -r -- "skip  ${1:t}: sandbox-exec can't start inside this nix build, so it runs only by hand: zsh ${1:A}"
+    exit 0
+  fi
   TEST_SANDBOX_CANARY=$dir/canary TEST_SANDBOX_HOME=$HOME /usr/bin/sandbox-exec \
     -D HOME=$HOME -D CANARY=$dir/canary -f $dir/profile.sb ${commands[zsh]:-/bin/zsh} -f $1 "${@[2,-1]}"
   test_status=$?
