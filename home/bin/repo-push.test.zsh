@@ -332,6 +332,93 @@ check "unreadable ~/me: job health" \
   'jq -e ".ok == false and (.summary | startswith(\"could not read every folder in ~/me\"))" $health >/dev/null'
 chmod 700 $HOME/me/locked && rm -rf $tmp/home/me
 
+# repoPush.meRemotes: the ~/me repos allowed a GitHub remote (course repos), each matched by
+# device and inode. Each is shown as allowed and never pushed, even when ahead of GitHub or
+# listed in repoPush.repos; every other ~/me repo with a GitHub remote is still a failure.
+term=me/academics/terms/2026-fall
+remote cs50; repo $term/cs50 https://github.com/SwiftlyNoah/cs50.git; publish $term/cs50
+commits $HOME/$term/cs50 1
+remote style50; repo $term/cs50/style50 https://github.com/SwiftlyNoah/style50.git; publish $term/cs50/style50
+commits $HOME/$term/cs50/style50 1
+remote cs1200; repo $term/cs1200 https://github.com/SwiftlyNoah/cs1200.git; publish $term/cs1200
+commits $HOME/$term/cs1200 1
+remote cs61; repo $term/cs61 https://github.com/SwiftlyNoah/cs61.git # not allowed
+# An allowed course repo whose git dir is in ~/coding, the repo there that uses it, and a
+# worktree of cs50 in ~/coding: both listed, both refused.
+remote course; mkdir -p $HOME/coding/course
+git init -q --separate-git-dir $HOME/coding/course/.git $HOME/$term/course
+git -C $HOME/$term/course remote add origin https://github.com/SwiftlyNoah/course.git
+commits $HOME/$term/course 2
+git -C $HOME/$term/cs50 worktree add -q -b wt $HOME/coding/cs50-wt
+commits $HOME/coding/cs50-wt 1
+# Spellings: through a link from outside ~/me, and with ./ and a trailing slash. Widenings: a
+# folder holding repos, a repo outside ~/me, a link in ~/me to one, a path that is not there,
+# and a relative path.
+ln -s $HOME/$term $HOME/school
+ln -s $HOME/coding/equal $HOME/me/equal-link
+for name in cs50 style50 cs1200 cs61 course; before[$name]=$(github_main $name)
+me_remotes() { # repoPush.meRemotes becomes these
+  jq '.repoPush.meRemotes = $ARGS.positional' --args "$@" <$DOTFILES_LOCAL_CONFIG >$tmp/config.next &&
+    mv $tmp/config.next $DOTFILES_LOCAL_CONFIG
+}
+me_remotes "~/$term/cs50" "~/$term/cs50/./style50/" '~/school/cs1200' "~/$term/course" '~/me/academics' \
+  '~/coding/ahead' '~/me/equal-link' '~/me/gone' "$term/cs61"
+repos ${clean:#\~/github/SwiftlyNoah/diverged} "~/$term/cs50" '~/coding/course' '~/coding/cs50-wt'
+run
+allowed="has a GitHub remote, which repoPush.meRemotes allows; never pushed"
+has "meRemotes: an allowed repo with a GitHub remote is shown, not failed" "allow   ~/$term/cs50  $allowed"
+has "meRemotes: an allowed repo inside another one" "allow   ~/$term/cs50/style50  $allowed"
+has "meRemotes: an entry spelled through a link from outside ~/me" "allow   ~/$term/cs1200  $allowed"
+has "meRemotes: an allowed repo whose git dir is elsewhere" "allow   ~/$term/course  $allowed"
+has "meRemotes: a ~/me repo it leaves out is still a failure" \
+  "FAIL    ~/$term/cs61  has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it"
+has "meRemotes: a folder holding repos allows none of them" \
+  'FAIL    ~/me/academics  is in repoPush.meRemotes but is not a repo in ~/me; it allows nothing'
+has "meRemotes: a repo outside ~/me is refused" \
+  'FAIL    ~/coding/ahead  is in repoPush.meRemotes but is not in ~/me; it allows nothing'
+has "meRemotes: a link in ~/me to a repo outside is refused" \
+  'FAIL    ~/me/equal-link  is in repoPush.meRemotes but is not in ~/me; it allows nothing'
+has "meRemotes: a path that is not there is refused" \
+  'FAIL    ~/me/gone  is in repoPush.meRemotes but is not a repo in ~/me; it allows nothing'
+has "meRemotes: a relative path is refused" \
+  "FAIL    $term/cs61  is in repoPush.meRemotes but is not a full path (/ or ~/); it allows nothing"
+has "meRemotes: an allowed repo listed in repoPush.repos is never pushed" "FAIL    ~/$term/cs50  $into"
+has "meRemotes: a repo using an allowed repo's git dir is refused" "FAIL    ~/coding/course  $into"
+has "meRemotes: a worktree of an allowed repo is refused" "FAIL    ~/coding/cs50-wt  $into"
+has "meRemotes: the rest is still pushed" 'push    ~/coding/ahead  1 commit'
+unchanged cs50 style50 cs1200 cs61 course
+check "meRemotes: the cs50 worktree's branch is not on GitHub" \
+  '[[ -z $(git -C $github/cs50.git for-each-ref refs/heads/wt) ]]'
+has "meRemotes: the summary names the allowed repos by folder" \
+  "pushed 1 repo, 9 failures (~/me/academics, ~/coding/ahead, ~/me/equal-link, ~/me/gone, $term/cs61, ~/$term/cs61, ~/coding/course, ~/coding/cs50-wt, ~/$term/cs50), 4 ~/me repos allowed a GitHub remote (course, cs1200, cs50, style50)"
+check "meRemotes: job health fails" \
+  'jq -e ".ok == false and (.summary | startswith(\"pushed 1 repo, 9 failures (~/me/academics, ~/coding/ahead, \"))" $health >/dev/null'
+# With only allowed repos left, the run passes and still pushes none of them.
+rm -rf $tmp/home/$term/cs61 $tmp/home/coding/course $tmp/home/coding/cs50-wt
+rm $tmp/home/me/equal-link
+git -C $HOME/$term/cs50 worktree prune
+me_remotes "~/$term/cs50" "~/$term/cs50/./style50/" '~/school/cs1200'
+repos ${clean:#\~/github/SwiftlyNoah/diverged}
+run
+summary="pushed 0 repos, 0 failures, 3 ~/me repos allowed a GitHub remote (cs1200, cs50, style50)"
+check "meRemotes: only allowed repos: the run passes" '(( run_status == 0 ))'
+has "meRemotes: only allowed repos: the summary" $summary
+check "meRemotes: only allowed repos: job health ok" 'jq -e --arg s $summary ".ok and .summary == \$s" $health >/dev/null'
+unchanged cs50 style50 cs1200
+# A meRemotes that is not a list of paths stops the run: nothing is pushed.
+commits $HOME/coding/ahead 1
+for bad in '"~/me/x"' '[1]' '[""]' '{"a": "~/me/x"}'; do
+  jq --argjson bad $bad '.repoPush.meRemotes = $bad' <$DOTFILES_LOCAL_CONFIG >$tmp/config.next &&
+    mv $tmp/config.next $DOTFILES_LOCAL_CONFIG
+  run
+  check "meRemotes $bad: the run stops, nothing pushed" \
+    '(( run_status == 1 )) && [[ $out == *"repoPush.meRemotes in local/config.json is not a list of paths (README.md'"'"'s Repos on GitHub), so nothing was pushed" ]] && [[ $(github_main ahead) != $(main $HOME/coding/ahead) ]]'
+done
+check "meRemotes not a list: job health" \
+  'jq -e ".ok == false and (.summary | startswith(\"repoPush.meRemotes in local/config.json is not a list of paths\"))" $health >/dev/null'
+rm -rf $tmp/home/me
+rm $tmp/home/school
+
 # What stops a run: no repoPush settings, and GitHub that cannot be reached or signed in to.
 print '{}' >$DOTFILES_LOCAL_CONFIG
 run

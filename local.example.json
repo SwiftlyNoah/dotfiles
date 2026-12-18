@@ -16,7 +16,12 @@
   "deployDays": [],
   "copies": [],
   "archive": null,
-  "repoPush": null,
+  "repoPush": {
+    "owner": null,
+    "repos": [],
+    "skip": [],
+    "meRemotes": []
+  },
   "backup": null,
   "privateFolders": [],
   "sidebarFolders": [],

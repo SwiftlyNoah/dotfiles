@@ -16,8 +16,11 @@
 # of the owner's in ~/coding or ~/github (two levels down) that the list leaves out gets a
 # note, and is not pushed.
 #
-# Nothing in ~/me reaches GitHub. Its repos, at any depth, are never pushed, and one with a
-# GitHub remote (also through an SSH Host alias) is a failure. A listed repo is refused, as a
+# Nothing in ~/me is pushed to GitHub. Its repos, at any depth, are never pushed, and one with a
+# GitHub remote (also through an SSH Host alias) is a failure unless `repoPush.meRemotes` names
+# it: those (course repos cloned from GitHub, say) are shown as allowed, still never pushed. An
+# entry is matched by device and inode, so it names exactly one repo whatever its spelling, and
+# one that is not a repo in ~/me is a failure that allows nothing. A listed repo is refused, as a
 # failure, when anything it has is in ~/me: its folder, its work tree, its git dirs, any of its
 # worktrees, an object store it borrows from (alternates), a remote URL, or a git dir one of
 # ~/me's repos uses. In ~/me means ~/me itself or any folder inside it, judged by device and
@@ -205,6 +208,13 @@ if [[ -z $owner ]]; then
   exit 1
 fi
 skip=(${(L)${(f)"$(local_config '.repoPush.skip[]?')"}})
+# repoPush.meRemotes: absent, null, or a list of paths. Anything else stops the run, so a
+# mistyped value never passes for an empty list.
+if [[ $(local_config '.repoPush.meRemotes | . == null or (type == "array" and all(.[]; type == "string" and . != ""))') != true ]]; then
+  print -r -- "repoPush.meRemotes in local/config.json is not a list of paths (README.md's Repos on GitHub), so nothing was pushed"
+  job_health_fail "repoPush.meRemotes in local/config.json is not a list of paths, so nothing was pushed"
+  exit 1
+fi
 always=(dotfiles claude-pool) # main by pull request only, which GitHub does not enforce for every one
 
 print -- "repo-push $(date '+%Y-%m-%d %H:%M')${push_flags:+, dry run}"
@@ -212,7 +222,8 @@ print -- "repo-push $(date '+%Y-%m-%d %H:%M')${push_flags:+, dry run}"
 home=${HOME:A}
 # ~/me's repos at any depth (a .git folder, or a submodule's or worktree's .git file), never
 # looking inside a .git or node_modules folder, are only checked for GitHub remotes. The git
-# dirs they use are kept, so a repo elsewhere that uses one of them is refused.
+# dirs they use are kept, so a repo elsewhere that uses one of them is refused, whether or not
+# repoPush.meRemotes allows it a GitHub remote.
 me_id=
 file_id $HOME/me && me_id=$REPLY
 # A folder find cannot read could hide a ~/me repo whose git dir lives elsewhere, so then
@@ -226,13 +237,37 @@ if [[ -e $HOME/me ]] &&
 fi
 private=(${(f)found})
 private=(${(ou)private:h})
+private_ids=()
+for repo in $private; do
+  file_id $repo && private_ids+=($REPLY)
+done
+# The ~/me repos repoPush.meRemotes allows a GitHub remote, by device and inode: an entry is
+# exactly one of the repos found above, by any spelling, never a folder holding some.
+allowed_ids=() allowed=()
+for entry in ${(f)"$(local_config '.repoPush.meRemotes[]?')"}; do
+  dir=$(local_path $entry)
+  if [[ $dir != /* ]]; then
+    fail $entry "is in repoPush.meRemotes but is not a full path (/ or ~/); it allows nothing"
+  elif ! me_path $dir; then
+    fail $entry "is in repoPush.meRemotes but is not in ~/me; it allows nothing"
+  elif file_id $dir && (( ${private_ids[(Ie)$REPLY]} )); then
+    allowed_ids+=($REPLY)
+  else
+    fail $entry "is in repoPush.meRemotes but is not a repo in ~/me; it allows nothing"
+  fi
+done
 me_git_dirs=()
 for repo in $private; do
   for dir in ${(f)"$(git -C $repo rev-parse --path-format=absolute --git-common-dir --absolute-git-dir 2>/dev/null)"}; do
     file_id $dir && me_git_dirs+=($REPLY)
   done
-  on_github $repo &&
+  on_github $repo || continue
+  if file_id $repo && (( ${allowed_ids[(Ie)$REPLY]} )); then
+    row allow ${repo/#$home/\~} "has a GitHub remote, which repoPush.meRemotes allows; never pushed"
+    allowed+=(${repo:t}) # by folder name, so job health's one line has room for them
+  else
     fail ${repo/#$home/\~} "has a GitHub remote, and nothing in ~/me may reach GitHub; nothing pushed from it"
+  fi
 done
 plural $#private repo
 (( $#private )) && row never "~/me" "$REPLY, checked for GitHub remotes only"
@@ -343,6 +378,10 @@ plural $pushed repo
 summary="${${dry_run:#0}:+would have }pushed $REPLY"
 plural $#failed failure
 summary+=", $REPLY${failed:+ (${(j:, :)failed})}"
+if (( $#allowed )); then
+  plural $#allowed "~/me repo"
+  summary+=", $REPLY allowed a GitHub remote (${(j:, :)allowed})"
+fi
 if (( $#unlisted )); then
   plural $#unlisted "unlisted repo"
   summary+=", $REPLY (${(j:, :)unlisted})"

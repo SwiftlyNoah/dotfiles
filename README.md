@@ -285,9 +285,10 @@ fine way to start.
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), the repos `repo-push` keeps pushed (`repoPush`: the
-  GitHub `owner` whose repos it pushes, the `repos` it pushes, by path, and the repo names to
-  `skip` because their main takes pull requests only; `null` pushes nothing), what `mac-backup`
-  backs up and where (`backup`, below; `null` for no backups), and
+  GitHub `owner` whose repos it pushes, the `repos` it pushes, by path, the repo names to
+  `skip` because their main takes pull requests only, and `meRemotes`, the repos in `~/me`, by
+  path, that may have a GitHub remote; `null`, or an `owner` of `null`, pushes nothing), what
+  `mac-backup` backs up and where (`backup`, below; `null` for no backups), and
   the folders whose data must never leave this Mac, where `claude-deepseek` refuses to start
   (`privateFolders`), and the folders Finder's sidebar lists under Favorites, in order
   (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
@@ -462,7 +463,13 @@ note in the log and in job health, and is not pushed.
 Nothing in `~/me` is pushed. A listed repo is refused, as a failure, when anything it has is in
 `~/me`: its folder, its work tree, its git dirs, a worktree, an object store it borrows from,
 a remote, or a git dir one of `~/me`'s repos uses. That is judged by device and inode, so no
-spelling of the path gets past. A repo anywhere in `~/me` with a GitHub remote is a failure.
+spelling of the path gets past. A repo anywhere in `~/me` with a GitHub remote is a failure,
+unless `repoPush.meRemotes` names it (a course repo cloned from GitHub, say): then it shows in
+the log and the summary as allowed, and is still never pushed, nor is a repo elsewhere that
+uses its git data. Each entry is a path (a leading `~` for home) matched by device and inode
+to exactly one repo in `~/me`, so a link or another spelling names the same repo and a folder
+holding repos allows none of them; an entry that is not a repo in `~/me` is a failure that
+allows nothing, and a `meRemotes` that is not a list of paths stops the run.
 `repo-push --dry-run` shows what it would push.
 
 ## Backups
