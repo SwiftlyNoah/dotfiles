@@ -316,6 +316,17 @@ in
     reattach = true;
   };
 
+  # Root commands agents may run without a password, so long missions don't stop for a password
+  # (Noah, 2026-12-18). Each one either only reads or has fixed arguments, and none of them runs
+  # code an agent can edit: no darwin-rebuild (it builds this repo, which agents edit, so it would
+  # be root for anyone who can write here) and no shells. Everything else still asks for Touch ID.
+  security.sudo.extraConfig = ''
+    Cmnd_Alias AGENT_READ = /usr/bin/du, /usr/bin/tmutil listlocalsnapshots *, /usr/sbin/lsof
+    Cmnd_Alias AGENT_SPACE = /usr/bin/tmutil thinlocalsnapshots *, /usr/bin/tmutil deletelocalsnapshots *, /nix/var/nix/profiles/default/bin/nix-collect-garbage --delete-older-than 14d
+    Cmnd_Alias AGENT_PORTAL = /Library/Application\ Support/noahbrauner/bin/install.sh ""
+    ${user} ALL=(root) NOPASSWD: AGENT_READ, AGENT_SPACE, AGENT_PORTAL
+  '';
+
   launchd.daemons = {
     # What other accounts on this Mac (a friend's, and the services' own users) may not reach,
     # enforced by pf, since every account shares 127.0.0.1 and the Mac's one tailnet:
