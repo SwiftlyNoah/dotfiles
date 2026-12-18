@@ -31,6 +31,8 @@ fi
 root=$(mktemp -d)
 trap '[[ -x /usr/bin/chflags ]] && /usr/bin/chflags -R nouchg $root; chmod -R u+w $root; rm -rf $root' EXIT
 export HOME=$root/home USER=mac-backup-test JOB_HEALTH_DIR=$root/health MAC_BACKUP_TMP=$root/tmp
+# One name for this Mac all through: the host name the network gives it can change mid-run.
+export MAC_BACKUP_HOST=Test-Mac
 export MAC_BACKUP_SECURITY="$root/key chain/security" STUB_KEYCHAIN=$root/keychain
 # A made-up /Volumes, and a stand-in tmutil whose one Time Machine destination is in it.
 export MAC_BACKUP_VOLUMES=$root/Volumes MAC_BACKUP_TMUTIL=$root/tmutil
@@ -464,7 +466,7 @@ if [[ -e $STUB_SERVE/cut && $* == *" serve restic "* ]] && ! mkdir $STUB_SERVE/c
 fi
 exec /bin/sh -c ${${line#*command=\"}%%\"*}' >$MAC_BACKUP_SSH
 chmod +x $MAC_BACKUP_SSH
-this_host=$(scutil --get LocalHostName 2>/dev/null) || this_host=${HOST%%.*}
+this_host=$MAC_BACKUP_HOST
 offsite() { # [serve JSON], [more of the target's keys]
   print -r -- "{\"backup\": {\"host\": \"$this_host\", \"targets\": [{\"name\": \"offsite\", \"ssh\": \"serving-mac\"${1:+, \"serve\": $1}${2:-, \"staleAfterDays\": 3}}],
     \"sources\": [{\"path\": \"~/me\"}], \"bundles\": []}}" >$DOTFILES_LOCAL_CONFIG
