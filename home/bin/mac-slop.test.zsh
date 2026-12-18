@@ -251,8 +251,9 @@ git -C $P worktree add -q $H/dev/wt-gone goneb && rm -rf $H/dev/wt-gone
 print change >>$P/README && GIT_COMMITTER_DATE="@$EPOCHSECONDS +0000" git -C $P stash -q
 # Old projects with no remote and uncommitted work.
 for r in one two; { new_repo $H/dev/old/$r && print edit >>$H/dev/old/$r/README; }
-# Repos --fix leaves alone, each with a merged branch idle for 100 days.
-for r in $H/coding/appier $H/coding/noah-os $H/me/mod; do
+# Repos --fix leaves alone, each with a merged branch idle for 100 days. A course folder holds
+# a repo with another nested in it.
+for r in $H/coding/appier $H/coding/noah-os $H/me/mod $H/coding/courses/cs50{,/check50-problems}; do
   new_repo $r && git -C $r branch keep-me
 done
 
@@ -266,6 +267,7 @@ fill $H/dev/activejs/node_modules/pkg/index.js 1100 && print app >$H/dev/activej
 fill $H/dev/openjs/node_modules/pkg/index.js 1100
 fill $H/dev/tools/node_modules/pkg/index.js 1100
 fill $H/coding/appier/node_modules/pkg/index.js 1100
+fill $H/coding/courses/cs1200/node_modules/pkg/index.js 1100
 fill $H/coding/.swarm/missions/m/node_modules/pkg/index.js 1100
 fill $H/coding/.swarm-appier/missions/m/node_modules/pkg/index.js 1100
 fill $H/medical/x/node_modules/pkg/index.js 1100
@@ -394,6 +396,9 @@ said "~/me's repos are checked for a remote" "A repo with no remote  $H/me/mod"
 said_as "Appier's merged branches are report only" noah "1 local branch merged into main, idle 14 days: keep-me  $H/coding/appier"
 said_as "a live checkout's merged branches are report only" noah "1 local branch merged into main, idle 14 days: keep-me  $H/coding/noah-os"
 not_said "~/me's branches are not looked at" "keep-me  $H/me/mod"
+said_as "a course repo's merged branches are report only" noah "1 local branch merged into main, idle 14 days: keep-me  $H/coding/courses/cs50"
+said_as "a nested course repo's merged branches are report only" noah \
+  "1 local branch merged into main, idle 14 days: keep-me  $H/coding/courses/cs50/check50-problems"
 
 said_as "node_modules in an idle tree goes to --fix" fix "node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
 mb_of "deps    node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
@@ -404,6 +409,7 @@ not_said "node_modules in an active tree" "activejs"
 said "node_modules a process has open stays" "node_modules in a tree idle for 60 days, but a process has it open  $H/dev/openjs/node_modules"
 said "node_modules in a tree a launch agent names stays" "but a launch agent names it  $H/dev/tools/node_modules"
 said "Appier's node_modules stays" "but it is in an excluded area  $H/coding/appier/node_modules"
+said "a course's node_modules stays" "but it is in an excluded area  $H/coding/courses/cs1200/node_modules"
 said "~/coding/.swarm's node_modules stays" "but it is in an excluded area  $H/coding/.swarm/missions/m/node_modules"
 said "~/coding/.swarm-appier's node_modules stays" "but it is in an excluded area  $H/coding/.swarm-appier/missions/m/node_modules"
 said_as "node_modules in a tree named like a command is still found" fix "node_modules in a tree idle for 60 days  $evil_tree/node_modules"
@@ -483,10 +489,11 @@ check "--fix keeps dirty worktrees, an ignored .env and open ones" '[[ -f $H/dev
 check "--fix keeps ~/coding/.worktrees" '[[ -d $H/coding/.worktrees/proj-x ]] && git -C $P show-ref -q --verify refs/heads/swarmb'
 check "--fix keeps the stash" 'git -C $P show-ref -q --verify refs/stash'
 check "--fix keeps Appier's, a live checkout's and ~/me's branches" 'have_branch keep-me $H/coding/appier $H/coding/noah-os $H/me/mod'
+check "--fix keeps the course repos' branches" 'have_branch keep-me $H/coding/courses/cs50{,/check50-problems}'
 check "--fix deletes node_modules in an idle tree" '[[ ! -e $H/dev/oldjs/node_modules && ! -e $evil_tree/node_modules ]]'
 check "--fix keeps Pods and .venv" 'dirs_exist $H/dev/oldjs/ios/Pods $H/dev/oldpy/.venv'
 check "--fix keeps node_modules that is open, active, or excluded" \
-  'dirs_exist $H/{dev/openjs,dev/activejs,coding/appier,coding/.swarm/missions/m,coding/.swarm-appier/missions/m,medical/x}/node_modules'
+  'dirs_exist $H/{dev/openjs,dev/activejs,coding/appier,coding/courses/cs1200,coding/.swarm/missions/m,coding/.swarm-appier/missions/m,medical/x}/node_modules'
 [[ -n $plutil ]] && check "--fix keeps node_modules in a tree a launch agent names" 'dirs_exist $H/dev/tools/node_modules'
 [[ -n $plutil ]] && check "--fix keeps node_modules in a tree a plist holding a date names" 'dirs_exist $H/dev/datedjs/node_modules'
 check "--fix skips uv while a process has a file in its cache open" '! called "uv cache prune" && [[ $(<$tmp/out) == *"(--fix: skipped, a process has $H/.cache/uv/archive-v0/mod.so open)"* ]]'
