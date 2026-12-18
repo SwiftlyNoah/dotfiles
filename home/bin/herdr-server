@@ -1,0 +1,89 @@
+#!/bin/zsh
+# Keeps this account's herdr server in the login session (Aqua), where its panes can use the
+# login keychain, gh's token and Touch ID for sudo (home/lib/herdr-session.zsh says why).
+#
+#   herdr-server          what the herdr-server login agent (home.nix) runs at login: `herdr
+#                         server`, waiting for it and exiting with its status, so launchd starts
+#                         it again after a crash but not after `herdr server stop` (status 0).
+#                         The server leads a session of its own, as a server herdr starts itself
+#                         does: herdr reports one that doesn't as not detached, and the MacBook's
+#                         herdr then refuses to attach. A launchd job leads its process group,
+#                         which can't start a session, so the server is a child, and a SIGTERM
+#                         (logout) is passed on to it. When a server already answers it leaves
+#                         that one alone and exits 0, so there is never a second server.
+#   herdr-server ensure   makes sure a server answers before herdr attaches: when none does, it
+#                         starts the login agent (launchctl kickstart, which works from SSH too)
+#                         and waits for its server. Outside the login session with no agent to
+#                         start (no one logged in at the screen), it refuses, since herdr would
+#                         start a server there. The zsh startup files run it before an SSH
+#                         client attaches, and the herdr function before plain `herdr`.
+#
+# HERDR_SERVER_WAIT is how many seconds ensure waits for the agent's server (15), and
+# HERDR_SERVER_PATH the PATH it runs with, for tests.
+emulate -L zsh
+setopt no_unset pipe_fail
+# launchd gives the job a bare PATH, without Homebrew's herdr; every pane inherits it.
+typeset -U path
+export PATH=${HERDR_SERVER_PATH:-/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH}
+zmodload zsh/datetime
+zmodload zsh/zselect
+source "${0:A:h:h}/lib/herdr-session.zsh"
+
+if [[ ${1:-} != (|ensure) ]]; then
+  print -u2 -r -- "Usage: herdr-server [ensure]"
+  exit 2
+fi
+if (( ! $+commands[herdr] )); then
+  # 127, like a shell's command not found: launchd tries the agent again (a Homebrew upgrade
+  # replacing it), and ensure stops herdr from attaching.
+  print -u2 -r -- "herdr-server: herdr not found"
+  exit 127
+fi
+
+case ${1:-} in
+  '')
+    if herdr_server_running; then
+      herdr_server_state
+      print -r -- "$(strftime '%F %T' $EPOCHSECONDS) a herdr server already answers, so this one does not start: $REPLY"
+      exit 0
+    fi
+    # launchd gives the job a bare environment, and every pane inherits the server's.
+    export LANG=${LANG:-en_US.UTF-8}
+    unset XPC_SERVICE_NAME XPC_FLAGS
+    server=
+    setopt no_bg_nice # zsh lowers the priority of what it runs in the background by default
+    trap '[[ -n $server ]] || exit 143; kill -TERM $server 2>/dev/null' TERM HUP INT
+    perl -MPOSIX -e 'POSIX::setsid() or die "herdr-server: setsid: $!\n"; exec @ARGV or die "herdr-server: $!\n"' \
+      herdr server &
+    server=$!
+    wait $server
+    st=$?
+    # A signal ends the wait early; wait again until the server is gone.
+    while kill -0 $server 2>/dev/null; do
+      wait $server
+      st=$?
+    done
+    # A server gone before the trap returned leaves the signal's 143 above, and zsh keeps its
+    # status for this wait. One already waited for isn't a child any more (127): st has its status.
+    wait $server 2>/dev/null
+    again=$?
+    (( again == 127 )) || st=$again
+    exit $st
+    ;;
+  ensure)
+    herdr_server_running && exit 0
+    job=gui/$UID/$HERDR_SERVER_LABEL
+    if launchctl print $job >/dev/null 2>&1; then
+      launchctl kickstart $job >/dev/null 2>&1
+      repeat $(( ${HERDR_SERVER_WAIT:-15} * 5 )); do
+        herdr_server_running && exit 0
+        zselect -t 20
+      done
+      print -u2 -r -- "herdr-server: the login agent started, but no herdr server answered within ${HERDR_SERVER_WAIT:-15} s. See ~/Library/Logs/herdr-server.log and ~/.config/herdr/herdr-server.log."
+      exit 1
+    fi
+    herdr_in_login_session $$ && exit 0
+    print -u2 -r -- "herdr-server: no herdr server is running for $USERNAME, and one started from here would run outside the login session, where its panes can't use the login keychain, gh or Touch ID. Log in at the Mac's screen (Screen Sharing works): the herdr-server login agent starts it there, and then this connects."
+    exit 1
+    ;;
+esac
