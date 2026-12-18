@@ -1,0 +1,479 @@
+#!/bin/zsh
+# Checks home/bin/studio-watch: enrollment, what each kind of outage pushes and when, the wake,
+# away and blip rules, re-binding a new Tailscale node, every coverage problem, the drill,
+# snooze, and the files it keeps. Run: zsh home/bin/studio-watch.test.zsh
+# It runs under sandbox-exec (home/lib/test-sandbox.zsh), which refuses ssh, ssh-keyscan,
+# Tailscale, claude-pool, osascript and outbound connections, and proves it before anything
+# runs. studio-watch runs as its own zsh -f in test mode (STUDIO_WATCH_TEST=1), so it refuses to
+# start unless every tool it would run is one of the fakes below, in this test's temp folder.
+# The fakes read a made-up world (node IDs in 100.64.0.0/10, keys made up here, a router on
+# 192.168.77.0/24) and log their arguments; the clock is STUDIO_WATCH_NOW.
+emulate -L zsh
+setopt extended_glob
+source ${0:A:h:h}/lib/test-sandbox.zsh
+test_sandbox $0 "$@"
+test_sandbox_canary
+before=$(test_sandbox_untouched)
+
+zmodload -F zsh/datetime b:strftime
+script=${0:A:h}/studio-watch
+zsh_bin=$(whence -p zsh)
+tmp=$(mktemp -d)
+tmp=${tmp:A}
+trap 'chmod -R u+w $tmp; rm -rf $tmp' EXIT
+W=$tmp/world S=$tmp/state H=$tmp/health B=$tmp/bin
+mkdir -p $B $tmp/home
+for tool in jq mktemp mkdir chmod mv rm; ln -s ${commands[$tool]:?$tool is not installed} $B/$tool
+export TZ=America/New_York
+
+integer fails=0 st now
+pass() { print -- "ok    $1"; }
+fail() { print -- "FAIL  $1\n      ${2:-}"; fails+=1; }
+check() { # what, zsh condition
+  if eval $2; then pass $1; else fail $1 "$2\n      out: $out\n      err: $err"; fi
+}
+at() { local e; strftime -r -s e '%Y-%m-%dT%H:%M' $1; REPLY=$e; } # Eastern wall time to epoch
+iso() { TZ=UTC0 strftime -s REPLY '%Y-%m-%dT%H:%M:%S.250000Z' $1; }
+
+# Made-up host keys: the Studio's normal ones, its before-unlock one, and a stranger's.
+made_up() { local i k=AAAAC3NzaC1lZDI1NTE5AAAAI; for i in {1..43}; k+=${${(s::):-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789}[RANDOM % 62 + 1]}; REPLY=$k; }
+made_up; NORMAL_ED=$REPLY; made_up; NORMAL_EC=$REPLY; made_up; PRE_ED=$REPLY; made_up; STRANGER=$REPLY
+readonly LAN=192.168.77.7 TS_IP=100.64.0.7 STUDIO_ID=nStudio0001CNTRL
+
+# ---- the fakes
+
+cat_fake() { # name, body (zsh): each logs its arguments first
+  print -r -- "#!$zsh_bin -f
+print -r -- \"$1 \$*\" >>$W/calls.log
+$2" >$B/$1
+  chmod +x $B/$1
+}
+cat_fake fake-tailscale '
+[[ $* == "status --json" ]] || exit 64
+case $(<'$W'/tailscale.mode) in
+  junk) print "this is not json" ;;
+  fail) exit 1 ;;
+  slow) zmodload zsh/zselect; zselect -t 500; print -r -- "$(<'$W'/tailscale.json)" ;;
+  *) print -r -- "$(<'$W'/tailscale.json)" ;;
+esac'
+cat_fake fake-keyscan '
+[[ -r '$W'/scan/${@[-1]} ]] && print -r -- "$(<'$W'/scan/${@[-1]})"
+exit 0'
+cat_fake fake-route '
+[[ $* == "-n get default" && -r '$W'/gateway ]] || { print -u2 "route: not in table"; exit 1; }
+print -r -- "   route to: default
+destination: default
+    gateway: $(<'$W'/gateway)
+  interface: en1"'
+cat_fake fake-arp '
+[[ $1 == -n ]] || exit 64
+print -r -- "? ($2) at $(<'$W'/router) on en1 ifscope [ethernet]"'
+cat_fake fake-sysctl '
+print -r -- "{ sec = $(<'$W'/waketime), usec = 431000 } Wed Dec 16 03:00:00 2026"
+print -r -- "{ sec = 1000, usec = 0 } Thu Jan  1 00:16:40 1970"'
+cat_fake fake-notify '
+case "$1 $2 $3" in
+  "remote devices --json") print -r -- "$(<'$W'/devices.json)" ;;
+  "remote local-notices status") print -r -- "$(<'$W'/local.json)" ;;
+  "remote notify --status") print -r -- "$(<'$W'/notify-status)" ;;
+  "remote notify --source")
+    code=$(<'$W'/notify-exit)
+    (( code )) && { print -u2 "claude-pool: local notices are off on this Mac"; exit $code; }
+    print -r -- "${@[6]}|${@[10]}|${@[12]}" >>'$W'/pushes
+    print queued ;;
+  *) exit 64 ;;
+esac'
+
+# ---- the world
+
+tailnet() { # Studio online (true or false), last seen (epoch, 0 for the zero time), then
+  # name=value: self (online), backend, id, ip, expiry (epoch), extra (more peers as JSON)
+  local online=$1 seen=$2 self=true backend=Running id=$STUDIO_ID ip=$TS_IP expiry=0 extra='{}' kv
+  shift 2
+  for kv; local $kv
+  local seen_iso=0001-01-01T00:00:00Z expiry_iso=
+  (( seen )) && { iso $seen; seen_iso=$REPLY; }
+  (( expiry )) && { iso $expiry; expiry_iso=$REPLY; }
+  jq -n --arg backend $backend --argjson self $self --arg id $id --arg ip $ip --argjson online $online \
+    --arg seen "$seen_iso" --arg expiry "$expiry_iso" --argjson extra $extra '
+    {BackendState: $backend, Self: {HostName: "laptop-test", Online: $self},
+     Peer: ({"nodekey:aa01": ({ID: $id, HostName: "studio-test", DNSName: "studio-test.example.ts.net.",
+       OS: "macOS", Online: $online, LastSeen: $seen, TailscaleIPs: [$ip, "fd7a:115c:a1e0::7"],
+       CurAddr: "192.168.77.7:41641"} + (if $expiry == "" then {} else {KeyExpiry: $expiry} end))} + $extra)}' \
+    >$W/tailscale.json
+}
+scan() { # address, what answers: normal, prelogin, banner (normal keys, the other banner), other or none
+  local banner="SSH-2.0-OpenSSH_9.9" keys=("ssh-ed25519 $NORMAL_ED" "ecdsa-sha2-nistp256 $NORMAL_EC")
+  case $2 in
+    none) rm -f $W/scan/$1; return ;;
+    prelogin) banner="SSH-2.0-OpenSSH_9.8 prelogin" keys=("ssh-ed25519 $PRE_ED") ;;
+    banner) banner="SSH-2.0-OpenSSH_9.8 prelogin" ;;
+    other) keys=("ssh-ed25519 $STRANGER") ;;
+  esac
+  local k out=
+  for k in $keys; out+="# $1:22 $banner"$'\n'"$1 $k"$'\n'
+  print -rn -- $out >$W/scan/$1
+}
+network() { # home or away (another router, on the same subnet)
+  print 192.168.77.1 >$W/gateway
+  [[ $1 == home ]] && print a0:36:bc:1:2:3 >$W/router || print de:ad:be:ef:0:1 >$W/router
+}
+woke() { print $1 >$W/waketime; }
+
+sw() { # runs studio-watch at $now; sets $st, $out and $err
+  env -i PATH=$B HOME=$tmp/home TZ=$TZ STUDIO_WATCH_TEST=1 STUDIO_WATCH_TEST_ROOT=$tmp STUDIO_WATCH_NOW=$now \
+    STUDIO_WATCH_TAILSCALE=${tailscale_path-$B/fake-tailscale} STUDIO_WATCH_NOTIFY=${notify_path-$B/fake-notify} \
+    STUDIO_WATCH_KEYSCAN=$B/fake-keyscan STUDIO_WATCH_ROUTE=$B/fake-route STUDIO_WATCH_ARP=$B/fake-arp \
+    STUDIO_WATCH_SYSCTL=$B/fake-sysctl STUDIO_WATCH_STATE=$S JOB_HEALTH_DIR=$H \
+    DOTFILES_LOCAL_CONFIG=$tmp/config.json STUDIO_WATCH_TAILSCALE_TIMEOUT=1 \
+    TMPDIR=$tmp $zsh_bin -f $script "$@" >$tmp/out 2>$tmp/err
+  st=$?
+  out=$(<$tmp/out) err=$(<$tmp/err)
+}
+at_check() { now=$1; sw check; }
+pushes() { local -a l; [[ -s $W/pushes ]] && l=(${(f)"$(<$W/pushes)"}); REPLY=$#l; }
+pushed() { [[ -s $W/pushes ]] && print -r -- "$(<$W/pushes)"; } # key|title|body, one a line
+health() { jq -e $1 $H/studio-watch.json >/dev/null 2>&1; } # a jq condition on job health
+state() { jq -r --arg k $1 '.[$k] // ""' $S/state.json; } # one value of the flat state
+problems() { # the open problems, by name
+  local -a names=(${(f)"$(jq -r 'keys[] | select(test("^problem\\..*\\.since$")) | split(".")[1]' $S/state.json)"})
+  REPLY=${(j: :)names}
+}
+keyscans() { local -a l=(${(M)${(f)"$(<$W/calls.log)"}:#fake-keyscan *}); REPLY=$#l; }
+
+at 2026-12-16T03:00; readonly T0=$REPLY # a Wednesday
+print '{"studioWatch": null}' >$tmp/config.json
+
+fresh() { # a new world, enrolled at home with the Studio up, the drill off
+  [[ -r $W/calls.log ]] && print -r -- "$(<$W/calls.log)" >>$tmp/all-calls.log
+  rm -rf $W $S $H
+  mkdir -p $W/scan
+  : >$W/calls.log
+  print ok >$W/tailscale.mode
+  print 0 >$W/notify-exit
+  print '[{"name": "Test Phone", "push": true, "held": null}]' >$W/devices.json
+  print '{"on": true, "sources": ["studio-watch"]}' >$W/local.json
+  print '{"key": "x", "status": "sent"}' >$W/notify-status
+  unset tailscale_path notify_path
+  now=$T0
+  network home; tailnet true $T0; scan $LAN normal; scan $TS_IP normal; woke $(( T0 - 3600 ))
+  sw enroll
+  (( st == 0 )) || fail "enroll in fresh" "$out $err"
+  enroll_out=$out
+  sw drill off
+}
+prelogin() { # enroll --prelogin while the Studio's home address shows $1, then up again
+  tailnet false $now; scan $LAN $1
+  sw enroll --prelogin
+  tailnet true $now; scan $LAN normal
+}
+outage() { # from $1 on: offline, last seen then, its home address showing $2 (or away)
+  tailnet false $1
+  if [[ $2 == away ]]; then network away; else network home; scan $LAN $2; fi
+}
+
+# ---- enrollment
+
+fresh
+check "enroll records the node, home address, router and keys" \
+  '[[ "$(state enrolled.id) $(state enrolled.lan) $(state enrolled.router) $(state enrolled.banner)" == "$STUDIO_ID $LAN a0:36:bc:01:02:03 SSH-2.0-OpenSSH_9.9" && $(state enrolled.keys) == "ecdsa-sha2-nistp256 $NORMAL_EC"$'"'"'\n'"'"'"ssh-ed25519 $NORMAL_ED" ]]'
+check "enroll suggests the before-unlock record next" '[[ $enroll_out == *"enroll --prelogin"* ]]'
+check "state is 0600 in a 0700 folder" '[[ -n $S(N/f700) && -n $S/state.json(N.f600) ]]'
+scan $LAN other; sw enroll
+check "enroll refuses a home address whose keys differ from the Studio's over Tailscale" \
+  '(( st == 2 )) && [[ $err == *"its host keys differ"* ]]'
+scan $LAN normal; tailnet false $now; sw enroll
+check "enroll refuses a Studio that is offline" '(( st == 2 )) && [[ $err == *"offline on Tailscale"* ]]'
+tailnet true $now; sw enroll --prelogin
+check "enroll --prelogin refuses while the Studio is online" '(( st == 2 )) && [[ $err == *"online on Tailscale"* ]]'
+prelogin prelogin
+check "different keys before unlock: distinct keys" '[[ $(state enrolled.distinct) == keys ]]'
+prelogin banner
+check "the same keys and another banner: distinct banner" '[[ $(state enrolled.distinct) == banner ]]'
+prelogin normal
+check "the same keys and banner: distinct none" '[[ $(state enrolled.distinct) == none ]]'
+tailnet false $now; scan $LAN none; sw enroll --prelogin
+check "no answer before unlock: refused, the record unchanged" \
+  '(( st == 2 )) && [[ $err == *"may not join Wi-Fi"* && $(state enrolled.distinct) == none ]]'
+
+# ---- the Studio up all along
+
+fresh
+at_check $T0
+check "up: the first check logs one line" '(( st == 0 )) && [[ $out == *" online" && $out != *$'"'"'\n'"'"'* ]]'
+at_check $(( T0 + 300 )); at_check $(( T0 + 600 ))
+check "up: then nothing" '[[ -z $out ]]'
+pushes; check "up: no push" '(( REPLY == 0 ))'
+check "up: job health ok" 'health ".label == \"studio-watch\" and .ok == true and .every_minutes == 5"'
+
+# ---- the FileVault screen at home
+
+for distinct in prelogin banner; do
+  fresh; prelogin $distinct
+  at_check $T0
+  t1=$(( T0 + 1000 ))
+  outage $t1 $distinct
+  at_check $(( t1 + 300 ))
+  pushes; check "FileVault ($distinct): nothing after one check" '(( REPLY == 0 ))'
+  at_check $(( t1 + 600 ))
+  pushes; check "FileVault ($distinct): one push on the second, 10 minutes gone" '(( REPLY == 1 ))'
+  check "FileVault ($distinct): its title, time and key" \
+    '[[ $(pushed) == "studio-watch:filevault:$t1|Studio waits at FileVault|Your Mac Studio restarted and has waited at the FileVault screen since 3:16 am. Nothing runs on it until you unlock it at its keyboard." ]]'
+  at_check $(( t1 + 900 )); at_check $(( t1 + 1800 ))
+  pushes; check "FileVault ($distinct): no second push" '(( REPLY == 1 ))'
+  tailnet true $(( t1 + 2100 )); scan $LAN normal; at_check $(( t1 + 2100 ))
+  pushes; check "FileVault ($distinct): back online clears the outage without a push" \
+    '(( REPLY == 1 )) && [[ -z $(state outage.start) && $out == *"back on Tailscale after 35m"* ]]'
+done
+
+# ---- answers at home that can't tell the FileVault screen apart
+
+for enrolled in none unset; do
+  fresh; [[ $enrolled == none ]] && prelogin normal
+  t1=$(( T0 + 1000 ))
+  outage $t1 normal
+  for m in 5 10 15 20 25; at_check $(( t1 + m * 60 ))
+  pushes; check "distinct $enrolled: nothing before 30 minutes" '(( REPLY == 0 ))'
+  at_check $(( t1 + 1800 ))
+  check "distinct $enrolled: the neutral push at 30" \
+    '[[ $(pushed) == "studio-watch:neutral:$t1|Studio is off Tailscale|Your Mac Studio still answers at home but has been off Tailscale since 3:16 am. It may be waiting at the FileVault screen, or Tailscale stopped on it." ]]'
+done
+
+# ---- the FileVault screen seen once, then the normal server
+
+fresh; prelogin prelogin
+t1=$(( T0 + 1000 ))
+outage $t1 prelogin; at_check $(( t1 + 300 ))
+scan $LAN normal
+for m in 10 15 20 25; at_check $(( t1 + m * 60 ))
+pushes; check "prelogin once, then normal: no FileVault push" '(( REPLY == 0 ))'
+at_check $(( t1 + 1800 ))
+check "then the normal server at 30 minutes: off Tailscale while on" \
+  '[[ $(pushed) == "studio-watch:tailscale:$t1|Studio is off Tailscale|Your Mac Studio is on but has been off Tailscale since 3:16 am, so your phone can'"'"'t reach it." ]]'
+
+# ---- silent and a stranger at home
+
+fresh; prelogin prelogin
+t1=$(( T0 + 1000 ))
+outage $t1 none
+for m in 5 10 15 20 25; at_check $(( t1 + m * 60 ))
+pushes; check "silent: nothing before 30 minutes" '(( REPLY == 0 ))'
+at_check $(( t1 + 1800 ))
+check "silent: off the network at 30" \
+  '[[ $(pushed) == "studio-watch:network:$t1|Studio is off the network|Your Mac Studio hasn'"'"'t answered since 3:16 am, on Tailscale or at home. It'"'"'s off or lost Wi-Fi." ]]'
+fresh; prelogin prelogin
+outage $t1 other
+for m in 5 10 30 35; at_check $(( t1 + m * 60 ))
+check "an unknown host key: logged as unexpected, pushed as off the network, never FileVault" \
+  '[[ $(pushed) == studio-watch:network:* && $(<$W/calls.log) != *filevault* ]]'
+
+# ---- away from home
+
+fresh; prelogin prelogin
+t1=$(( T0 + 1000 ))
+outage $t1 away
+: >$W/calls.log
+for m in 5 24 29; at_check $(( t1 + m * 60 ))
+pushes; check "away: nothing at 29 minutes" '(( REPLY == 0 ))'
+at_check $(( t1 + 1800 ))
+check "away: went offline at 30" \
+  '[[ $(pushed) == "studio-watch:away:$t1|Studio went offline|Your Mac Studio has been off Tailscale since 3:16 am. From here I can'"'"'t tell why; it may be waiting at the FileVault screen." ]]'
+keyscans; check "away: a network with another router (the same subnet) is never probed" '(( REPLY == 0 ))'
+network home; scan $LAN prelogin
+at_check $(( t1 + 2100 )); at_check $(( t1 + 2400 ))
+pushes; check "then home, at the FileVault screen: the precise push too" \
+  '(( REPLY == 2 )) && [[ ${${(f)"$(pushed)"}[2]} == studio-watch:filevault:$t1\|* ]]'
+
+# ---- a Tailscale key that expired
+
+fresh
+t1=$(( T0 + 1000 ))
+tailnet false $t1 expiry=$(( t1 - 60 )); network away
+at_check $(( t1 + 1500 )); at_check $(( t1 + 1800 ))
+check "an expired key: its own push" '[[ $(pushed) == "studio-watch:expired:$t1|Studio'"'"'s Tailscale key expired|"* ]]'
+
+# ---- this Mac just woke, or can't judge
+
+fresh
+wake=$(( T0 + 36000 ))
+tailnet false $T0; network home; scan $LAN none; woke $wake
+at_check $(( wake + 60 ))
+pushes; check "a minute after a wake with an old outage: cannot judge, no push" \
+  '(( REPLY == 0 )) && [[ $out == *"cannot judge: this Mac just woke"* ]]'
+at_check $(( wake + 240 ))
+pushes; check "4 minutes awake: judged, nothing yet" '(( REPLY == 0 ))'
+at_check $(( wake + 540 ))
+pushes; check "9 minutes awake: the push, with the time last seen" \
+  '(( REPLY == 1 )) && [[ $(pushed) == *"since 3:00 am, on Tailscale"* ]]'
+fresh
+tailnet false $T0 self=false; scan $LAN none
+for m in 40 45 50; at_check $(( T0 + m * 60 ))
+pushes; check "this Mac offline: cannot judge, no push, no problem" \
+  '(( REPLY == 0 )) && health ".ok" && [[ $(state observation.state) == "cannot judge: this Mac is offline" ]]'
+tailnet false $T0 backend=Stopped
+for m in 55 60; at_check $(( T0 + m * 60 ))
+pushes; check "this Mac's Tailscale stopped: cannot judge, no push" '(( REPLY == 0 )) && health ".ok"'
+# A judged check, then this Mac asleep 8 hours: the old finding doesn't make a pair.
+fresh
+tailnet false $T0; network home; scan $LAN none
+at_check $(( T0 + 2400 ))
+woke $(( T0 + 30000 )); at_check $(( T0 + 30000 + 200 ))
+pushes; check "a finding from before a sleep doesn't count toward the two" '(( REPLY == 0 ))'
+
+# ---- the tailscale command
+
+for mode in junk fail slow; do
+  fresh; tailnet false $T0; scan $LAN none
+  print $mode >$W/tailscale.mode
+  for m in 40 45; at_check $(( T0 + m * 60 ))
+  pushes; check "tailscale $mode: a tailscale-cli problem, no push" \
+    '(( REPLY == 0 )) && health ".ok == false and (.summary | startswith(\"tailscale-cli: \"))"'
+done
+fresh; tailscale_path=; at_check $(( T0 + 300 ))
+check "no tailscale setting: a tailscale-cli problem" 'health ".ok == false and (.summary | test(\"tailscale-cli: .*not set\"))"'
+
+# ---- the Studio's node gone
+
+fresh
+tailnet true $T0 id=nStudio0002CNTRL ip=100.64.0.9; scan 100.64.0.9 normal
+at_check $(( T0 + 300 ))
+check "a new node with the Studio's name and enrolled key: re-bound, no push, no problem" \
+  '[[ $(state enrolled.id) == nStudio0002CNTRL && ! -s $W/pushes ]] && health ".ok"'
+fresh
+tailnet true $T0 id=nImpostor01CNTRL ip=100.64.0.9; scan 100.64.0.9 other
+at_check $(( T0 + 300 ))
+check "a new node with the Studio's name but another key: not trusted, peer-missing" \
+  '[[ $(state enrolled.id) == $STUDIO_ID ]] && health ".ok == false and (.summary | startswith(\"peer-missing\"))"'
+fresh
+tailnet true $T0 id=nStudio0002CNTRL ip=100.64.0.9; scan 100.64.0.9 normal; network away
+: >$W/calls.log
+at_check $(( T0 + 300 ))
+keyscans
+check "away, the node gone: peer-missing, and no probe" \
+  '(( REPLY == 0 )) && [[ $(state enrolled.id) == $STUDIO_ID ]] && health ".ok == false"'
+at_check $(( T0 + 86400 + 300 ))
+pushes; check "peer-missing a day later: one Studio watch needs a look push" \
+  '(( REPLY == 1 )) && [[ $(pushed) == "studio-watch:blind:peer-missing:2026-W51|Studio watch needs a look|The MacBook can'"'"'t watch your Mac Studio right now (the Studio is gone from Tailscale'"'"'s list of machines). Run studio-watch status on the MacBook." ]]'
+at_check $(( T0 + 86400 + 3600 )); at_check $(( T0 + 2 * 86400 ))
+pushes; check "and no second one that week" '(( REPLY == 1 ))'
+at_check $(( T0 + 5 * 86400 ))
+pushes; check "the next week, one more" '(( REPLY == 2 )) && [[ $(pushed) == *blind:peer-missing:2026-W52* ]]'
+
+# ---- the push path
+
+fresh; tailnet false $T0; network away
+print 1 >$W/notify-exit
+print '[{"name": "Test Phone", "push": true, "held": {"why": "no reachable token"}}]' >$W/devices.json
+for t in 3600 3900 90000 90300; at_check $(( T0 + t ))
+problems
+check "notify failing and no reachable phone: both problems" '[[ $REPLY == "no-phone notify-failing" ]]'
+pushes; check "they never push about themselves" '(( REPLY == 0 )) && [[ $(<$W/calls.log) != *blind* ]]'
+print 0 >$W/notify-exit
+at_check $(( T0 + 90600 ))
+pushes; check "once notify works: the push it owed, once" \
+  '(( REPLY == 1 )) && [[ $(pushed) == studio-watch:away:$T0\|* ]]'
+at_check $(( T0 + 90900 ))
+pushes; check "still one push in all" '(( REPLY == 1 ))'
+print '[]' >$W/devices.json
+at_check $(( T0 + 50 * 3600 ))
+check "no phone paired with push: no-phone" 'health ".summary | test(\"no-phone: no phone paired\")"'
+print '{"on": false, "sources": []}' >$W/local.json
+at_check $(( T0 + 74 * 3600 ))
+check "local notices off: notify-failing" 'health ".summary | test(\"notify-failing: claude-pool.s local notices are off\")"'
+
+for bad in releases missing unexecutable; do
+  fresh
+  case $bad in
+    releases) mkdir -p $tmp/releases/abc; cp $B/fake-notify $tmp/releases/abc/fake-notify; notify_path=$tmp/releases/abc/fake-notify ;;
+    missing) notify_path= ;;
+    unexecutable) print '#!/bin/zsh' >$tmp/not-run; chmod 644 $tmp/not-run; notify_path=$tmp/not-run ;;
+  esac
+  tailnet false $T0; network away; : >$W/calls.log
+  for m in 40 45; at_check $(( T0 + m * 60 ))
+  check "notify $bad: notify-path, and claude-pool never runs" \
+    'health ".summary | startswith(\"notify-path: \")" && [[ $(<$W/calls.log) != *fake-notify* ]]'
+done
+
+# ---- the monthly drill
+
+fresh; sw drill on
+at 2027-01-03T18:55; now=$REPLY # the first Sunday of January
+tailnet true $now; at_check $now
+pushes; check "drill: not before 19:00 on the first Sunday" '(( REPLY == 0 ))'
+print '{"status": "queued"}' >$W/notify-status
+at_check $(( now + 300 ))
+check "drill: one notice from 19:00, at home with the Studio up" \
+  '[[ $(pushed) == "studio-watch:drill:2027-01|Studio watch is on|This is its monthly check that a warning would reach you." ]]'
+at_check $(( now + 3600 ))
+check "drill: queued after an hour is still waiting" '[[ $(state drill.result) == waiting ]] && health ".ok"'
+at_check $(( now + 300 + 7500 ))
+check "drill: queued after 2 hours fails" 'health ".summary | startswith(\"drill-failed: \")"'
+print '{"status": "sent"}' >$W/notify-status
+at_check $(( now + 300 + 9000 ))
+check "drill: sent later clears it" '[[ $(state drill.result) == passed ]] && health ".ok"'
+at_check $(( now + 86400 ))
+pushes; check "drill: once a month" '(( REPLY == 1 ))'
+fresh; sw drill on
+at 2027-01-03T19:05; now=$REPLY
+tailnet true $now; at_check $now; at_check $(( now + 600 ))
+check "drill: sent within 2 hours passes" '[[ $(state drill.result) == passed ]]'
+fresh
+at 2027-01-03T19:05; now=$REPLY; tailnet true $now; at_check $now
+sw status
+pushes; check "drill off: none sent, and status says coverage is unproven" \
+  '(( REPLY == 0 )) && [[ $out == *"Drill: off; nothing has proven that a warning reaches your phone"* ]]'
+
+# ---- the daily host key check
+
+fresh
+scan $LAN other; at_check $(( T0 + 3600 ))
+check "the daily key check waits a day after enrolling" 'health ".ok"'
+at_check $(( T0 + 86400 ))
+check "a key that isn't enrolled at the Studio's home address: host-key-changed, no Studio push" \
+  'health ".summary | startswith(\"host-key-changed: \")" && [[ ! -s $W/pushes ]]'
+scan $LAN normal; at_check $(( T0 + 2 * 86400 ))
+check "the enrolled key again: cleared" 'health ".ok"'
+
+# ---- snooze
+
+fresh; sw snooze 3d
+check "snooze says until when" '[[ $out == "No pushes about the Studio until 3:00 am on Dec 19." ]]'
+tailnet false $T0; network away
+for m in 30 35 40; at_check $(( T0 + m * 60 ))
+pushes; check "snoozed: no push" '(( REPLY == 0 ))'
+sw snooze off; at_check $(( T0 + 45 * 60 ))
+pushes; check "snooze off: the push it held" '(( REPLY == 1 ))'
+
+# ---- what it runs, and its files
+
+fresh
+outage $(( T0 + 1000 )) none; for m in 10 15 50; at_check $(( T0 + m * 60 ))
+tailnet true $T0 id=nStudio0002CNTRL ip=100.64.0.9; scan 100.64.0.9 normal; at_check $(( T0 + 3600 ))
+scans=(${(M)${(f)"$(<$W/calls.log)"}:#fake-keyscan *})
+check "keyscan only ever gets -T 5 and an address: no user name, no password" \
+  '(( $#scans )) && [[ -z ${(M)scans:#^fake-keyscan -T 5 [0-9.]##} ]]'
+check "nothing it runs carries a user name or password" '[[ $(<$W/calls.log) != *(@|-l |password|-o )* ]]'
+print -r -- "$(<$S/state.json)" >$tmp/real-state.json; rm $S/state.json; ln -s $tmp/real-state.json $S/state.json
+at_check $(( T0 + 4000 ))
+check "a state file that is a link is refused" \
+  '(( st == 2 )) && [[ $err == *"is a link"* ]] && health ".ok == false"'
+fresh; at_check $T0
+check "job health by job-health.zsh's rules" \
+  'health ".v == 1 and .label == \"studio-watch\" and (.ok | type) == \"boolean\" and .every_minutes == 5
+    and (.ran_at | test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[-+][0-9]{2}:[0-9]{2}$\"))"'
+env -i PATH=$B STUDIO_WATCH_TEST=1 STUDIO_WATCH_TEST_ROOT=$tmp STUDIO_WATCH_NOW=$now STUDIO_WATCH_TAILSCALE= \
+  STUDIO_WATCH_NOTIFY= STUDIO_WATCH_KEYSCAN=/usr/bin/ssh-keyscan STUDIO_WATCH_ROUTE=$B/fake-route \
+  STUDIO_WATCH_ARP=$B/fake-arp STUDIO_WATCH_SYSCTL=$B/fake-sysctl STUDIO_WATCH_STATE=$S JOB_HEALTH_DIR=$H \
+  DOTFILES_LOCAL_CONFIG=$tmp/config.json $zsh_bin -f $script check >$tmp/out 2>$tmp/err
+st=$? out=$(<$tmp/out) err=$(<$tmp/err)
+check "test mode refuses a tool that isn't a fake" '(( st == 3 )) && [[ $err == *"STUDIO_WATCH_KEYSCAN is not under"* ]]'
+sw status
+check "status shows enrollment, coverage, the push path and the sleep assumption" \
+  '[[ $out == *"Enrolled: studio-test"* && $out == *"Coverage: no problems"* && $out == *"Push path: $B/fake-notify"* && $out == *"pmset sleep 0"* ]]'
+
+fresh
+all_calls=(${(f)"$(<$tmp/all-calls.log)"})
+check "only fakes ran, in every world above" '(( $#all_calls > 100 )) && [[ -z ${(M)all_calls:#^fake-*} ]]'
+after=$(test_sandbox_untouched)
+check "the real studio-watch, job health and local notice files are untouched" '[[ $after == $before ]]'
+(( fails == 0 ))
