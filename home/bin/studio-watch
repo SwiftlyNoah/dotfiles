@@ -138,7 +138,6 @@ typeset -a p_id p_host p_online p_seen p_expiry p_ip p_os p_dns p_cur
 # ---- small helpers
 
 log() { local t; strftime -s t '%Y-%m-%d %H:%M' $now; print -r -- "$t $1"; }
-val() { REPLY=${S[$1]-}; }                  # a state value, or empty
 num() { REPLY=${S[$1]:-0}; }                # a state number, 0 when there is none
 
 # An epoch as people read it, Eastern: "3:12 am", or "3:12 am on Dec 17" on another day.
