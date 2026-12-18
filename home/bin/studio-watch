@@ -60,13 +60,14 @@
 #
 # For tests: STUDIO_WATCH_TAILSCALE, _NOTIFY, _KEYSCAN, _ROUTE, _ARP and _SYSCTL name the tools
 # by absolute path in place of the settings and the system's, STUDIO_WATCH_NOW (epoch seconds)
-# sets the clock, and STUDIO_WATCH_TAILSCALE_TIMEOUT the seconds tailscale gets (10). With
-# STUDIO_WATCH_TEST=1 it refuses to start unless every one of them, the state folder,
-# JOB_HEALTH_DIR and DOTFILES_LOCAL_CONFIG lie under STUDIO_WATCH_TEST_ROOT, so a forgotten
-# fake fails instead of reaching a real tool.
+# sets the clock, STUDIO_WATCH_TAILSCALE_TIMEOUT the seconds tailscale gets (10), and
+# STUDIO_WATCH_POLL the hundredths of a second between looks at a tool still running (2), as a
+# busy Mac stretches them. With STUDIO_WATCH_TEST=1 it refuses to start unless every one of
+# them, the state folder, JOB_HEALTH_DIR and DOTFILES_LOCAL_CONFIG lie under
+# STUDIO_WATCH_TEST_ROOT, so a forgotten fake fails instead of reaching a real tool.
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
-zmodload -F zsh/datetime b:strftime p:EPOCHSECONDS
+zmodload -F zsh/datetime b:strftime p:EPOCHSECONDS p:EPOCHREALTIME
 zmodload -F zsh/files b:zf_chmod b:zf_mkdir b:zf_mv b:zf_rm
 zmodload -F zsh/stat b:zstat
 zmodload -F zsh/system b:zsystem
@@ -129,6 +130,8 @@ readonly arp_tool=${STUDIO_WATCH_ARP-/usr/sbin/arp}
 readonly sysctl_tool=${STUDIO_WATCH_SYSCTL-/usr/sbin/sysctl}
 readonly tailscale_limit=${STUDIO_WATCH_TAILSCALE_TIMEOUT:-10}
 [[ $tailscale_limit == <1-60> ]] || die "STUDIO_WATCH_TAILSCALE_TIMEOUT is 1 to 60 seconds"
+readonly poll=${STUDIO_WATCH_POLL:-2}
+[[ $poll == <1-100> ]] || die "STUDIO_WATCH_POLL is 1 to 100 hundredths of a second"
 if (( ${+STUDIO_WATCH_TAILSCALE} )); then tailscale=$STUDIO_WATCH_TAILSCALE
 else tailscale=$(local_config '.studioWatch.tailscale' 2>/dev/null); fi
 if (( ${+STUDIO_WATCH_NOTIFY} )); then notify=$STUDIO_WATCH_NOTIFY
@@ -188,9 +191,12 @@ span() { # seconds as 3d 4h, 5h 12m or 12m, in $REPLY
 # Runs a command, killed after $1 seconds, with its output in $REPLY (stderr too when $2 is
 # 1, else dropped); returns its status, 124 when it ran out of time. The output goes to a file
 # in the state folder, not a pipe: a child the command left running (claude-pool's launcher is
-# a script) would hold a pipe open past the limit, and this run with it, lock and all.
+# a script) would hold a pipe open past the limit, and this run with it, lock and all. The
+# limit is wall time: on a busy Mac each look comes later than asked, so counting looks would
+# stretch it.
 limited() {
-  local -i limit=$(( $1 * 100 )) merge=$2 waited=0 rc=0 pid
+  local -i merge=$2 rc=0 pid
+  local -F deadline=$(( EPOCHREALTIME + $1 ))
   local out=$dir/.out.$$
   shift 2
   if (( merge )); then "$@" </dev/null >$out 2>&1 &
@@ -198,8 +204,8 @@ limited() {
   fi
   pid=$!
   while kill -0 $pid 2>/dev/null; do
-    if (( waited >= limit )); then kill -KILL $pid 2>/dev/null; rc=124; break; fi
-    zselect -t 2; waited+=2
+    if (( EPOCHREALTIME >= deadline )); then kill -KILL $pid 2>/dev/null; rc=124; break; fi
+    zselect -t $poll
   done
   (( rc )) || { wait $pid; rc=$?; }
   REPLY=

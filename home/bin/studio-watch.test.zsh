@@ -55,7 +55,7 @@ case $(<'$W'/tailscale.mode) in
   junk) print "this is not json" ;;
   fail) exit 1 ;;
   slow) zmodload zsh/zselect; zselect -t 500; print -r -- "$(<'$W'/tailscale.json)" ;;
-  hang) zmodload zsh/zselect; { zselect -t 1500 } & zselect -t 1500 ;;
+  hang) zmodload zsh/zselect; { zselect -t 3000 } & zselect -t 3000 ;;
   *) print -r -- "$(<'$W'/tailscale.json)" ;;
 esac'
 cat_fake fake-keyscan '
@@ -163,7 +163,7 @@ sw() { # runs studio-watch at $now; sets $st, $out and $err
     STUDIO_WATCH_TAILSCALE=${tailscale_path-$B/fake-tailscale} STUDIO_WATCH_NOTIFY=${notify_path-$B/fake-notify} \
     STUDIO_WATCH_KEYSCAN=$B/fake-keyscan STUDIO_WATCH_ROUTE=$B/fake-route STUDIO_WATCH_ARP=$B/fake-arp \
     STUDIO_WATCH_SYSCTL=$B/fake-sysctl STUDIO_WATCH_STATE=$S JOB_HEALTH_DIR=$H \
-    DOTFILES_LOCAL_CONFIG=$tmp/config.json STUDIO_WATCH_TAILSCALE_TIMEOUT=1 \
+    DOTFILES_LOCAL_CONFIG=$tmp/config.json STUDIO_WATCH_TAILSCALE_TIMEOUT=1 ${poll:+STUDIO_WATCH_POLL=$poll} \
     TMPDIR=$tmp $zsh_bin -f $script "$@" >$tmp/out 2>$tmp/err
   st=$?
   out=$(<$tmp/out) err=$(<$tmp/err)
@@ -523,13 +523,20 @@ for mode in junk fail slow; do
     '(( REPLY == 0 )) && health ".ok == false and (.summary | startswith(\"tailscale-cli: \"))"'
 done
 # A tool that hangs and leaves a child holding its output: given up on at its limit all the
-# same, not when the child lets go (15 s here).
+# same, not when the child lets go (30 s here; the bound leaves room for a busy Mac).
 fresh; print hang >$W/tailscale.mode
 integer began=$SECONDS
 at_check $(( T0 + 300 ))
 integer took=$(( SECONDS - began ))
 check "tailscale hangs with a child holding its output: given up after its limit (took ${took}s)" \
-  '(( took < 8 )) && health ".summary | test(\"tailscale-cli: .*timed out\")"'
+  '(( took < 20 )) && health ".summary | test(\"tailscale-cli: .*timed out\")"'
+# The limit is wall time: on a busy Mac each look at the running tool comes late (here, a
+# quarter second apart in place of a fiftieth), and counting looks would let a tool that takes
+# 5 seconds run past a 1 second limit.
+fresh; tailnet false $T0; scan $LAN none; print slow >$W/tailscale.mode
+poll=25; at_check $(( T0 + 300 )); unset poll
+check "looks a quarter second apart: a 5 second tool still given up on at its 1 second limit" \
+  'health ".summary | test(\"tailscale-cli: tailscale status timed out after 1 s\")"'
 fresh; tailscale_path=; at_check $(( T0 + 300 ))
 check "no tailscale setting: a tailscale-cli problem" 'health ".ok == false and (.summary | test(\"tailscale-cli: .*not set\"))"'
 
