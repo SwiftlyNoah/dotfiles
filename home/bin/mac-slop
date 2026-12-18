@@ -30,8 +30,13 @@
 # ~/coding:~/dev:~/github), MAC_SLOP_DOTFILES (~/.dotfiles), MAC_SLOP_REPORTS
 # (~/Documents/Claude/Mac), MAC_SLOP_STATE (~/.local/state/mac-slop), MAC_SLOP_HM_AGENTS
 # (home-manager's current launch agents) and MAC_SLOP_POOL_PRUNE (claude-pool's
-# prune-check-cache). For tests: MAC_SLOP_PATH (the PATH it runs with), MAC_SLOP_NOW (its clock,
-# epoch seconds) and MAC_SLOP_CAP_MB (one cap for every cache).
+# prune-check-cache). A repo with no remote that mac-backup keeps off this Mac is not
+# reported: one in a backup source local/config.json names (home/lib/local-config.zsh), or one
+# with a commit under a backup bundles folder, outside the folders mac-backup leaves out
+# (home/lib/rebuildable.zsh, a source's excludes, and .worktrees for bundles), while
+# mac-backup's last run passed in job health. For tests: MAC_SLOP_PATH (the PATH it runs with),
+# MAC_SLOP_NOW (its clock, epoch seconds), MAC_SLOP_CAP_MB (one cap for every cache) and
+# MAC_SLOP_UV_SYSTEM (uv's system uv.toml).
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload zsh/datetime
@@ -49,6 +54,8 @@ export PATH=${MAC_SLOP_PATH:-$HOME/.npm-global/bin:/etc/profiles/per-user/${USER
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ENV_HINTS=1
 source "${0:A:h:h}/lib/job-health.zsh"
 source "${0:A:h:h}/lib/log-rotate.zsh"
+source "${0:A:h:h}/lib/local-config.zsh"
+source "${0:A:h:h}/lib/rebuildable.zsh"
 job_health_start mac-slop 10080 "$HOME/Library/Logs/mac-slop.log" # weekly, Sundays at 09:30 (home.nix)
 
 readonly LOG_BIG_MB=50 LOG_GROWTH_MB_PER_DAY=10 LOG_IDLE_DAYS=60 GIT_IDLE_DAYS=14 STASH_DAYS=30
@@ -101,8 +108,10 @@ kb_of() { # path: its size on disk in KB, in $REPLY
 count() { if (( $1 == 1 )); then REPLY="1 $2"; else REPLY="$1 $3"; fi; } # n, one, several
 older() { [[ $1 == <-> ]] && (( $1 < now - $2 * day )); } # epoch (anything else isn't older), days
 days_since() { REPLY=$(( (now - $1) / day )); }
-# Nothing under path changed in that many days. With a third argument, git metadata and
-# dependency folders don't count. A tree find can't read all of counts as changed. find
+# Nothing under path changed in that many days. With a third argument, only files count, and
+# not git metadata, dependency folders or Finder's .DS_Store files (Finder rewrites them on its
+# own, which also dates their folder), so a tree whose only change was a rename, a delete or a
+# copy keeping old dates counts as idle. A tree find can't read all of counts as changed. find
 # compares with a file dated that many days back, made once a run.
 typeset -A refs_made
 untouched() { # path, days, [skip]
@@ -113,7 +122,7 @@ untouched() { # path, days, [skip]
   fi
   if [[ -n ${3:-} ]]; then
     found=$(find $1 \( -name .git -o -name node_modules -o -name Pods -o -name .venv -o -name venv \) -prune \
-      -o -newer $ref -print -quit 2>/dev/null) || return 1
+      -o ! -type d ! -name .DS_Store -newer $ref -print -quit 2>/dev/null) || return 1
   else
     found=$(find $1 -newer $ref -print -quit 2>/dev/null) || return 1
   fi
@@ -320,11 +329,15 @@ declared() { # label, program paths...
 
 # Logs: over 50 MB, growing over 10 MB a day since the last run, untouched for 60 days, and
 # studio-migrate's leftovers. mac-tidy already rotates the logs of the dotfiles' own jobs
-# (home/lib/log-rotate.zsh), so one of those over 50 MB means that rotation is failing.
+# (home/lib/log-rotate.zsh), so one of those over 50 MB means that rotation is failing. A log
+# its writer rotates (own) counts only once it is idle.
 check_logs() {
   local sizes=$state/log-sizes.tsv f kb at prev_kb prev_at rate dir
   local -A previous idle_kb idle_n stat_ rotated
   local -a lines
+  # Logs whose writer rotates them and keeps one copy before: CoreSimulatorService's, which
+  # every simctl call while a simulator runs writes to. Only their age counts.
+  local -a own=($HOME/Library/Logs/CoreSimulator/CoreSimulator{,.prev}.log)
   job_logs
   for f in $reply; rotated[$f]=1
   [[ -r $sizes ]] && while IFS=$'\t' read -r f kb at; do previous[$f]="$kb $at"; done <$sizes
@@ -338,9 +351,14 @@ check_logs() {
       [[ $prev_kb == <-> && $prev_at == <-> ]] && (( now - prev_at >= 3600 )) &&
         rate=$(( (kb - prev_kb) * day / (now - prev_at) ))
     fi
-    if (( kb > LOG_BIG_MB * 1024 && ${+rotated[$f]} )); then
+    if (( $own[(Ie)$f] )) && ! older $stat_[mtime] $LOG_IDLE_DAYS; then
+      : # its writer keeps it to two files
+    elif (( kb > LOG_BIG_MB * 1024 && ${+rotated[$f]} )); then
       finding logs noah $kb "A job log over $LOG_BIG_MB MB, though mac-tidy rotates it" $f \
         "mac-tidy gzips this log every hour once it passes 10 MB, so that is failing: read mac-tidy's job health and the end of ~/Library/Logs/mac-tidy.log."
+    elif (( kb > LOG_BIG_MB * 1024 )) && [[ $f == $HOME/.config/gcloud/logs/* ]]; then
+      finding logs noah $kb "A gcloud command's log over $LOG_BIG_MB MB" $f \
+        "gcloud writes one log per command and deletes it after 30 days (core/max_log_days): delete it now to free the space sooner."
     elif (( kb > LOG_BIG_MB * 1024 )); then
       finding logs noah $kb "A log over $LOG_BIG_MB MB" $f \
         "Read its last lines (a log this size usually repeats one error), fix what writes it, then empty the file."
@@ -382,10 +400,91 @@ check_git() {
   for g in $HOME/me/.git(N/) $HOME/me/*/.git(N/) $HOME/me/*/*/.git(N/); do
     [[ -n $(git -C ${g:h} remote 2>/dev/null) ]] || no_remote+=(${g:h})
   done
+  # A repo mac-backup keeps off this Mac needs no remote: one in a backup source, or one under
+  # a bundles folder that has a ref (mac-backup bundles no repo without one).
+  local root
+  local -a only_here
+  backup_roots
+  for g in $no_remote; do
+    for root in $backup_sources; backed_up $root $g ${(f)backup_excludes[$root]:-} && continue 2
+    for root in $backup_bundles; do
+      backed_up $root $g .worktrees && [[ -n $(git -C $g for-each-ref --count=1 2>/dev/null) ]] && continue 2
+    done
+    only_here+=($g)
+  done
   grouped "repo with no remote" "repos with no remote" \
-    "Push it to a private remote, or make sure an off-disk backup holds it." $no_remote
+    "Push it to a private remote, or add its folder to backup.bundles in local/config.json, so mac-backup keeps it off this Mac." $only_here
   grouped "repo with uncommitted changes untouched for $GIT_IDLE_DAYS days" "repos with uncommitted changes untouched for $GIT_IDLE_DAYS days" \
     "Commit, stash or discard them: abandoned work is easy to lose." $dirty
+}
+
+# The folders mac-backup keeps off this Mac, as local/config.json names them: backup_sources
+# (whole folders, each with its exclude patterns in backup_excludes, one a line) and
+# backup_bundles (where each repo with no remote goes in as a git bundle). All empty unless
+# mac-backup's last run passed in job health no longer ago than its readers allow (twice its
+# cadence, plus 30 minutes), so a backup that stopped or fails covers nothing.
+backup_roots() {
+  local health=${JOB_HEALTH_DIR:-$HOME/.local/state/job-health}/mac-backup.json every kind p src=
+  local -a t
+  typeset -ga backup_sources=() backup_bundles=()
+  typeset -gA backup_excludes=()
+  [[ -r $health ]] || return
+  every=$(jq -r 'select(.ok == true) | .every_minutes' $health 2>/dev/null)
+  [[ $every == <-> ]] && zstat -A t +mtime -- $health 2>/dev/null && (( t[1] >= now - (2 * every + 30) * 60 )) || return
+  local_config '.backup | (.sources[]? | objects | select(.path | type == "string")
+      | "S\t\(.path)", ((.exclude // [])[]? | strings | "E\t\(.)")),
+    (.bundles[]? | strings | "B\t\(.)")' 2>/dev/null |
+    while IFS=$'\t' read -r kind p; do
+      if [[ $kind == E ]]; then
+        [[ -n $src ]] && restic_glob $p && backup_excludes[$src]+=$REPLY$'\n'
+        continue
+      fi
+      p=$(local_path $p) src=
+      [[ $p == /* ]] || continue
+      case $kind in
+        S) src=${p:A} backup_sources+=($src) ;;
+        B) backup_bundles+=(${p:A}) ;;
+      esac
+    done
+}
+
+# A restic exclude as a zsh pattern, in REPLY: restic's * and ? stay patterns, a \ makes the
+# character after it plain, and every other character is plain, zsh's own # ~ | ( < and ^ among
+# them, so no exclude in local/config.json can stop the run. An exclude holding a [ anywhere
+# (a class, or a \[) comes out as *, which leaves out every folder: restic's classes don't
+# carry over to zsh exactly, so mac-slop counts such an exclude as keeping nothing of its
+# source, and at worst reports a repo restic does back up, never hides one it leaves out.
+restic_glob() { # pattern
+  local p=$1 c
+  REPLY=
+  if [[ $p == *'['* ]]; then
+    REPLY='*'
+    return 0
+  fi
+  while [[ -n $p ]]; do
+    c=$p[1] p=$p[2,-1]
+    if [[ $c == \\ && -n $p ]]; then
+      c=$p[1] p=$p[2,-1]
+    elif [[ $c == ['*?'] ]]; then
+      REPLY+=$c
+      continue
+    fi
+    REPLY+=${(b)c}
+  done
+  return 0
+}
+
+# Whether mac-backup takes a repo from under one of its folders: the repo is in it, and no folder
+# from there down to the repo matches a pattern mac-backup leaves out (REBUILDABLE, and the zsh
+# patterns given, from restic_glob, where an exclude holding a [ leaves out every folder). A
+# pattern matches a name, or names joined by /, at any depth, in any case, as restic's
+# --iexclude does with a source's excludes; zsh's * also crosses a /, so a repo near a pattern
+# counts as left out and stays in the report.
+backed_up() { # folder, repo, more patterns left out
+  local repo=${2:A} p
+  [[ $repo == $1(/*|) ]] || return 1
+  for p in $REBUILDABLE ${@[3,-1]}; [[ ${repo#$1} == (#i)*/${~p}(/*|) ]] && return 1
+  return 0
 }
 
 # One finding per folder for repos that share one, so a folder of old projects reads as one line.
@@ -567,7 +666,7 @@ check_caches() {
     cocoapods $HOME/Library/Caches/CocoaPods swiftpm $HOME/Library/Caches/org.swift.swiftpm \
     homebrew $HOME/Library/Caches/Homebrew claude-pool-check $HOME/.cache/claude-pool-check; do
     [[ -d $dir ]] || continue
-    kb_of $dir
+    if [[ $name == uv ]]; then uv_kb $dir; else kb_of $dir; fi
     kb=$REPLY cap=$(( ${MAC_SLOP_CAP_MB:-$cap_mb[$name]} * 1024 ))
     (( kb > cap )) || continue
     human $cap
@@ -577,6 +676,33 @@ check_caches() {
       finding caches noah $kb "$label[$name] are over their $REPLY cap" $dir $advice[$name]
     fi
   done
+}
+
+# uv's cache on disk, in $REPLY. uv clones what it installs in an environment from its archive
+# (copy on write, its default link mode on macOS), so du would count each environment's packages
+# a second time: unless uv links another way, environments count only by the __pycache__
+# folders Python writes in them.
+uv_kb() { # cache folder
+  uv_link_mode
+  [[ $REPLY == clone ]] || { kb_of $1; return; }
+  local -a parts=($1/*(DN))
+  parts=(${parts:#$1/environments-v2})
+  REPLY=$({ (( $#parts )) && du -sk -- $parts; find $1/environments-v2 -type d -name __pycache__ -prune -exec du -sk {} +; } 2>/dev/null |
+    awk '{ s += $1 } END { print s + 0 }')
+  [[ $REPLY == <-> ]] || REPLY=0
+}
+
+# How uv puts packages in environments, in $REPLY: UV_LINK_MODE, else link-mode in its user
+# uv.toml, else in its system one (MAC_SLOP_UV_SYSTEM, /etc/uv/uv.toml), else clone (its
+# default on macOS).
+uv_link_mode() {
+  local f
+  local -a modes=(${UV_LINK_MODE:-})
+  for f in ${XDG_CONFIG_HOME:-$HOME/.config}/uv/uv.toml ${MAC_SLOP_UV_SYSTEM:-/etc/uv/uv.toml}; do
+    (( $#modes )) && break
+    modes=(${(f)"$(sed -n 's/^[[:space:]]*link-mode[[:space:]]*=[[:space:]]*"\([a-z-]*\)".*/\1/p' $f 2>/dev/null)"})
+  done
+  REPLY=${modes[1]:-clone}
 }
 
 # Claude Code: temp folders of jobs that finished over 30 days ago, and versions beyond the newest two.
@@ -604,8 +730,12 @@ check_claude() {
   done
   [[ -L $link ]] && current=${link:A}
   local -a versions=($HOME/.local/share/claude/versions/*(Nn))
+  local -a links
   for v in ${versions[1,-$(( KEEP_CLAUDE_VERSIONS + 1 ))]}; do
     [[ ${v:A} == ${current:-} ]] && continue
+    # A version with another link (Claude Code's own ClaudeCode.app links the one it runs) is in
+    # use, and deleting it would free nothing.
+    [[ -f $v ]] && zstat -A links +nlink -- $v 2>/dev/null && (( links[1] > 1 )) && continue
     kb_of $v
     kb=$REPLY
     if guard $v; then
@@ -755,9 +885,8 @@ fix_cache() { # name, folder
       # only entries nothing references, and environments are clones of the cache on macOS,
       # not links into it. So it runs unless uv links instead, or a process has a cache file
       # open (beyond the lock files).
-      if [[ ${UV_LINK_MODE:-} == symlink ]] || grep -Eqs '^[[:space:]]*link-mode[[:space:]]*=[[:space:]]*"symlink"' $HOME/.config/uv/uv.toml; then
-        REPLY="uv is set to link environments into its cache"; return 2
-      fi
+      uv_link_mode
+      [[ $REPLY == symlink ]] && { REPLY="uv is set to link environments into its cache"; return 2; }
       (( open_ok )) || { REPLY="lsof unavailable"; return 2; }
       local -a held=(${${(M)${(f)open_paths}:#${2:A}/*}:#*.lock})
       (( $#held )) && { REPLY="a process has ${held[1]} open"; return 2; }
@@ -935,7 +1064,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
       for note_ in $notes; { shown $note_; print -r -- "<li>$REPLY</li>"; }
       print -r -- '</ul></div></section>'
     fi
-    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm and every ~/coding/.swarm* beside it, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names, and it does nothing at all (no file or folder, no branch, no cleaning tool) when it cannot read what is open (lsof) or what launch agents name (plutil and jq). Sizes are on disk; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
+    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm and every ~/coding/.swarm* beside it, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names, and it does nothing at all (no file or folder, no branch, no cleaning tool) when it cannot read what is open (lsof) or what launch agents name (plutil and jq). Sizes are on disk, and uv&#39;s environments count only by their __pycache__ folders, since uv clones the rest from its archive; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
     print -r -- '</main>
 </body>
 </html>'

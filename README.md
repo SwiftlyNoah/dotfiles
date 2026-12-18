@@ -408,20 +408,20 @@ writes to an external disk does the same, once its script is on the app's list.
 `mac-tidy` removes a fixed list. A weekly job, `mac-slop`, looks wider and changes nothing:
 launch agents that can't run, that nothing declares or that keep crashing; logs over 50 MB or
 growing fast; worktrees and branches merged into main, old stashes, uncommitted work left alone
-and repos with no remote; `node_modules`, Pods and virtual environments in idle projects;
-caches over their cap; old Claude Code versions and job temp folders; old DerivedData and
-unavailable simulators; an old Trash and Downloads; and Homebrew packages, npm globals and apps
-the dotfiles don't declare. Each finding gets a size and a one line recommendation in one HTML
-page, `~/Documents/Claude/Mac/<date time> Mac slop report/mac-slop.html` (the newest four
-stay). `mac-slop --fix` then does only what the page marks `--fix`: each cache cleaned by its
-own tool, Claude Code versions beyond the newest two, finished jobs' temp folders, old
-DerivedData, unavailable simulators, expired `once` jobs, clean merged worktrees and branches
-idle for two weeks, and `node_modules` in projects idle for two months. It never acts in
-`~/coding/.swarm` (or any `~/coding/.swarm*`), `~/coding/.worktrees`, `~/me`, Appier's repos or
-the live checkouts, nor on anything unmerged, uncommitted, open in a process or named by a
-launch agent. When `lsof`, `plutil` or `jq` can't say what is open or what launch agents name,
-it does nothing at all (no file or folder, no branch, no cleaning tool), and the run fails in
-job health and exits 1, as it does when a fix fails.
+and repos with no remote that `mac-backup` doesn't keep off this Mac; `node_modules`, Pods and
+virtual environments in idle projects; caches over their cap; old Claude Code versions and job
+temp folders; old DerivedData and unavailable simulators; an old Trash and Downloads; and
+Homebrew packages, npm globals and apps the dotfiles don't declare. Each finding gets a size and
+a one line recommendation in one HTML page, `~/Documents/Claude/Mac/<date time> Mac slop
+report/mac-slop.html` (the newest four stay). `mac-slop --fix` then does only what the page
+marks `--fix`: each cache cleaned by its own tool, Claude Code versions beyond the newest two,
+finished jobs' temp folders, old DerivedData, unavailable simulators, expired `once` jobs, clean
+merged worktrees and branches idle for two weeks, and `node_modules` in projects idle for two
+months. It never acts in `~/coding/.swarm` (or any `~/coding/.swarm*`), `~/coding/.worktrees`,
+`~/me`, Appier's repos or the live checkouts, nor on anything unmerged, uncommitted, open in a
+process or named by a launch agent. When `lsof`, `plutil` or `jq` can't say what is open or what
+launch agents name, it does nothing at all (no file or folder, no branch, no cleaning tool), and
+the run fails in job health and exits 1, as it does when a fix fails.
 
 A daily job, `mac-disk --sample`, records where the rest goes: the free space on `/`, the size
 of `~/.claude/projects`, each folder in `~/coding` and `~/.local/state`, the caches, `~/me`
@@ -521,15 +521,16 @@ in your own settings:
 - **Sources** are folders, each with `exclude` patterns for names inside it, matched in any
   case: here, the secrets in `~/.config` (logins, tokens, keys, gcloud's credentials and
   `configstore`, where firebase-tools keeps its login) and gcloud's rebuildable logs and Python.
-  `bundles` are folders whose git repos with no remote go in as git bundles. Rebuildable
-  folders (node_modules, .venv, caches, build output) stay out everywhere, and `~/medical`
-  always. Sources and bundle folders must be in the home or on a disk in `/Volumes`; one that
-  is `~/medical`, is inside it or holds it (`~`, `/`), under any name (`/System/Volumes/Data`,
-  `/.nofollow`, a link), fails the run instead. Hard links and git alternates that point into
-  `~/medical` from elsewhere are out of scope: nothing here looks for them. So is a disk image
-  made from the home folder itself, and any other copy of `~/medical` kept at a different path on a
-  `/Volumes` disk. A disk in `/Volumes` holds sources only when it is not
-  one of macOS's own (hidden, `com.apple.*`, Recovery) and not a Time Machine destination.
+  `bundles` are folders whose git repos with no remote go in as git bundles, once they have a
+  commit, outside `.worktrees`. Rebuildable folders (node_modules, .venv, caches, build output:
+  `home/lib/rebuildable.zsh`) stay out everywhere, and `~/medical` always. Sources and bundle
+  folders must be in the home or on a disk in `/Volumes`; one that is `~/medical`, is inside it
+  or holds it (`~`, `/`), under any name (`/System/Volumes/Data`, `/.nofollow`, a link), fails
+  the run instead. Hard links and git alternates that point into `~/medical` from elsewhere are
+  out of scope: nothing here looks for them. So is a disk image made from the home folder
+  itself, and any other copy of `~/medical` kept at a different path on a `/Volumes` disk. A disk
+  in `/Volumes` holds sources only when it is not one of macOS's own (hidden, `com.apple.*`,
+  Recovery) and not a Time Machine destination.
 - **Every night** (on `host`, `./rebuild.sh` adds the jobs) `mac-backup run` backs up to each
   target, then keeps 7 daily, 5 weekly and 12 monthly snapshots (a night that missed a source
   or a file keeps them all, so partial snapshots never push out whole ones). **Every hour**

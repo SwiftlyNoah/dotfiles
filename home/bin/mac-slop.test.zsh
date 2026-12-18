@@ -50,6 +50,13 @@ have_branch() { # branch, repos...: each still has it
 }
 dirs_exist() { local d; for d; [[ -d $d ]] || return 1; }
 called() { [[ -r $tmp/calls && $(<$tmp/calls) == *"$1"* ]]; } # a stub was run with these arguments
+# The size in MB the last run printed before this fixed text, in $mb (0 if none). The disk may
+# give a file more blocks than it holds, more so under load, so tests check a size's range.
+mb_of() {
+  local -a lines=(${(M)${(f)"$(<$tmp/out)"}:#* MB  "$1"*})
+  mb=0
+  [[ ${lines[1]:-} == (#b)[a-z]##\ ##([0-9]##.[0-9])\ MB\ \ * ]] && mb=$match[1]
+}
 recent() { touch -t $(strftime '%Y%m%d%H%M.%S' $(( T - day ))) $@; } # a day old to mac-slop
 fill() { # file, KB: real blocks, so du counts them
   mkdir -p ${1:h} && head -c $(( $2 * 1024 )) /dev/zero >$1
@@ -69,8 +76,8 @@ pwn() { print -rn -- 'path[$(:>'$tmp/pwned-$1')]'; } # mark
 slop() { # runs mac-slop with arguments (on PATH $SLOP_BIN, $tmp/bin by default); sets $st; SLOP_NOW, if set, is its clock
   env -i HOME=$H MAC_SLOP_PATH=${SLOP_BIN:-$tmp/bin} MAC_SLOP_NOW=${SLOP_NOW:-$T} MAC_SLOP_CAP_MB=1 \
     MAC_SLOP_CODE_ROOTS=$H/coding:$H/dev MAC_SLOP_DOTFILES=$H/.dotfiles MAC_SLOP_STATE=$tmp/state \
-    MAC_SLOP_HM_AGENTS=$tmp/hm MAC_SLOP_POOL_PRUNE=$tmp/stubs/prune-check-cache JOB_HEALTH_DIR=$tmp/health \
-    ${MAC_SLOP_REPORTS:+MAC_SLOP_REPORTS=$MAC_SLOP_REPORTS} ${TZ:+TZ=$TZ} \
+    MAC_SLOP_HM_AGENTS=$tmp/hm MAC_SLOP_UV_SYSTEM=$tmp/etc/uv/uv.toml MAC_SLOP_POOL_PRUNE=$tmp/stubs/prune-check-cache JOB_HEALTH_DIR=$tmp/health \
+    ${MAC_SLOP_REPORTS:+MAC_SLOP_REPORTS=$MAC_SLOP_REPORTS} ${TZ:+TZ=$TZ} ${UV_LINK_MODE:+UV_LINK_MODE=$UV_LINK_MODE} \
     STUB_CALLS=$tmp/calls STUB_DIR=$tmp/stubs \
     $zsh_bin -f $script "$@" >$tmp/out 2>$tmp/err
   st=$?
@@ -198,8 +205,13 @@ mkdir -p $L/old $H/.local/state/studio-migrate $tmp/state
 dd if=/dev/zero of=$L/big.log bs=1048576 count=0 seek=60 2>/dev/null
 dd if=/dev/zero of=$L/growing.log bs=1048576 count=0 seek=20 2>/dev/null
 dd if=/dev/zero of=$L/job.log bs=1048576 count=0 seek=60 2>/dev/null
+# CoreSimulatorService's logs: it rotates them itself, so they stay out of the report until idle.
+mkdir -p $L/CoreSimulator
+dd if=/dev/zero of=$L/CoreSimulator/CoreSimulator.prev.log bs=1048576 count=0 seek=65 2>/dev/null
+dd if=/dev/zero of=$L/CoreSimulator/CoreSimulator.log bs=1048576 count=0 seek=20 2>/dev/null
+recent $L/CoreSimulator/CoreSimulator{,.prev}.log
 # The last run's sizes, with two lines a log path holding a newline could have written there.
-print -rl -- "$L/growing.log"$'\t'1024$'\t'$(( T - day )) \
+print -rl -- "$L/growing.log"$'\t'1024$'\t'$(( T - day )) "$L/CoreSimulator/CoreSimulator.log"$'\t'1024$'\t'$(( T - day )) \
   "$L/fresh.log"$'\t'"$(pwn kb)"$'\t'1 \
   "$L/big.log"$'\t'1$'\t'"$(pwn at)" >$tmp/state/log-sizes.tsv
 # An earlier run's age marks, from long ago: each run dates them again from its own clock.
@@ -207,7 +219,10 @@ mkdir -p $tmp/state/.refs && touch -t 200101010000 $tmp/state/.refs/{14,30,60}
 print old >$L/old/a.log; print old >$L/old/b.log
 print fresh >$L/fresh.log
 print migrated >$H/.local/state/studio-migrate/run.log
-recent $L/big.log $L/growing.log $L/job.log $L/fresh.log $H/.local/state/studio-migrate/run.log
+# One gcloud command's log (gcloud deletes its own after 30 days).
+G=$H/.config/gcloud/logs/2020.01.01/00.00.00.000000.log
+mkdir -p ${G:h} && dd if=/dev/zero of=$G bs=1048576 count=0 seek=60 2>/dev/null
+recent $L/big.log $L/growing.log $L/job.log $L/fresh.log $H/.local/state/studio-migrate/run.log $G
 
 # Git. proj has a remote; its worktrees cover each case.
 git init -q --bare -b main $tmp/remote.git
@@ -244,6 +259,8 @@ done
 # Dependencies.
 fill $H/dev/oldjs/node_modules/pkg/index.js 1100
 fill $H/dev/oldjs/ios/Pods/lib.a 1100
+# Finder rewrote a .DS_Store in the idle tree yesterday, which dates its folder too.
+: >$H/dev/oldjs/ios/.DS_Store && recent $H/dev/oldjs/ios/.DS_Store $H/dev/oldjs/ios
 fill $H/dev/oldpy/.venv/lib/site.py 1100
 fill $H/dev/activejs/node_modules/pkg/index.js 1100 && print app >$H/dev/activejs/app.js && recent $H/dev/activejs/app.js
 fill $H/dev/openjs/node_modules/pkg/index.js 1100
@@ -258,6 +275,9 @@ fill $evil_tree/node_modules/pkg/index.js 1100
 
 # Caches (every cap is 1 MB here).
 fill $H/.cache/uv/archive-v0/mod.so 2048 && : >$H/.cache/uv/.lock
+# A script's environment: its package is a clone of the archive's, its __pycache__ Python's own.
+fill $H/.cache/uv/environments-v2/validate-0123/lib/pkg/mod.so 2048
+fill $H/.cache/uv/environments-v2/validate-0123/lib/pkg/__pycache__/mod.pyc 512
 fill $H/.npm/_cacache/content 2048
 fill $H/.cache/puppeteer/chrome 2048
 fill $H/.cache/huggingface/model 2048
@@ -281,8 +301,10 @@ mkdir -p $J/gggg7777 && fill $H/precious2/keep.bin 20 && ln -s $H/precious2 $J/g
 print -r -- "{\"state\": \"done\", \"updatedAt\": \"$(iso $(( T - 40 * day )))\"}" >$J/gggg7777/state.json
 V=$H/.local/share/claude/versions
 mkdir -p $V $H/.local/bin
-for v in 2.1.8 2.1.9 2.1.10 2.1.100 2.1.101; fill $V/$v 50
+for v in 2.1.8 2.1.9 2.1.10 2.1.11 2.1.100 2.1.101; fill $V/$v 50
 ln -s $V/2.1.8 $H/.local/bin/claude
+# Claude Code's own app bundle runs a version through a hard link.
+mkdir -p $H/.local/share/claude/ClaudeCode.app/Contents/MacOS && ln $V/2.1.11 $H/.local/share/claude/ClaudeCode.app/Contents/MacOS/claude
 
 # Xcode.
 fill $H/Library/Developer/Xcode/DerivedData/Old-abc/Build/x 100
@@ -349,8 +371,11 @@ fi
 said "a log over 50 MB" "A log over 50 MB  $L/big.log"
 said "a log growing fast" "A log growing 19 MB a day  $L/growing.log"
 said "logs untouched for 60 days" "2 logs untouched for 60 days  $L/old"
+not_said "CoreSimulatorService's logs, which it rotates itself, are not reported" "$L/CoreSimulator"
 not_said "a fresh small log" "fresh.log"
 said "studio-migrate's leftovers" "studio-migrate's leftover state and logs  $H/.local/state/studio-migrate"
+said "a gcloud command's log over 50 MB, with what gcloud does with it" "A gcloud command's log over 50 MB  $G"
+not_said "a gcloud command's log is not reported as any other log" "A log over 50 MB  $G"
 
 said_as "a clean merged worktree idle 14 days goes to --fix" fix "Worktree of done, merged into origin/main and idle 14 days  $H/dev/wt-done"
 said "a merged worktree with uncommitted changes stays" "Worktree of dirtyb, merged into origin/main and idle 14 days, but it has uncommitted changes"
@@ -371,8 +396,9 @@ said_as "a live checkout's merged branches are report only" noah "1 local branch
 not_said "~/me's branches are not looked at" "keep-me  $H/me/mod"
 
 said_as "node_modules in an idle tree goes to --fix" fix "node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
-said "a finding has its size" "1.1 MB  deps    node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
-said "Pods in an idle tree" "Pods in a tree idle for 60 days  $H/dev/oldjs/ios/Pods"
+mb_of "deps    node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
+check "a finding has its size (1100 KB)" '(( mb >= 1.1 && mb < 2 ))'
+said "Pods in an idle tree, where Finder only wrote a .DS_Store" "Pods in a tree idle for 60 days  $H/dev/oldjs/ios/Pods"
 said "a virtual environment in an idle tree" "A Python environment in a tree idle for 60 days  $H/dev/oldpy/.venv"
 not_said "node_modules in an active tree" "activejs"
 said "node_modules a process has open stays" "node_modules in a tree idle for 60 days, but a process has it open  $H/dev/openjs/node_modules"
@@ -384,6 +410,11 @@ said_as "node_modules in a tree named like a command is still found" fix "node_m
 not_said "~/medical is never looked at" "medical"
 
 said_as "uv's cache over its cap" fix "uv's cache is over its 1.0 MB cap  $H/.cache/uv"
+# Its archive (2 MB) and an environment's __pycache__ (0.5 MB) make 2.5 MB; the environment's
+# package (2 MB more) is a clone of the archive.
+uv_line="caches  uv's cache is over its 1.0 MB cap  $H/.cache/uv"
+mb_of $uv_line
+check "uv's environments count by their __pycache__ only, the rest being clones of its archive" '(( mb >= 2.5 && mb < 4.5 ))'
 said_as "npm's cache over its cap" fix "npm's cache is over its 1.0 MB cap"
 said_as "Puppeteer's browsers are report only" noah "Puppeteer's browsers are over their 1.0 MB cap"
 said_as "Hugging Face models are report only" noah "Hugging Face models are over their 1.0 MB cap"
@@ -400,6 +431,7 @@ said "a Claude Code version beyond the newest two" "Claude Code 2.1.9, older tha
 said "a Claude Code version a session runs stays" "Claude Code 2.1.10, older than the newest 2, but a process has it open"
 not_said "the version claude points at stays out" "Claude Code 2.1.8"
 not_said "the newest two versions stay out" "2.1.100"
+not_said "a version another link runs (Claude Code's app bundle) stays out" "Claude Code 2.1.11"
 
 said "DerivedData not built in 14 days" "DerivedData not built in 14 days  $H/Library/Developer/Xcode/DerivedData/Old-abc"
 not_said "DerivedData built recently" "New-def"
@@ -465,8 +497,8 @@ check "--fix leaves report-only caches alone" '[[ -f $H/.cache/puppeteer/chrome 
 check "--fix empties a finished job's temp and keeps its state" '[[ -d $J/aaaa1111/tmp && -z $(ls -A $J/aaaa1111/tmp) && -f $J/aaaa1111/state.json ]]'
 check "--fix keeps an unfinished job's temp and a recent one's" '[[ -f $J/bbbb2222/tmp/out.png && -f $J/cccc3333/tmp/out.png ]]'
 check "--fix keeps what a job's symlinked temp points at" '[[ -f $H/precious2/keep.bin ]]'
-check "--fix removes Claude Code versions beyond two, except one in use and the current one" \
-  '[[ ! -e $V/2.1.9 && -f $V/2.1.10 && -f $V/2.1.8 && -f $V/2.1.100 && -f $V/2.1.101 ]]'
+check "--fix removes Claude Code versions beyond two, except one in use, one another link runs and the current one" \
+  '[[ ! -e $V/2.1.9 && -f $V/2.1.10 && -f $V/2.1.11 && -f $V/2.1.8 && -f $V/2.1.100 && -f $V/2.1.101 ]]'
 check "--fix removes old DerivedData only" '[[ ! -e $H/Library/Developer/Xcode/DerivedData/Old-abc && -d $H/Library/Developer/Xcode/DerivedData/New-def ]]'
 check "--fix deletes unavailable simulators" 'called "xcrun simctl delete unavailable"'
 [[ -n $plutil ]] && check "--fix runs once reap" 'called "once reap"'
@@ -554,6 +586,90 @@ check "--fix never empties a job's temp that became a symlink" \
   '[[ -f $H/precious/keep.bin && $(<$tmp/out) == *"$J/ffff6666/tmp  (--fix: skipped, it is a symlink)"* ]]'
 check "with lsof and plutil answering, --fix acts again" \
   '(( st == 0 )) && [[ ! -e $H/dev/wt-done2 && ! -e $H/Library/Developer/Xcode/DerivedData/Old2-ghi ]]'
+
+# --- Repos with no remote that mac-backup keeps off this Mac ---
+# ~/me as a source and ~/coding as bundles; ~/dev in neither. They count while mac-backup's
+# last run passed in job health, no older than twice its cadence plus 30 minutes. A repo with
+# no commit yet under ~/coding has nothing mac-backup could bundle, and mac-backup never looks
+# for repos in a folder it rebuilds (.cache) or in .worktrees. A source's exclude patterns
+# match a name at any depth below it, in any case, as mac-backup gives them to restic: restic's
+# own * and ? are patterns there, and every other character, zsh's # ~ | ( and ^ too, is a
+# plain one. An exclude holding a [ leaves out, for mac-slop, every repo in its source, so
+# each is reported even where restic would keep it: the ~/me/cls sources (~/me leaves them
+# out) each have one such exclude, and ~/me/cls0 one without a [, which keeps its repo.
+mkdir -p $D/local
+print -r -- '{"backup": {"sources": [{"path": "~/me", "exclude": ["arch*", "*.tmp", "#*#", "*~", "x~y", "a|b", "c(",
+  "lit\\*", "cls?"]}, {"path": "~/me/cls0", "exclude": ["oo"]}, {"path": "~/me/cls1", "exclude": ["[^#]oo"]},
+  {"path": "~/me/cls2", "exclude": ["[#]x"]}, {"path": "~/me/cls3", "exclude": ["[^m]oo"]}, "odd"],
+  "bundles": ["~/coding"]}}' >$D/local/config.json
+git init -q -b main $H/coding/fresh/empty
+new_repo $H/me/Archive/old
+for r in 'proj~' 'x~y' 'a|b' 'c(' 'lit*'; new_repo $H/me/left/$r
+for r in 'x' 'moo' 'zoo' 'litz'; new_repo $H/me/kept/$r
+new_repo $H/me/cls0/'\oo'
+new_repo $H/me/cls1/'\oo'
+new_repo $H/me/cls2/'\x'
+for r in 'moo' 'zoo'; new_repo $H/me/cls3/$r
+new_repo $H/coding/tool/.cache/vendored
+new_repo $H/coding/.worktrees/clone
+backup_health() { # ok (true or false), age in hours to mac-slop's clock
+  print -r -- "{\"label\": \"mac-backup\", \"ok\": $1, \"every_minutes\": 1440}" >$tmp/health/mac-backup.json
+  touch -t $(strftime '%Y%m%d%H%M.%S' $(( T - $2 * 3600 ))) $tmp/health/mac-backup.json
+}
+backup_health true 24
+slop
+said "a repo with no remote mac-backup doesn't keep is still reported" "2 repos with no remote: one, two  $H/dev/old"
+check "the page says how mac-backup could keep it" '[[ $(<$page) == *"add its folder to backup.bundles in local/config.json"* ]]'
+not_said "a repo with no remote in a backup source is not reported" "A repo with no remote  $H/me/mod"
+said "a repo in a folder a backup source excludes is still reported" "A repo with no remote  $H/me/Archive/old"
+said "repos a source's excludes match, read as restic reads them, are still reported" \
+  "5 repos with no remote: a|b, c(, lit*, proj~, x~y  $H/me/left"
+not_said "repos a source's excludes don't match are not reported" "$H/me/kept"
+not_said "a repo named with a backslash that an exclude with no [ doesn't match is not reported" "$H/me/cls0"
+said "an exclude with a [ counts as leaving out every repo: [^#]oo and a repo named backslash oo" \
+  "A repo with no remote  $H/me/cls1/\\oo"
+said "an exclude with a [ counts as leaving out every repo: [#]x and a repo named backslash x" \
+  "A repo with no remote  $H/me/cls2/\\x"
+said "an exclude with a [ counts as leaving out every repo: [^m]oo with moo and zoo" \
+  "2 repos with no remote: moo, zoo  $H/me/cls3"
+not_said "repos with no remote under a backup bundle are not reported" "with no remote: appier, noah-os"
+said "a repo with no commit under a backup bundle is still reported" "A repo with no remote  $H/coding/fresh/empty"
+said "a repo in a folder mac-backup rebuilds is still reported" "A repo with no remote  $H/coding/tool/.cache/vendored"
+said "a repo in .worktrees under a backup bundle is still reported" "A repo with no remote  $H/coding/.worktrees/clone"
+for ok age what in false 24 "a failing mac-backup" true 50 "a mac-backup that stopped"; do
+  backup_health $ok $age
+  slop
+  said "$what keeps nothing: a repo in its source is reported" "A repo with no remote  $H/me/mod"
+  said "$what keeps nothing: repos under its bundles are reported" "2 repos with no remote: appier, noah-os  $H/coding"
+done
+rm -f $D/local/config.json $tmp/health/mac-backup.json
+
+# --- uv set to copy, not clone: its environments count in full (4.5 MB) ---
+UV_LINK_MODE=copy slop
+mb_of $uv_line
+check "uv set to copy by UV_LINK_MODE counts its environments in full" '(( mb >= 4.5 ))'
+mkdir -p $H/.config/uv && print -r -- 'link-mode = "copy"' >$H/.config/uv/uv.toml
+slop
+mb_of $uv_line
+check "uv set to copy by its uv.toml counts its environments in full" '(( mb >= 4.5 ))'
+print -r -- 'link-mode = "clone"' >$H/.config/uv/uv.toml
+mkdir -p $tmp/etc/uv && print -r -- 'link-mode = "copy"' >$tmp/etc/uv/uv.toml
+slop
+mb_of $uv_line
+check "uv set to clone by its uv.toml, over its system one, counts its environments by their __pycache__ only" \
+  '(( mb >= 2.5 && mb < 4.5 ))'
+rm -f $H/.config/uv/uv.toml
+slop
+mb_of $uv_line
+check "uv set to copy by its system uv.toml counts its environments in full" '(( mb >= 4.5 ))'
+rm -f $tmp/etc/uv/uv.toml
+# Set to link environments into its cache, uv's cache is never pruned.
+print -r -- 'link-mode = "symlink"' >$H/.config/uv/uv.toml
+: >$tmp/calls
+slop --fix
+check "--fix skips uv while its uv.toml links environments into its cache" \
+  '! called "uv cache prune" && [[ $(<$tmp/out) == *"$H/.cache/uv  (--fix: skipped, uv is set to link environments into its cache)"* ]]'
+rm -f $H/.config/uv/uv.toml
 
 # --- A report folder macOS keeps this job out of ---
 mkdir -p $tmp/locked && chmod 500 $tmp/locked
