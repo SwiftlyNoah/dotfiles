@@ -61,8 +61,7 @@
 # MAC_BACKUP_SSH, MAC_BACKUP_VOLUMES, MAC_BACKUP_STATE and MAC_BACKUP_TMP move the Keychain
 # tool, Time Machine's tool, ssh, /Volumes, the state folder (the bundles, the keys and locks,
 # each target's last backup) and the drill's restore folder elsewhere, and MAC_BACKUP_HOST
-# names this Mac in place of its LocalHostName (the tests use them: without scutil, as in the
-# nix check, the host name the network gives the Mac can change halfway through a run).
+# stands in for this Mac's LocalHostName (the tests use them).
 emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload zsh/datetime

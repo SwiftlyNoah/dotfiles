@@ -388,6 +388,7 @@ test("hover: the concern count opens the popup, and moving across the pill keeps
   local W = load("fresh", true)
   local function shown() return W.items.now.props.popup.drawing end
   W.fire("mouse.entered", nil, "now.concern")
+  W.advance(0.1)
   eq(shown(), true, "opens on the concern count")
   W.fire("mouse.exited", nil, "now.concern")
   W.fire("mouse.entered", nil, "now.when")
@@ -397,6 +398,7 @@ test("hover: the concern count opens the popup, and moving across the pill keeps
   W.advance(1)
   eq(shown(), false, "closed after leaving")
   W.fire("mouse.entered", nil, "alerts")
+  W.advance(0.1)
   eq(W.items.alerts.props.popup.drawing, true, "the alerts popup")
 end)
 

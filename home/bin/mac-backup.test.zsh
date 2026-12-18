@@ -31,12 +31,13 @@ fi
 root=$(mktemp -d)
 trap '[[ -x /usr/bin/chflags ]] && /usr/bin/chflags -R nouchg $root; chmod -R u+w $root; rm -rf $root' EXIT
 export HOME=$root/home USER=mac-backup-test JOB_HEALTH_DIR=$root/health MAC_BACKUP_TMP=$root/tmp
-# One name for this Mac all through: the host name the network gives it can change mid-run.
-export MAC_BACKUP_HOST=Test-Mac
 export MAC_BACKUP_SECURITY="$root/key chain/security" STUB_KEYCHAIN=$root/keychain
 # A made-up /Volumes, and a stand-in tmutil whose one Time Machine destination is in it.
 export MAC_BACKUP_VOLUMES=$root/Volumes MAC_BACKUP_TMUTIL=$root/tmutil
 export RESTIC_CACHE_DIR=$root/cache DOTFILES_LOCAL_CONFIG=$root/config.json
+# A made-up LocalHostName: scutil can fail on a busy Mac, which would make this Mac's name differ
+# between the test and mac-backup.
+export MAC_BACKUP_HOST=Test-Mac
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset RESTIC_REPOSITORY RESTIC_PASSWORD RESTIC_PASSWORD_FILE RESTIC_PASSWORD_COMMAND RESTIC_HOST
 mkdir -p $HOME $MAC_BACKUP_TMP $STUB_KEYCHAIN ${MAC_BACKUP_SECURITY:h}
@@ -523,8 +524,8 @@ like "drill: an ssh target checks and restores" \
   "0 ok offsite: check ok \(data part <1-12>/12\), <->/<-> sampled files restore identical" "$st $ok $REPLY"
 
 # staleAfterDays: a Mac asleep or away is noted while its last backup is that recent, and
-# fails once it is older, or when there is none. "Recent" is seconds or minutes: on a busy Mac
-# (the test gate runs at nice 10) a minute can pass since the first backup.
+# fails once it is older, or when there is none. A last backup's age reads in seconds, or in
+# minutes and seconds once the suite has run a minute past it on a busy Mac.
 touch $STUB_SERVE/asleep
 mb run
 health mac-backup

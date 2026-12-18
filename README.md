@@ -46,12 +46,13 @@ to the chimes.
   as the print file for the desk mat.
 - **Noah's Mac in the menu bar** (the moon, [`apps/noahs-mac`](apps/noahs-mac)): my room's
   lights and automations, live from noah-os's `noah room` (the moon takes the light bars'
-  color, and fills with amber during wind down), with Focus (⌃⌥F) and Watch (⌃⌥W) from
-  anywhere, the other scenes, Room off, Leaving, Going to bed and an hour's pause; whether
+  color, and fills with amber during wind down), with Focus (⌃⌥F), Watch (⌃⌥W) and Party
+  (⌃⌥P, once the room has it) from anywhere, the other scenes (the fun ones in a family of
+  their own), Room off, Leaving, Going to bed, an hour's pause and the wake-up time (tomorrow
+  half an hour either way or an hour later in one click, any minute through Pick a time); whether
   my portal is up, with Open portal and Copy link (on a Mac that doesn't serve it, the
-  portal on the tailnet machine named by `portalHost` in my settings); AirDrop on for 10, 30 or 60 minutes
-  (the moon turns into radio waves while it's on); and the wallpaper following the sun or
-  held at any of its twelve times. Opening the menu checks the room, the portal and the scene
+  portal on the tailnet machine named by `portalHost` in my settings); and the wallpaper
+  following the sun or held at any of its twelve times. Opening the menu checks the room, the portal and the scene
   colors again, so it never shows an old answer for long. Built from source with
   `swiftc` on every rebuild that changes it, and started at login. On a Mac without noah-os
   (my laptop), the Room section runs the same `noah room` commands on the Mac named by
@@ -60,25 +61,39 @@ to the chimes.
 - **A bar of my own in place of the menu bar** ([`home/.config/sketchybar`](home/.config/sketchybar),
   [SketchyBar](https://github.com/FelixKratz/SketchyBar) in Lua): a translucent, blurred Lilac
   Moon band across the top that runs on around the screen as a thin frame with rounded inner
-  corners, so the desktop sits inside it, with pills on the band. The moon (Noah's Mac's, with
-  its menu on a click) and any Focus, the Spaces as colored chips once there are two or more, and
-  the app in front; in the middle, what's on now or next from my day (tomorrow's first thing once
+  corners, so the desktop sits inside it, with pills on the band. Every pill's popup opens as the
+  pointer rests on it and hands off to the next pill's at once, as the system menu bar's menus do,
+  and stays open while the pointer is in it; a click pins one ([`menus.lua`](home/.config/sketchybar/menus.lua)).
+  Nothing redraws that didn't change: every set sends only what changed, and every subscription
+  adds to the others ([`api.lua`](home/.config/sketchybar/api.lua)).
+  The moon (Noah's Mac's, with its menu) and any Focus, the Spaces as colored chips once there are two or more,
+  the app in front and its menus: the app's own menu titles, read through Accessibility by Hammerspoon
+  ([`app-menus.lua`](home/.hammerspoon/app-menus.lua)), each opening a themed copy of that menu with its
+  shortcuts and submenus, whose rows press the app's own items (titles that don't fit go under ⋯; while
+  names are hidden, a menu opens only on a click); in the middle, what's on now or next from my day (tomorrow's first thing once
   it's done), an exam this week and the count of concerns, quieter, and saying how old, when
   noah-os's data is old (hover for the rest); then the alerts that ask me to act, headphones, the VPN,
   Time Machine and anything else only while it has something to say, the account pool (Noah's
-  Pool's panel on a click), the Studio's CPU and memory pressure, Controls (volume, sound output,
-  Bluetooth) and the clock with seconds. It shows names and titles only while
-  nothing is sharing or recording the screen and no display is mirrored (⌃⌥H hides them too).
+  Pool's panel on a click), the Studio's CPU and memory pressure, a user switcher (this Mac's accounts
+  with their pictures, shown at once from the last list and refreshed behind it; a row goes straight to
+  that account through Control Center's Fast User Switching panel, which Hammerspoon opens and presses,
+  and the login window is the fallback), Controls
+  (volume, the sound outputs with AirPlay speakers among them, Bluetooth) and the clock with seconds. It shows names and titles only while
+  nothing is sharing or recording the screen, nobody is viewing this Mac through Screen Sharing and
+  no display is mirrored (⌃⌥H hides them too); a call or dictation alone, with only the microphone
+  or camera on, doesn't hide them. A full-screen app gets the whole screen: the band and the frame
+  step aside and come back with the desktop.
   macOS's own menu bar and Dock never appear: the menu bar never hides and the bar is drawn
-  over it, a solid band that covers it whole (the app menus are ⌘⇧/ and ⌃F2 away), Hammerspoon
+  over it, a solid band that covers it whole (the app menus are in the bar, and ⌘⇧/ and ⌃F2 still work), Hammerspoon
   keeps windows below the band, and ⌥⌘D brings the Dock back. On a MacBook the middle sits
   beside the notch. Three things bring the bar back: launchd starts SketchyBar again when it
   exits; Noah's Mac asks it for its band and clock every 15 seconds and restarts it through
   launchd when it stops answering, loads only half its config or its clock stops (with a
   notification, at most once a minute and five times an hour, and each step in
   `~/Library/Logs/noahs-mac.log`), and meanwhile its own moon is back in the menu bar, where I
-  see it once the band is gone; and Hammerspoon reloads it when it runs but its band window is
-  gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked. If one
+  see it once the band is gone; and Hammerspoon restarts it through launchd when it runs but its band window is
+  gone. Neither Noah's Mac nor Hammerspoon looks while the screen sleeps or is locked, nor
+  Hammerspoon while a full-screen app has the screen. If one
   pill's Lua breaks, the rest still draw and a small red pill names the broken one. Every pill
   takes its insets, gaps and text sizes from `lilac.lua`. `test/run.sh` loads the whole bar
   headless against invented data in under a second (`nix flake check` runs it too), and
@@ -148,7 +163,8 @@ server, and its Room section for my noah-os, which yours won't have).
 
 **macOS**: dark mode, fast key repeat, Dock and menu bar hidden (Dock on the left), Finder in
 list view, tap to click, seconds on the clock, screenshots saved to Downloads, Touch ID for
-`sudo`.
+`sudo`, and no "quit unexpectedly" dialogs: a notification names my Mac app that crashed
+instead, never a simulator's process (`mac-crashes`, below).
 
 **Terminal**: zsh with autosuggestions (`Ctrl-F` accepts), the
 [starship](https://starship.rs) prompt, and herdr to run a bunch of agents side by side.
@@ -168,17 +184,31 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-tidy` | clear what builds, browsers and agents left behind (below); `--dry-run` lists it |
 | `mac-backup` | encrypted backups of what lives only on this Mac (below): `init`, `run`, `drill`, and `restic <target> ...` for anything else, such as `snapshots` or `restore` |
 | `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
+| `hold` | a ledger of the things I hold back for a while, so none outlives its purpose: `hold add macos-updates --until 2w --why "waiting for 27.3" --undo "<command>"` (or `--until 2026-12-15`, `12h`, `3d`), `hold list` (past due first), `hold extend <name> --until 1w`, `hold done <name>`. Each hold is a JSON file in `~/.local/state/holds`. A daily check fails in job health while one is past due, so it reaches my phone; nothing ever runs an undo for me |
 | `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
 | `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
-| `airdrop` | turn on AirDrop (and AirPlay, Sidecar, Universal Control) for 10 minutes; `airdrop 30`, `airdrop off`, `airdrop status`. It stays off otherwise: its Wi-Fi link causes lag bursts on video calls (the `awdl-guard` job in `configuration.nix`) |
+| `mac-fix` | first aid when a device acts up, with no time to debug: `mac-fix camera` (a camera frozen on a call), `bluetooth` (off and on again), `bluetooth pair <name>` (connects a mouse or keyboard by name, pairing it again if it must, so no pointer is needed), `bar` (restarts SketchyBar through launchd unless Noah's Mac or Hammerspoon just did, then checks on both), `audio` and `browser` (`agent-browser-doctor --fix`); `mac-fix list`. Plain output and no questions, so it works by voice and from the phone over herdr. The camera, sound and Bluetooth daemons need root: it prints the `sudo` command instead of running it, and `--sudo` runs it (sudo asks for the password). `--dry-run` shows every command and runs none, and each action is a line in `~/Library/Logs/mac-fix.log` |
+| `clip` | copy text (the arguments, or stdin) to the clipboard here and on my other Macs (`clip` in my settings) over ssh, so it is on whichever Mac I'm at and my iPhone takes it from there through Universal Clipboard; `--here` or `--mbp` for one Mac, and `clip --check` says which Macs it reaches without touching any clipboard |
+| `mac-crashes` | the crash reports on this Mac, counted by kind (my Mac apps, the simulators', everything else) and process name (below) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. `vpn connected` gives the same answer as an exit code (0 connected, 1 not, 3 can't tell) in about 15 ms, from one `ifconfig` instead of the Cisco command line, for the menu bar. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
+
+**The room from the mouse and Caps Lock** (Hammerspoon, [`room-input.lua`](home/.hammerspoon/room-input.lua)):
+the MX Master's forward and back buttons step through the room's scenes (`noah room scene next`
+and `prev`), and both pressed together start the rainbow wave across the lights and the keyboard
+(`noah room effect rainbow`). Caps Lock tapped twice starts the wave too, and ends as it was;
+tapped twice and followed by typing `party`, it sets the Party scene instead. Logi Options+ sends
+the side buttons' Back and Forward as swipes nothing else can tell apart, so there they are set to
+the keystrokes ⌃⌥⇧⌘[ and ⌃⌥⇧⌘] (without Options+, they are plain mouse buttons 4 and 5, which
+work too). Either way the press is kept from the app in front, so a browser doesn't go back.
+Options+'s own window opens at every login (its agent, which keeps running, starts it); Hammerspoon
+quits that window for the session's first two minutes.
 
 **Apps and tools**:
 
 | From | Where it's declared | What |
 | --- | --- | --- |
-| Nix | `home.nix` | Node 24, Python 3.14 (with cryptography), uv, shellcheck, actionlint, ruff, vermin, ripgrep, fd, fzf, jq, lazygit, gitleaks, restic, delta, git + LFS, Maple Mono |
+| Nix | `home.nix` | Node 24, Python 3.14 (with cryptography), uv, shellcheck, actionlint, ruff, vermin, ripgrep, fd, fzf, jq, lazygit, gitleaks, restic, blueutil, delta, git + LFS, Maple Mono |
 | npm (latest, in `~/.npm-global`) | `NPM_GLOBALS` in `home/bin/mac-update` | eas-cli, firebase-tools, vercel |
 | Homebrew | `brews` in `configuration.nix` | herdr, gh, age, php, CocoaPods, fastlane, OpenJDK 21, idb-companion, AXe, ffmpeg, tectonic, poppler, tidy, cliclick, terminal-notifier, xcodegen, cloudflared |
 | Homebrew casks | `casks` in `configuration.nix` | WezTerm, 1Password + CLI, Chrome, VS Code, Codex, Xcodes, Proxyman, Google Cloud CLI, AltTab, Hammerspoon, Maccy, LuLu, BlockBlock, OverSight, Tailscale |
@@ -248,7 +278,10 @@ fine way to start.
   `cc` starts pool sessions in (`claudePermissionMode`, such as `"auto"`; `null` skips every
   prompt, `-d`), whether to run Noah's Mac, the menu bar app (`menuBarApp`; its room and portal
   are mine), whether Noah's Pool shows its own menu bar item (`poolStatusItem`; `false` leaves
-  it to the bar's pool pill), the dates `mac-update` leaves
+  it to the bar's pool pill), whether herdr's server lives in the login session
+  (`herdrLoginSession`, [Security](#security); `null` means yes for the account that manages the
+  Mac's system and no for any other, which may be reached only over SSH: without it, herdr starts
+  its server on demand, over SSH too), the dates `mac-update` leaves
   alone (`deployDays`), folders `mac-tidy` keeps a copy of on an external disk
   (`copies`: each a `from` folder and a `to` under `/Volumes`), a disk for what isn't
   expected to be used again (`archive`), the repos `repo-push` keeps pushed (`repoPush`: the
@@ -264,7 +297,11 @@ fine way to start.
   leading `~` for home; it goes to `~/Pictures/Wallpapers/fixed.png`),
   and the ssh host whose noah-os the menu bar's Room section uses on a Mac without its own
   (`roomHost`, such as `studio`; `null` for none), and the tailnet machine whose portal it
-  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own), and
+  checks and opens (`portalHost`, its Tailscale host name; `null` for this Mac's own), the
+  AirPlay speakers Controls always lists, for one reached only over a direct link that isn't
+  always announced (`airPlayReceivers`, their names; `[]` for only those found), the Macs
+  `clip` copies to (`clip`: each a `name`, which is its flag, such as `mbp`, its LocalHostName
+  `host` and its `ssh` host; empty for this Mac alone), and
   the account the sensor log runs as (`studioSensors`: `{ "user": "<account>" }`; `null` for
   no log), and whether the fan job runs (`fanControl`). In an
   account people share, `workspaceAuthors` names each person (`people`: their name, keyed by
@@ -286,9 +323,11 @@ nix fmt -- *.nix    # format the Nix files
 ```
 
 `nix flake check` runs gitleaks over the whole repo, shellcheck, nixfmt, deadnix and statix,
-syntax checks on the zsh scripts, JSON, TOML and Lua, and the zsh tests
-(`home/bin/*.test.zsh`, `home/lib/*.test.zsh`). GitHub Actions runs the same
-thing, plus a dry-run build of the whole Mac, on every push.
+syntax checks on the zsh scripts, JSON, TOML and Lua, the zsh tests
+(`home/bin/*.test.zsh`, `home/lib/*.test.zsh`), the guard hook's tests, and the Lua tests of
+the bar (`home/.config/sketchybar/test/run.sh`) and of Hammerspoon's config
+(`home/.hammerspoon/test/run.sh`, which loads all of `init.lua` against a stub of Hammerspoon).
+GitHub Actions runs the same thing, plus a dry-run build of the whole Mac, on every push.
 
 ## Staying up to date
 
@@ -613,20 +652,40 @@ PASS  Disk space: 75% used
 PASS  Touch ID for sudo: on
 PASS  Commit signing: commit.gpgsign=true, key present
 PASS  Chrome extensions: profile installed
+PASS  herdr server: pid 4242, in the login session, run by the herdr-server login agent
 PASS  Notifications: terminal-notifier may alert (banners)
 
-mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 10/10 pass
+mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 11/11 pass
 ```
 
 The last line is made to be pasted as evidence. It runs every night, and stays quiet unless
 something fails. Notifications fail too when macOS has muted terminal-notifier, since every
 job here alerts through it.
 
-Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-update`, `mac-slop`,
-`repo-push`, `mac-backup`, `agent-browser-doctor`, `once`) also leaves its last result in
+Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-crashes`, `mac-update`, `mac-slop`,
+`repo-push`, `mac-backup`, `agent-browser-doctor`, `once`, `hold`) also leaves its last result in
 `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`): whether it passed, a
 one-line summary, since when it has been failing, and how often it runs, so anything watching
 the Mac can tell a failing job, or one that stopped, without reading logs.
+
+macOS's "quit unexpectedly" dialogs are off (`com.apple.CrashReporter` in `home.nix`): macOS
+shows one for any app that crashes and can't leave any out, and the iOS simulators' own apps
+(PosterBoard and others) crash dozens of times a day while agents run tests. In their place a
+launchd job, `mac-crashes --notify`, runs whenever a crash report lands in
+`~/Library/Logs/DiagnosticReports`, and nightly: it posts one notification for each of my Mac
+apps with a new report (a click opens it in Console), and none for a simulator's process, a
+command line tool or a daemon. Its job health holds the last day's counts. `mac-crashes`
+counts the reports there by kind and process name:
+
+```text
+$ mac-crashes
+212 crash reports in ~/Library/Logs/DiagnosticReports: 1 app, 9 other, 202 simulator
+app            1  WezTerm
+other          5  swift-frontend
+other          4  node
+simulator    150  intelligencetasksd
+simulator     52  PosterBoard
+```
 
 Three of Objective-See's tools watch what the checks can't: LuLu asks before an app
 connects somewhere new, BlockBlock speaks up when something installs itself to run in the
@@ -643,6 +702,17 @@ of that:
   hooks and Git LFS keep working.
 - **Agents get shared browsers** with their own Chrome profiles, never my personal one
   (more below).
+- **herdr's server runs in my login session.** Every pane inherits its server's session, and
+  a server herdr starts over SSH (the MacBook's herdr attaching first after a restart) leaves
+  them all without the login keychain, gh or Touch ID for sudo. So the `herdr-server` login
+  agent starts it at login: a crash starts it again, and `herdr server stop` stops it for good.
+  SSH never starts one: before the MacBook's herdr attaches, or plain `herdr` runs,
+  `herdr-server ensure` starts the agent's server, and with nobody logged in at the screen it
+  refuses and says so. If a server runs outside the login session anyway, mac-check fails and
+  each of its panes' prompts says `herdr outside the login session`. A rebuild never restarts
+  it: a change to the agent applies at the next login. A logout stops it, saving the layout,
+  and the next login brings it back. Another account on the Mac gets all this only with
+  `"herdrLoginSession": true` in its settings, since nobody may ever log in at its screen.
 
 ## Claude Code
 
@@ -760,8 +830,9 @@ the Dock and menu bar need.
 - **What the Mac is doing, for both of you**: with `studioSensors` in the system account's
   settings, a job ([`apps/studio-sensors`](apps/studio-sensors)) logs
   [macmon](https://github.com/vladkens/macmon)'s readings every 10 seconds as the account it
-  names, from boot: power, CPU and GPU load, memory pressure, temperatures, and how much each
-  account is using. `studio-stats` shows them (`--json`, `--day`, `--watch`), on the Mac itself
+  names, from boot: power, CPU and GPU load, memory pressure, temperatures, how much each
+  account is using, and the network (each port's throughput, which one carries the internet,
+  latency and loss to the gateway and the internet, and when any of that changes). `studio-stats` shows them (`--json`, `--day`, `--watch`), on the Mac itself
   or from any other Mac over ssh, so either of you can see what there's room to run.
 - **The fans, by hand for a while**: with `fanControl` in the system account's settings, a root
   job ([`apps/fan-control`](apps/fan-control)) sets the Mac's fans through the SMC from a one-line
@@ -796,6 +867,10 @@ Fork it, then:
 - **`nix` or `claude` not found right after bootstrap**: open a new terminal.
 - **herdr says the Claude integration is outdated** (`herdr integration status`): run
   `herdr integration install claude`.
+- **Inside herdr, gh's token reads as invalid, the keychain says "User interaction is not
+  allowed", or sudo skips Touch ID**: its server runs outside the login session (mac-check's
+  herdr server line says so). Run `herdr server stop` (it ends every pane; herdr brings the
+  layout back), then `herdr` in a new WezTerm window, which starts the login agent's server.
 - **Mac App Store apps**: not managed here. Homebrew's `mas` support kept breaking rebuilds,
   so I install those by hand.
 
@@ -818,11 +893,14 @@ home/
   .config/git/hooks/      the hooks dispatcher (gitleaks, then the repo's own hooks)
   .config/wezterm/        WezTerm
   .config/herdr/          herdr's config and chimes (its runtime files aren't tracked)
-  .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys)
-  bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, github-setup, claude-setup,
+  .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys),
+                          room-input.lua: the room from the mouse's side buttons and Caps Lock; test/run.sh tests init.lua
+  bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, mac-crashes, github-setup, claude-setup,
                           mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
-                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, once, repo-push
+                          agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, herdr-server,
+                          once, hold, repo-push
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
+  lib/herdr-session.zsh   whether the herdr server runs in the login session
   lib/local-config.zsh    reads your own settings
   lib/job-health.zsh      each scheduled job's last result, in ~/.local/state/job-health
   lib/workspace-author.zsh commits as the person a shared account's workspace names

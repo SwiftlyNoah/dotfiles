@@ -243,6 +243,43 @@ local function agentChromes()
   return found
 end
 
+-- One I haven't opened stays hidden. Chrome un-hides itself when it opens a window (as it
+-- starts, or for an agent's tab) without telling the app watcher, but accessibility hears it:
+-- each shared Chrome is watched for being shown and for a new window, and looked at half a
+-- second later, by when a Dock click or ⌘Tab that showed it has marked it opened (FocusWatcher
+-- below). While one starts it is also looked at every second, and its watcher is started
+-- again once it has settled, since one started too early hears nothing. HideTimer below is
+-- the backstop.
+local function hideUnopened()
+  for name, app in pairs(agentChromes()) do
+    if not opened(name) and not app:isHidden() then app:hide() end
+  end
+end
+local hideLater = hs.timer.delayed.new(0.5, hideUnopened)
+local function hideSoon()
+  if not hideLater:running() then hideLater:start() end
+end
+-- Named before any app:newWatcher: loading hs.uielement is what lets that return a watcher.
+local SHOWN = { hs.uielement.watcher.applicationShown, hs.uielement.watcher.windowCreated }
+ShownWatchers = {}
+local function watchShown(app)
+  local pid = app:pid()
+  if ShownWatchers[pid] then ShownWatchers[pid]:stop() end
+  ShownWatchers[pid] = app:newWatcher(hideSoon):start(SHOWN)
+end
+local startingUntil = 0
+KeepHidden = hs.timer.new(1, function()
+  hideUnopened()
+  if os.time() < startingUntil then return end
+  KeepHidden:stop()
+  for _, app in pairs(agentChromes()) do watchShown(app) end
+end)
+local function chromeStarted(app)
+  watchShown(app)
+  startingUntil = os.time() + STARTING
+  if not KeepHidden:running() then KeepHidden:start() end
+end
+
 local watcher = hs.application.watcher
 FocusWatcher = watcher.new(function(_, event, app)
   if event == watcher.activated or event == watcher.deactivated then updateBadge() end
@@ -258,19 +295,15 @@ FocusWatcher = watcher.new(function(_, event, app)
     end
   elseif event == watcher.hidden then
     setOpened(name, false)
+  elseif event == watcher.unhidden then
+    hideSoon()
+  elseif event == watcher.launched then
+    chromeStarted(app)
   elseif event == watcher.terminated then
-    owners[app:pid()] = nil
+    owners[app:pid()], ShownWatchers[app:pid()] = nil, nil
   end
 end):start()
-
--- One I haven't opened stays hidden. Chrome un-hides itself when it opens a window (as it
--- starts, or for an agent's tab) without telling the app watcher, so this looks every
--- second; it asks nothing of Chrome itself, which can be too busy to answer.
-KeepHidden = hs.timer.doEvery(1, function()
-  for name, app in pairs(agentChromes()) do
-    if not app:isHidden() and not opened(name) then app:hide() end
-  end
-end)
+for _, app in pairs(agentChromes()) do chromeStarted(app) end
 
 -- For agent-browser-mode, through the `hs` tool: macOS lets only the app in front (or one
 -- with Hammerspoon's permissions) bring another app forward. True when that browser runs.
@@ -321,18 +354,28 @@ end):start()
 -- ColorSlurp's, AltTab's settings, Hammerspoon's console, and my Chrome with an empty New Tab. So for the first minute of a session,
 -- the menu bar helpers' windows close (the apps keep running) and a Chrome of mine that macOS
 -- just started with nothing but new tabs quits. Anything I open in that minute is left alone.
+-- Logi Options+'s window (com.logi.optionsplus) is opened by its agent as the session starts, not
+-- by macOS, and no setting of its own stops it; the agent (com.logi.cp-dev-mgr) drives the
+-- mouse's buttons and wheel, so it keeps running, and the window's app quits instead, for the
+-- first two minutes: Options+ opened after that stays open.
+local QUIT_AT_LOGIN, QUIT_FOR = { "com.logi.optionsplus" }, 120
 local QUIET_AT_LOGIN = {
   "com.IdeaPunch.ColorSlurp", "com.ideapunch.colorslurp", "com.objective-see.lulu.app", "com.objective-see.oversight",
   "com.lwouis.alt-tab-macos",
 }
 local sessionPid = hs.execute("/usr/bin/pgrep -n -x -u $(/usr/bin/id -u) loginwindow"):match("%d+")
-if sessionPid and runningFor(sessionPid) < 120 then
-  local quietUntil = os.time() + 60
+if sessionPid and runningFor(sessionPid) < QUIT_FOR then
+  local sessionAge = runningFor(sessionPid)
+  local quietUntil, quitUntil = os.time() + 60, os.time() + QUIT_FOR - sessionAge
   LoginQuiet = hs.timer.doEvery(1, function()
-    if os.time() > quietUntil then
+    if os.time() > quitUntil then
       LoginQuiet:stop()
       return
     end
+    for _, id in ipairs(QUIT_AT_LOGIN) do
+      for _, app in ipairs(hs.application.applicationsForBundleID(id)) do app:kill() end
+    end
+    if os.time() > quietUntil then return end
     hs.closeConsole() -- shown when Hammerspoon is opened again while it runs
     for _, id in ipairs(QUIET_AT_LOGIN) do
       for _, app in ipairs(hs.application.applicationsForBundleID(id)) do
@@ -389,25 +432,44 @@ HideTimer = hs.timer.doEvery(30, function()
   end
 end)
 
-
 -- A Time Machine backup's progress in the menu bar ("Backup 17% · 4h 42m left") while one
 -- runs; gone the rest of the time. Clicking it shows the details. Its place, at the left end,
 -- is in home.nix (home.activation.menuBarOrder).
+-- Time Machine tells no app when a backup starts, but backupd posts com.apple.backupd.progress
+-- (a notifyd notification) about twice a second while one runs. So while none runs, `notifyutil
+-- -1` waits for the first of those, costing nothing; while one runs, tmutil is asked every 15
+-- seconds until it says the backup is done. A progress note with no backup running holds off the
+-- next wait for 15 seconds, so it can't spin, and BackupTimer looks every 10 minutes in case a
+-- macOS update renames the notification.
 local function duration(seconds)
   local hours, minutes = math.floor(seconds / 3600), math.floor(seconds % 3600 / 60)
   return hours > 0 and string.format("%dh %dm", hours, minutes) or string.format("%dm", math.max(minutes, 1))
 end
 local function gigabytes(bytes) return string.format("%.0f GB", bytes / 1e9) end
 
+local BACKUP_EVERY = 15
 BackupItem = hs.menubar.new(false, "backup")
-local function updateBackup()
-  hs.task.new("/usr/bin/tmutil", function(_, out)
+-- The tasks are kept: Hammerspoon ends a task it has let go of.
+local updateBackup, backupWaiter, backupLook
+local backupNext = hs.timer.delayed.new(BACKUP_EVERY, function() updateBackup() end)
+local function waitForBackup()
+  if backupWaiter and backupWaiter:isRunning() then return end
+  backupWaiter = hs.task.new("/usr/bin/notifyutil", function() updateBackup(true) end,
+    { "-1", "com.apple.backupd.progress" })
+  backupWaiter:start()
+end
+local backupWaitLater = hs.timer.delayed.new(BACKUP_EVERY, waitForBackup)
+function updateBackup(heard)
+  backupLook = hs.task.new("/usr/bin/tmutil", function(_, out)
     local status = hs.plist.readString(out or "") or {}
     if not status.Running then
       BackupItem:removeFromMenuBar()
       if BarBackup then BarBackup("") end
+      if heard then backupWaitLater:start() else waitForBackup() end
       return
     end
+    backupWaitLater:stop()
+    backupNext:start()
     local progress = status.Progress or {}
     local percent = tonumber(progress.Percent or status.Percent or -1) or -1
     local left = tonumber(progress.TimeRemaining)
@@ -429,10 +491,11 @@ local function updateBackup()
     end })
     BackupItem:setTitle(title):setMenu(menu):returnToMenuBar()
     if BarBackup then BarBackup(title) end
-  end, { "status", "-X" }):start()
+  end, { "status", "-X" })
+  backupLook:start()
 end
 updateBackup()
-BackupTimer = hs.timer.doEvery(15, updateBackup)
+BackupTimer = hs.timer.doEvery(600, function() updateBackup() end)
 
 -- A display plugged in (or switched to a new resolution) gets the Lilac Moon wallpaper on its
 -- own: wallpaper/new-displays.sh builds the size if it's new (about a minute) and sets it.
@@ -490,13 +553,157 @@ end):start()
 -- macOS turns a tap off if it ever answers too slowly: turn it back on.
 LightKeyTimer = hs.timer.doEvery(30, function()
   if not LightKeyTap:isEnabled() then LightKeyTap:start() end
+  if RoomKeyTap and not RoomKeyTap:isEnabled() then RoomKeyTap:start() end
+  if RoomMouseTap and not RoomMouseTap:isEnabled() then RoomMouseTap:start() end
 end)
 
+-- The room's lights from the mouse and Caps Lock (room-input.lua says what each press means):
+-- the MX Master's forward and back buttons step through the scenes, both together start the
+-- rainbow wave, as does Caps Lock tapped twice; Caps Lock twice and then "party" plays the party
+-- burst (about 5 s, then the room as it was; the Party scene itself is ⌃⌥P and the menus).
+-- Each runs `noah room` (noah-os) here, or on the local config's roomHost over ssh, as Noah's
+-- Mac does. A scene press while the last is still running is dropped, not queued, as is a wave
+-- while one runs. The buttons arrive as mouse buttons 4 and 5 (Hammerspoon's 3 and 4) when
+-- Logi Options+ leaves them alone, or, as Options+ sends its Back and Forward as swipe gestures
+-- nothing else can tell apart, as the keystrokes ⌃⌥⇧⌘[ and ⌃⌥⇧⌘] that Options+ is set to send
+-- for them. Either way they are kept from the app in front, so a browser doesn't also go back.
+local roomInputPath = hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"):match("^(.*)/") .. "/room-input.lua"
+local NOAH = HOME .. "/coding/noah-os/bin/noah"
+local roomTasks, sceneNames = {}, nil
+
+-- `noah room <args>` here, or on roomHost (the Mac with noah-os) when this Mac has none.
+local function roomCommand(args)
+  if hs.fs.attributes(NOAH) then return NOAH, { "room", table.unpack(args) } end
+  local host = localConfig and localConfig.roomHost
+  if type(host) ~= "string" or host == "" then return nil end
+  return "/usr/bin/ssh", { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host,
+    '"$HOME/coding/noah-os/bin/noah" room ' .. table.concat(args, " ") }
+end
+
+-- The scenes' names ("lilac-moon" is Lilac Moon), from the room's public export, read once.
+local function loadSceneNames()
+  local exe, args = roomCommand({ "export", "--public" })
+  if not exe or sceneNames then return end
+  sceneNames = {}
+  hs.task.new(exe, function(code, out)
+    local export = code == 0 and hs.json.decode(out or "")
+    for _, scene in ipairs(export and export.scenes or {}) do sceneNames[scene.key] = scene.name end
+  end, args):start()
+end
+
+local function sceneName(key)
+  return (sceneNames and sceneNames[key]) or (key:gsub("-", " "):gsub("^%l", string.upper))
+end
+
+-- One `noah room` run per kind ("scene", "effect") at a time.
+local function roomRun(kind, what)
+  if roomTasks[kind] and roomTasks[kind]:isRunning() then return end
+  local exe, args = roomCommand(kind == "scene" and { "scene", what, "--json" } or { "effect", what, "--json" })
+  if not exe then
+    hs.alert.show("No noah room on this Mac", 1.5)
+    return
+  end
+  loadSceneNames()
+  roomTasks[kind] = hs.task.new(exe, function(code, out, err)
+    hs.alert.closeAll()
+    if code == 0 then
+      if kind == "effect" then
+        hs.alert.show(what == "party" and "Party!" or "Rainbow wave", 0.8)
+        return
+      end
+      -- next and prev answer with the scene they set; without one, no name is better than a wrong one.
+      local ok, result = pcall(hs.json.decode, out or "")
+      local key = ok and type(result) == "table" and type(result.scene) == "string" and result.scene
+        or (what ~= "next" and what ~= "prev" and what)
+      if key then hs.alert.show("Lights: " .. sceneName(key), 0.8) end
+      return
+    end
+    -- Words only, never what the room said: its answers can carry presence and sleep times.
+    print("noah room " .. kind .. " " .. what .. " exited " .. code .. "\n" .. (err or ""))
+    if code == 4 then
+      hs.alert.show("The room service isn't running", 1.5)
+    elseif code == 2 then
+      hs.alert.show("The room service doesn't know " .. (kind == "effect" and "that effect" or "that scene") .. " yet", 1.5)
+    else
+      hs.alert.show("The lights didn't change", 1.5)
+    end
+  end, args)
+  roomTasks[kind]:start()
+end
+
+local loadedInput, RoomInput = pcall(dofile, roomInputPath)
+if not loadedInput then
+  print("room-input.lua didn't load: " .. tostring(RoomInput))
+else
+  RoomPresses = RoomInput.new({
+    now = hs.timer.secondsSinceEpoch,
+    after = hs.timer.doAfter,
+    act = roomRun,
+  })
+
+  local types, props = hs.eventtap.event.types, hs.eventtap.event.properties
+  local sideButtons = { [3] = "prev", [4] = "next" }
+  RoomMouseTap = hs.eventtap.new({ types.otherMouseDown, types.otherMouseUp }, function(event)
+    local direction = sideButtons[event:getProperty(props.mouseEventButtonNumber)]
+    if not direction then return false end
+    if event:getType() == types.otherMouseDown then RoomPresses.button(direction) end
+    return true
+  end):start()
+
+  -- The chords Logi Options+ sends for the side buttons, and Caps Lock's toggles. While
+  -- Options+ is in front its own keystroke field gets the chord, so it can be recorded there.
+  local capsLock = hs.keycodes.map.capslock or 57
+  local alphaShift = hs.eventtap.event.rawFlagMasks.alphaShift
+  local chords = { [hs.keycodes.map["["]] = "prev", [hs.keycodes.map["]"]] = "next" }
+  local capsOn = hs.hid.capslock.get()
+  local capsQuietUntil = 0
+  RoomKeyTap = hs.eventtap.new({ types.keyDown, types.flagsChanged }, function(event)
+    if event:getType() == types.flagsChanged then
+      if event:getKeyCode() ~= capsLock then return false end
+      local on = (event:rawFlags() & alphaShift) ~= 0
+      -- Only a real change of state is a toggle, and not the one this sets back itself.
+      if on == capsOn then return false end
+      capsOn = on
+      if hs.timer.secondsSinceEpoch() < capsQuietUntil then return false end
+      local restore = RoomPresses.capsToggled(on)
+      if restore ~= nil then
+        hs.timer.doAfter(0.25, function()
+          if hs.hid.capslock.get() ~= restore then
+            capsQuietUntil = hs.timer.secondsSinceEpoch() + 0.5
+            hs.hid.capslock.set(restore)
+          end
+        end)
+      end
+      return false
+    end
+    local held = event:getProperty(props.keyboardEventAutorepeat) == 1
+    local flags = event:getFlags()
+    local direction = chords[event:getKeyCode()]
+    if direction and flags:containExactly({ "cmd", "alt", "ctrl", "shift" }) then
+      local front = hs.application.frontmostApplication()
+      if front and front:bundleID() == "com.logi.optionsplus" then return false end
+      if not held then RoomPresses.button(direction) end
+      return true
+    end
+    if held then return false end
+    -- Only right after a double tap, and never in a password field (macOS keeps those keys
+    -- from every tap anyway while secure input is on).
+    if not RoomPresses.listening() or hs.eventtap.isSecureInputEnabled() then return false end
+    local char
+    if not (flags.cmd or flags.ctrl or flags.alt) then
+      char = event:getCharacters(true)
+      char = char and char:lower():match("^%l$")
+    end
+    RoomPresses.key(char)
+    return false
+  end):start()
+end
+
 -- The Lilac Moon bar (home/.config/sketchybar). Three things it can't do itself:
--- - Private mode. While anything captures the screen (a Zoom or Meet share, a recording: macOS
---   then shows its StatusIndicator, as it does for the camera and microphone), while a display
---   is mirrored (a projector), or while ⌃⌥H holds it on, the bar's now line shows times and
---   counts, never what's on my day. It hears `noah_privacy`; the bar asks for it with
+-- - Private mode. While anything captures the screen (a Zoom, Meet, Teams or FaceTime share, a
+--   recording, someone viewing this Mac through Screen Sharing; never the microphone or camera
+--   alone), while a display is mirrored (a projector), or while ⌃⌥H holds it on, the bar's now
+--   line shows times and counts, never what's on my day (bar-privacy.lua). It hears `noah_privacy`; the bar asks for it with
 --   `hs -c 'BarPrivacy.push(true)'` when it starts, and stays private until it hears.
 -- - today.json and freshness.json are rewritten every noah-os tick: `noah_today` tells the bar
 --   at once instead of it reading them over and over.
@@ -515,6 +722,39 @@ local function barSend(event, force, ...)
   local last = barSent[event]
   barSent[event] = args
   if force or not last or table.concat(last, "\n") ~= table.concat(args, "\n") then barTrigger(args) end
+end
+
+-- The app in front's menus, for the bar's titles and their popups (app-menus.lua). Reachable from
+-- the bar as AppMenus.want, .press, .native and .look.
+-- Beside this file in the repo, as room-input.lua is.
+-- Only where the bar is installed. A rebuild swaps the profile's bin for a moment, and a reload
+-- then (home-manager reloads this config as it activates) found no bar and left the titles dead
+-- until the next reload: so it looks again for a minute.
+do
+  local realPath = roomInputPath:match("^(.*)/") .. "/app-menus.lua"
+  local function startAppMenus()
+    local ok, module = pcall(dofile, realPath)
+    if ok then
+      AppMenus = module.start(barTrigger)
+    else
+      print("app menus: " .. tostring(module))
+    end
+    AppMenusWatcher = hs.pathwatcher.new(realPath, hs.reload):start()
+  end
+  if realPath and hs.fs.attributes(barPath) then
+    startAppMenus()
+  elseif realPath then
+    local tries = 0
+    AppMenusWait = hs.timer.doEvery(2, function()
+      tries = tries + 1
+      if hs.fs.attributes(barPath) then
+        AppMenusWait:stop()
+        startAppMenus()
+      elseif tries >= 30 then
+        AppMenusWait:stop()
+      end
+    end)
+  end
 end
 
 -- Time Machine's progress (BackupItem above, hidden with the menu bar) shows in the bar's tray;
@@ -562,18 +802,22 @@ pushFocus(true)
 -- The bar's watchdog. SketchyBar has lost its windows while it kept running (2026-12-02, a click
 -- through to macOS's clock opening Notification Center), leaving no bar. Each look at the windows
 -- (BarPrivacy.push below) also finds the band, a full-width window at the top of the main screen,
--- and once it has been missing for 9 seconds SketchyBar is reloaded. It holds back whenever the
--- band can't be seen anyway (screen locked or asleep: on 2026-12-03 a night of those restarts
--- left launchd refusing to start the bar at all), and to one reload a minute and five an hour,
--- counted in a file so a Hammerspoon reload doesn't forget them. What it does goes to its log.
+-- and once it has been missing for 9 seconds SketchyBar is restarted. It holds back whenever the
+-- band isn't meant to show: the screen locked or asleep (on 2026-12-03 a night of those restarts
+-- left launchd refusing to start the bar at all), or a full-screen app in front, where SketchyBar
+-- hides its bar by design (a full-screen video used to set off a reload 9 seconds in, every
+-- time). And it holds to one restart a minute and five an hour, counted in a file so a
+-- Hammerspoon reload doesn't forget them. What it does goes to its log.
 -- Noah's Mac's guard (apps/noahs-mac/Sources/BarGuard.swift) owns the rest: a SketchyBar that
 -- isn't running, doesn't answer or is half loaded. So this leaves a stopped SketchyBar alone and
 -- holds off for a minute after the guard restarts it (its bar-guard.json, Swift dates).
--- The other way round, each reload's time is in BAR_RELOADS, ~/.local/state/bar-watchdog.json,
--- written whole before the reload starts: {"reloads":[1765000000,1765003600]}, Unix seconds,
--- oldest first, only the last hour's. The guard can read it to hold off a minute after a reload.
+-- The other way round, each restart's time is in BAR_RELOADS, ~/.local/state/bar-watchdog.json,
+-- written whole before the restart starts: {"reloads":[1765000000,1765003600]}, Unix seconds,
+-- oldest first, only the last hour's. The guard can read it to hold off a minute after one.
 local BAR_LOG = HOME .. "/Library/Logs/sketchybar/watchdog.log"
 local BAR_RELOADS = HOME .. "/.local/state/bar-watchdog.json"
+-- SketchyBar's launchd job (home.nix's programs.sketchybar).
+local BAR_JOB = "gui/" .. (hs.execute("/usr/bin/id -u") or ""):gsub("%s", "") .. "/org.nix-community.home.sketchybar"
 local GUARD_RESTARTS = HOME .. "/Library/Application Support/Noah's Mac/bar-guard.json"
 local SWIFT_EPOCH = 978307200 -- the guard writes Swift dates: seconds since 2001
 local function barLog(line)
@@ -620,10 +864,16 @@ local function screensAway()
   barLog("the screens were marked away, but I'm using them; looking again")
   return false
 end
+-- Whether the space showing on a screen is a full-screen app's (macOS's own space type).
+local function fullScreenOn(screen)
+  local space = screen and hs.spaces.activeSpaceOnScreen(screen)
+  return space ~= nil and hs.spaces.spaceType(space) == "fullscreen"
+end
 local function watchBand(band)
-  -- A reload that never reported back holds off the next only for 30 seconds.
+  -- A restart that never reported back holds off the next only for 30 seconds.
   if barReloading and os.time() - barReloading > 30 then barReloading = false end
-  if band or screensAway() or barReloading or hs.fs.attributes(barPath) == nil then
+  if band or screensAway() or barReloading or hs.fs.attributes(barPath) == nil
+    or fullScreenOn(hs.screen.primaryScreen()) then
     barMissingSince, barHolding = nil, false
     return
   end
@@ -648,20 +898,95 @@ local function watchBand(band)
     barLog("couldn't save the reload count to " .. BAR_RELOADS)
   end
   barReloading = now
-  -- A reload rebuilds the bar's windows in the running SketchyBar and returns at once (a
-  -- launchctl restart can hang while launchd throttles the job).
-  barLog("the band was missing for 9 seconds; reloading SketchyBar")
-  local task = hs.task.new(barPath, function(code)
+  -- A restart of the launchd job, not `sketchybar --reload`: a reload rebuilds the bar inside the
+  -- running SketchyBar, whose own state (the hover watch, a stage waiting to show) outlives it,
+  -- and a reload has left the bar drawing but deaf to the pointer, its popups never opening, until
+  -- a restart. A new SketchyBar starts clean. Run in the background, since launchctl can wait
+  -- while launchd throttles the job.
+  barLog("the band was missing for 9 seconds; restarting SketchyBar")
+  local task = hs.task.new("/bin/launchctl", function(code)
     barReloading = false
-    if code ~= 0 then barLog("sketchybar --reload exited " .. code) end
-  end, { "--reload" })
+    if code ~= 0 then barLog("launchctl kickstart exited " .. code) end
+  end, { "kickstart", "-k", BAR_JOB })
   if not (task and task:start()) then
     barReloading = false
-    barLog("couldn't start sketchybar --reload")
+    barLog("couldn't start launchctl kickstart")
   end
 end
 
+-- The user switcher's rows (the bar's items/users.lua) switch through Control Center, the one
+-- process macOS lets switch straight to another person's session: its Fast User Switching menu
+-- extra (com.apple.menuextra.user, kept in the menu bar by home.nix and drawn under the bar) is
+-- pressed, and in the panel it opens, that person's button. macOS then shows their own login, with
+-- their password or Touch ID. No password passes through here. When the panel or the person
+-- isn't found within 2 seconds, the login window comes up instead, as before.
+BarUsers = {}
+local function userExtra()
+  for _, app in ipairs(hs.application.applicationsForBundleID("com.apple.MenuBarAgent")) do
+    local el = hs.axuielement.applicationElement(app)
+    if el then
+      el:setTimeout(1)
+      local bar = el:attributeValue("AXExtrasMenuBar")
+      for _, group in ipairs(bar and bar:attributeValue("AXChildren") or {}) do
+        for _, item in ipairs(group:attributeValue("AXChildren") or {}) do
+          if item:attributeValue("AXIdentifier") == "com.apple.menuextra.user" then return item end
+        end
+      end
+    end
+  end
+end
+-- The person's button in Control Center's open panel, by the name it shows.
+local function userButton(fullName)
+  local cc = hs.application.get("com.apple.controlcenter")
+  local el = cc and hs.axuielement.applicationElement(cc)
+  if not el then return nil end
+  el:setTimeout(1)
+  local function find(e, depth)
+    if depth > 6 then return nil end
+    if e:attributeValue("AXRole") == "AXButton" then
+      local label = e:attributeValue("AXAttributedDescription")
+      label = type(label) == "userdata" and label:getString() or e:attributeValue("AXDescription")
+      if label == fullName then return e end
+    end
+    for _, c in ipairs(e:attributeValue("AXChildren") or {}) do
+      local hit = find(c, depth + 1)
+      if hit then return hit end
+    end
+  end
+  for _, w in ipairs(el:attributeValue("AXWindows") or {}) do
+    local hit = find(w, 0)
+    if hit then return hit end
+  end
+end
+-- Run after this call returns, so the bar's `hs` call never waits on Control Center.
+function BarUsers.switch(fullName)
+  local function fallback(why)
+    barLog("user switch: " .. why .. "; the login window instead")
+    hs.execute("/usr/bin/open -g 'noahsmac://login-window'")
+  end
+  hs.timer.doAfter(0, function()
+    local extra = userExtra()
+    if not extra then return fallback("no Fast User Switching item in the menu bar") end
+    extra:performAction("AXPress")
+    local tries = 0
+    BarUsersTimer = hs.timer.doEvery(0.05, function()
+      tries = tries + 1
+      local button = userButton(fullName)
+      if button then
+        BarUsersTimer:stop()
+        button:performAction("AXPress")
+      elseif tries >= 40 then
+        BarUsersTimer:stop()
+        extra:performAction("AXCancel")
+        fallback("Control Center didn't list " .. fullName)
+      end
+    end)
+  end)
+end
+
 BarPrivacy = { manual = false, why = "", on = nil }
+-- Which moments make the bar private, and the reason it shows: bar-privacy.lua, beside this file.
+local privacy = dofile(roomInputPath:match("^(.*)/") .. "/bar-privacy.lua")
 local function mirrored()
   -- A mirrored display isn't its own screen to hs.screen; CoreGraphics knows. Asked only when
   -- the displays change, since system_profiler takes a moment.
@@ -669,29 +994,40 @@ local function mirrored()
   return out and out:find("Mirror: On") ~= nil
 end
 local mirroring = mirrored()
--- One look at the windows on screen answers two things: whether macOS shows its StatusIndicator
--- (it does while anything captures the screen, camera or microphone), and whether the band is up.
-local function look()
-  local screen = hs.screen.primaryScreen()
-  local width = screen and screen:fullFrame().w
-  local captured, band = false, width == nil
-  for _, w in ipairs(hs.window.list(true) or {}) do
-    local owner, b = w.kCGWindowOwnerName or "", w.kCGWindowBounds
-    if owner == "Window Server" and w.kCGWindowName == "StatusIndicator" then captured = true end
-    if width and b and b.Y == 0 and b.Width >= width - 1 and owner:find("sketchybar", 1, true) then band = true end
+-- One look answers two things: whether anything is capturing the screen, and whether the band is
+-- up. Noah's Mac asks WindowServer 4 times a second and reads the window list once a second, off
+-- its main thread, and writes "captured band time" here (apps/noahs-mac/Sources/BarLook.swift):
+-- listing the windows here took 40 to 60 ms of Hammerspoon's main thread, and the key and mouse
+-- taps waited behind it. Listed here only when that file is stale (the app not running).
+local BAR_LOOK = HOME .. "/Library/Application Support/Noah's Mac/bar-look"
+local function lookFile()
+  local file = io.open(BAR_LOOK, "r")
+  if not file then return nil end
+  local line = file:read("l")
+  file:close()
+  return privacy.parse(line, os.time())
+end
+local function micOrCamera()
+  for _, mic in ipairs(hs.audiodevice.allInputDevices()) do
+    if mic:inUse() then return true end
   end
-  return captured, band
+  for _, camera in ipairs(hs.camera.allCameras()) do
+    if camera:isInUse() then return true end
+  end
+  return false
+end
+local function look()
+  local captured, band = lookFile()
+  if captured ~= nil then return captured, band end
+  local screen = hs.screen.primaryScreen()
+  return privacy.fromWindows(hs.window.list(true), screen and screen:fullFrame().w, micOrCamera())
 end
 -- With `all`, privacy goes out together with everything else the bar was last told, in one call:
 -- for the bar's hello (privacy.lua asks with true when it starts, and the backup pill has no ask
 -- of its own), the minute's heal and a wake.
 function BarPrivacy.push(all)
   local captured, band = look()
-  local why
-  if BarPrivacy.manual then why = "held on (ctrl alt H)"
-  elseif mirroring then why = "a display is mirrored"
-  elseif captured then why = "the screen, camera or microphone is in use"
-  end
+  local why = privacy.why(BarPrivacy.manual, mirroring, captured)
   BarPrivacy.on, BarPrivacy.why = why ~= nil, why or ""
   local on, reason = "ON=" .. (BarPrivacy.on and "1" or "0"), "WHY=" .. BarPrivacy.why
   if all then
@@ -705,31 +1041,9 @@ function BarPrivacy.push(all)
   watchBand(band)
 end
 local function barHeal() BarPrivacy.push(true) end
--- Nothing tells Hammerspoon that a screen capture started, so the windows are looked at every
--- 2 seconds while the screens are awake. The camera and microphone do say when they start or
--- stop, and so does a new window (a share's toolbar, the screen picker): each of those gets a
--- look at once, and another a second later, since macOS can draw its indicator a moment after.
-local barSoon = {
-  hs.timer.delayed.new(0.2, function() BarPrivacy.push() end),
-  hs.timer.delayed.new(1.2, function() BarPrivacy.push() end),
-}
-local function lookSoon() for _, t in ipairs(barSoon) do t:start() end end
--- Each camera and microphone, watched; kept here, since a device object that's let go stops
--- its watcher. Called again whenever one comes or goes.
-BarDevices = {}
-local function watchDevices()
-  local devices = {}
-  for _, camera in ipairs(hs.camera.allCameras()) do
-    local key = "camera " .. (camera:uid() or "")
-    devices[key] = BarDevices[key] or camera:setPropertyWatcherCallback(lookSoon):startPropertyWatcher()
-  end
-  for _, mic in ipairs(hs.audiodevice.allInputDevices()) do
-    local key = "mic " .. (mic:uid() or "")
-    devices[key] = BarDevices[key]
-      or mic:watcherCallback(function(_, event) if event == "gone" then lookSoon() end end):watcherStart()
-  end
-  BarDevices = devices
-end
+-- Noah's Mac posts each change of its look (a capture starting or stopping, the band coming or
+-- going), so the bar goes private within a quarter second; the 2 second look below is for the
+-- band's watchdog, and for privacy only when the app isn't running.
 -- Only where the bar is installed (a Lilac Moon account: home.nix's programs.sketchybar).
 if hs.fs.attributes(barPath) then
   hs.hotkey.bind({ "ctrl", "alt" }, "H", function()
@@ -737,17 +1051,10 @@ if hs.fs.attributes(barPath) then
     hs.alert.show(BarPrivacy.manual and "Bar: private" or "Bar: back to normal", 0.8)
     BarPrivacy.push()
   end)
+  BarLookNotice = hs.distributednotifications.new(function() BarPrivacy.push() end,
+    "com.noahbrauner.noahs-mac.bar-look"):start()
   BarLook = hs.timer.doEvery(2, function() if not screensAway() then BarPrivacy.push() end end)
   BarHeal = hs.timer.doEvery(60, barHeal)
-  -- A failure here mustn't stop the rest of this file from loading.
-  local ok, err = pcall(function()
-    hs.camera.setWatcherCallback(watchDevices)
-    hs.camera.startWatcher()
-    hs.audiodevice.watcher.setCallback(function(event) if event == "dev#" then watchDevices() end end)
-    hs.audiodevice.watcher.start()
-    watchDevices()
-  end)
-  if not ok then barLog("couldn't watch the camera and microphone: " .. tostring(err)) end
 end
 BarScreenWatcher = hs.screen.watcher.new(function()
   mirroring = mirrored()
@@ -781,7 +1088,9 @@ end
 -- The frame: the bar's band continues down the sides and along the bottom of every screen as a
 -- thin Lilac Moon border in the band's own translucent color, with rounded inner corners, so the
 -- desktop sits inside one frame instead of under a strip. Drawn click-through above windows,
--- which stay inside it.
+-- which stay inside it. While a full-screen app (a video, a game) has a screen, that screen's
+-- frame steps aside, as SketchyBar's band does there, and comes back as the app leaves full screen
+-- (syncFrames below).
 -- side + gap (16) is where the bar's outer pills start and end too (bar.lua's padding), so they
 -- line up with the windows' edges.
 local FRAME = { top = 40, side = 10, radius = 16, gap = 6 }
@@ -791,8 +1100,9 @@ local function frameColor()
   return { hex = hex, alpha = 0.66 } -- the band's color (home/.config/sketchybar/bar.lua)
 end
 BarFrames = {}
+local syncFrames
 local function drawFrames()
-  for _, c in ipairs(BarFrames) do c:delete() end
+  for _, f in ipairs(BarFrames) do f.canvas:delete() end
   BarFrames = {}
   if hs.fs.attributes(barPath) == nil then return end
   local color = frameColor()
@@ -810,12 +1120,31 @@ local function drawFrames()
         roundedRectRadii = { xRadius = FRAME.radius, yRadius = FRAME.radius },
         frame = { x = FRAME.side, y = FRAME.top, w = f.w - 2 * FRAME.side, h = f.h - FRAME.top - FRAME.side } }
     )
-    c:show()
-    BarFrames[#BarFrames + 1] = c
+    BarFrames[#BarFrames + 1] = { canvas = c, screen = screen, shown = false }
+  end
+  syncFrames()
+end
+-- Each screen's frame shown, unless a full-screen app has that screen. A short fade, so neither
+-- way is a flash: going full screen, macOS slides the app's space in over 0.4 s or so, and the
+-- frame fades out under it; coming back it fades in as the desktop arrives, with SketchyBar's
+-- band. With hideOnly (a window going full screen or coming back, which macOS says as the slide
+-- starts) it only hides: shown then, it was drawn over the video for a frame before the slide.
+syncFrames = function(hideOnly)
+  for _, f in ipairs(BarFrames) do
+    local show = not fullScreenOn(f.screen)
+    if show ~= f.shown and not (show and hideOnly) then
+      f.shown = show
+      if show then f.canvas:show(0.15) else f.canvas:hide(0.1) end
+    end
   end
 end
 drawFrames()
 BarFrameScreens = hs.screen.watcher.new(function() hs.timer.doAfter(1, drawFrames) end):start()
+-- A space change (into or out of a full-screen app's space) shows or hides it as the slide ends;
+-- the window filter below hears a window go full screen a moment sooner, as the slide starts, and
+-- the 2 second look puts right anything both missed.
+BarFrameSpaces = hs.spaces.watcher.new(function() syncFrames() end):start()
+BarFrameHeal = hs.timer.doEvery(2, function() syncFrames() end)
 
 local function keepBelowBar(window)
   if not window or not window:isStandard() or window:isFullScreen() then return end
@@ -838,12 +1167,16 @@ BarDockWaiter = hs.timer.waitUntil(dockRunning, function()
   BarWindows = hs.window.filter.new()
     :subscribe({ hs.window.filter.windowCreated, hs.window.filter.windowMoved, hs.window.filter.windowVisible },
       function(window) hs.timer.doAfter(0.05, function() keepBelowBar(window) end) end)
-    :subscribe(hs.window.filter.windowCreated, lookSoon)
+    :subscribe({ hs.window.filter.windowFullscreened, hs.window.filter.windowUnfullscreened },
+      function() syncFrames(true) end)
   for _, window in ipairs(hs.window.allWindows()) do keepBelowBar(window) end
 end, 1)
 
--- This file is a live link into the dotfiles repo: watch the real file, and reload on a save.
+-- This file is a live link into the dotfiles repo: watch the real file, and reload on a save,
+-- and the same for room-input.lua and bar-privacy.lua beside it.
 ConfigWatcher = hs.pathwatcher.new(hs.fs.pathToAbsolute(hs.configdir .. "/init.lua"), hs.reload):start()
+RoomInputWatcher = hs.pathwatcher.new(roomInputPath, hs.reload):start()
+BarPrivacyWatcher = hs.pathwatcher.new(roomInputPath:match("^(.*)/") .. "/bar-privacy.lua", hs.reload):start()
 hs.autoLaunch(true)
 hs.dockIcon(false)
 hs.menuIcon(false)
