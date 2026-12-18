@@ -16,9 +16,12 @@
 # events; outbound connections over IP (unix sockets stay open); and writes under the real
 # ~/.config/claude-pool, ~/.local/state/claude-pool, ~/.local/state/studio-watch and
 # ~/.local/state/job-health. When sandbox-exec cannot start (a sandbox that refuses another
-# inside it), the test fails rather than run without one. The one exception is a nix build
-# (NIX_BUILD_TOP set, as in `nix flake check`): this Mac's nix builders refuse any profile but an
-# empty one, so there the test is skipped, saying so, and runs only by hand on the Mac.
+# inside it), the test fails rather than run without one. The one exception is a nix build, as
+# in `nix flake check`: this Mac's nix builders refuse any profile but an empty one, so there
+# the test is skipped, saying so, and runs only by hand on the Mac. A build is told by what only
+# a builder sets together: NIX_BUILD_TOP a folder, $out a store path, HOME the builder's
+# /homeless-shelter, and no IN_NIX_SHELL. `nix develop` and nix-shell also set NIX_BUILD_TOP
+# (and IN_NIX_SHELL), so a test run in a dev shell, inside another sandbox, still fails.
 
 typeset -g TEST_SANDBOX_PROFILE='(version 1)
 (allow default)
@@ -44,7 +47,7 @@ test_sandbox() { # the test file, its arguments
   print -r -- $TEST_SANDBOX_PROFILE >$dir/profile.sb
   mkdir $dir/canary
   if ! /usr/bin/sandbox-exec -D HOME=$HOME -D CANARY=$dir/canary -f $dir/profile.sb /usr/bin/true 2>/dev/null &&
-    [[ -n ${NIX_BUILD_TOP:-} ]]; then
+    [[ -d ${NIX_BUILD_TOP:-} && ${out:-} == /nix/store/?* && $HOME == /homeless-shelter && -z ${IN_NIX_SHELL+x} ]]; then
     rm -rf $dir
     local file=${1:A}
     [[ $file == */home/* ]] && file=home/${file#*/home/}

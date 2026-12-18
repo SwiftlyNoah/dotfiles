@@ -11,7 +11,8 @@
 #                                   at home with the Studio up: record what it looks like
 #   studio-watch enroll --prelogin  at home while the Studio waits at the FileVault screen: record
 #                                   what its SSH server looks like before the unlock
-#   studio-watch snooze <90m|12h|3d> | off     no pushes about the Studio until then
+#   studio-watch snooze <90m|12h|3d> | off     no pushes about the Studio until then (14 days
+#                                   at most; job health says so meanwhile)
 #   studio-watch drill off | on     the monthly notice that proves a warning would reach me
 #
 # How it sees the Studio (the design: os-3 item 2, FileVault wait warning):
@@ -38,16 +39,17 @@
 # and failing its job health (home/lib/job-health.zsh, label studio-watch), which mac-check reads
 # on this Mac; one that lasts a day is pushed once a week as "Studio watch needs a look". The
 # problems: not-enrolled, peer-missing, host-key-changed, lan-silent, tailscale-cli,
-# notify-path, notify-failing, no-phone and drill-failed (status says what each means). On the
-# first Sunday of a month, from 19:00 Eastern (or later that month, 08:00 to 21:00), with this
-# Mac at home and the Studio online, it sends one notice and checks that APNs took it within 2
-# hours: the one proof the path works end to end.
+# cannot-judge, notify-path, notify-failing, no-phone and drill-failed (status says what each
+# means). On the first Sunday of a month, from 19:00 Eastern (or later that month, 08:00 to
+# 21:00), with this Mac at home and the Studio online, it sends one notice and checks that APNs
+# took it within 2 hours: the one proof the path works end to end.
 #
 # Settings, in local/config.json (home/lib/local-config.zsh):
 #   "studioWatch": {"host": "<this Mac's LocalHostName>",
 #     "notify": "/Users/me/.local/bin/claude-pool", "tailscale": "/usr/local/bin/tailscale"}
-# home.nix runs the job only on the Mac `host` names. `notify` is claude-pool's stable launcher,
-# never a path under releases/, which claude-pool's gc removes.
+# home.nix runs the job only on the Mac `host` names. `notify` is claude-pool's stable launcher
+# (the ~/.local/bin link, or ~/.local/share/claude-pool/current/claude-pool), never a path or a
+# link that names releases/<sha>, which claude-pool's gc removes.
 #
 # State: ${STUDIO_WATCH_STATE:-~/.local/state/studio-watch}/state.json, a JSON object of strings
 # (lists one item a line), 0600 in a 0700 folder, replaced atomically; a link is refused. The
@@ -64,6 +66,7 @@ emulate -L zsh
 setopt no_unset pipe_fail extended_glob
 zmodload -F zsh/datetime b:strftime p:EPOCHSECONDS
 zmodload -F zsh/files b:zf_chmod b:zf_mkdir b:zf_mv b:zf_rm
+zmodload -F zsh/stat b:zstat
 zmodload -F zsh/system b:zsystem
 zmodload zsh/zselect
 zmodload zsh/parameter
@@ -75,18 +78,21 @@ readonly ZONE=America/New_York
 readonly FILEVAULT_AFTER=600 GONE_AFTER=1800 # seconds gone before a push
 readonly AWAKE_BEFORE_JUDGING=180 STREAK_GAP=900 DAILY=82800
 readonly BLIND_AFTER=86400 DRILL_WAIT=7200 DRILL_POLL=172800
+readonly CANNOT_JUDGE_AFTER=3600 SNOOZE_MAX=1209600 # an hour; 14 days
 readonly ip_re='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 readonly id_re='^[A-Za-z0-9]{1,64}$'
 readonly -a PROBLEMS=(not-enrolled peer-missing host-key-changed lan-silent tailscale-cli
-  notify-path notify-failing no-phone drill-failed)
+  cannot-judge notify-path notify-failing no-phone drill-failed)
 # The problems pushed when they last a day; the other three mean the push itself is broken.
-readonly -a BLIND=(not-enrolled peer-missing host-key-changed lan-silent tailscale-cli drill-failed)
+readonly -a BLIND=(not-enrolled peer-missing host-key-changed lan-silent tailscale-cli
+  cannot-judge drill-failed)
 readonly -A WORDS=(
   not-enrolled "it was never enrolled"
   peer-missing "the Studio is gone from Tailscale's list of machines"
   host-key-changed "the Studio's SSH host key changed"
   lan-silent "the Studio doesn't answer at its home address"
   tailscale-cli "the MacBook's tailscale command isn't working"
+  cannot-judge "the MacBook's own Tailscale is signed out, stopped or offline"
   drill-failed "this month's test notice didn't arrive"
 )
 
@@ -131,28 +137,43 @@ tailscale=$(local_path "$tailscale") notify=$(local_path "$notify")
 # pushed) are one per line. An empty value is no value.
 typeset -A S=(v 1)
 typeset -A found          # problem -> detail, seen by this run
+typeset -A found_since    # problem -> when it began, for one that opens late (else this run)
 typeset -a looked         # problems this run looked for: those not found are cleared
 typeset -a scan_keys peer
 typeset scan_banner= home= note= backend= self_online= self_user=
-typeset -i notify_ok=0
+typeset -i notify_ok=0 offline_judged=0
 # Tailscale's peers, by position: node ID, host name, online, last seen and key expiry (epoch
 # seconds, 0 for none), first IPv4, OS, DNS name's first label, current address, owner's user
-# ID, and whether it is shared in from another tailnet.
-typeset -a p_id p_host p_online p_seen p_expiry p_ip p_os p_dns p_cur p_user p_shared
+# ID, and whether it is a sharee's node (Tailscale's ShareeNode: a node of another user this
+# tailnet shared a node with).
+typeset -a p_id p_host p_online p_seen p_expiry p_ip p_os p_dns p_cur p_user p_sharee
 
 # ---- small helpers
 
 log() { local t; strftime -s t '%Y-%m-%d %H:%M' $now; print -r -- "$t $1"; }
 num() { REPLY=${S[$1]:-0}; }                # a state number, 0 when there is none
 
-# An epoch as people read it, Eastern: "3:12 am", or "3:12 am on Dec 17" on another day.
+# Whether pushes about the Studio are snoozed, until $REPLY. One that ends more than 14 days on
+# (set some other way than snooze) is not honored.
+snoozed() {
+  num snoozeUntil
+  (( now < REPLY && REPLY - now <= SNOOZE_MAX ))
+}
+
+# An epoch as people read it, Eastern: "3:12 am", "3:12 am on Dec 17" on another day, or
+# "3:12 am on Jan 8, 2027" in another year.
 wall() {
   local day today
   TZ=$ZONE strftime -s REPLY '%L:%M %p' $1
   REPLY=${(L)REPLY}
   TZ=$ZONE strftime -s day '%Y-%m-%d' $1
   TZ=$ZONE strftime -s today '%Y-%m-%d' $now
-  [[ $day == $today ]] || { TZ=$ZONE strftime -s day '%b %f' $1; REPLY+=" on $day"; }
+  [[ $day == $today ]] && return
+  REPLY+=" on "
+  if [[ ${day[1,4]} == ${today[1,4]} ]]; then TZ=$ZONE strftime -s day '%b %f' $1
+  else TZ=$ZONE strftime -s day '%b %f, %Y' $1
+  fi
+  REPLY+=$day
 }
 
 span() { # seconds as 3d 4h, 5h 12m or 12m, in $REPLY
@@ -186,13 +207,27 @@ limited() {
 }
 
 # An executable regular file at an absolute path, else why not in $REPLY. With $2 set, a path
-# under releases/ is refused too: claude-pool's gc removes those folders.
+# that names releases/, or a link to one, is refused too: claude-pool's gc removes a release
+# once its `current` link has moved on. A path through `current` (which is itself a link to
+# releases/<sha>) is the stable launcher, so only the path and the links it is, followed one by
+# one, are read, never the folders they pass through.
 usable() {
   REPLY=
   [[ -n $1 ]] || { REPLY="not set"; return 1; }
   [[ $1 == /* ]] || { REPLY="not an absolute path"; return 1; }
-  if [[ -n ${2:-} && ( $1 == */releases/* || ${1:A} == */releases/* ) ]]; then
-    REPLY="under releases/, which claude-pool's gc removes (use the stable launcher)"; return 1
+  if [[ -n ${2:-} ]]; then
+    local next=$1
+    local -a target
+    integer hops=0
+    while :; do
+      if [[ $next == */releases/* ]]; then
+        REPLY="under releases/, which claude-pool's gc removes (use the stable launcher)"; return 1
+      fi
+      [[ -L $next ]] || break
+      (( ++hops <= 32 )) || { REPLY="a loop of links"; return 1; }
+      zstat -L -A target +link -- $next 2>/dev/null || break
+      [[ $target[1] == /* ]] && next=$target[1] || next=${next:h}/$target[1]
+    done
   fi
   [[ -f ${1:A} && -x ${1:A} ]] || { REPLY="not an executable file"; return 1; }
 }
@@ -264,13 +299,20 @@ read_tailscale() {
   local -a f all=("${(@f)lines}")
   f=("${(@ps:\x1f:)all[1]}")
   backend=$f[1] self_online=$f[2] self_user=${f[3]-}
-  p_id=() p_host=() p_online=() p_seen=() p_expiry=() p_ip=() p_os=() p_dns=() p_cur=() p_user=() p_shared=()
+  p_id=() p_host=() p_online=() p_seen=() p_expiry=() p_ip=() p_os=() p_dns=() p_cur=() p_user=() p_sharee=()
   for line in $all[2,-1]; do
     f=("${(@ps:\x1f:)line}")
     (( $#f == 11 )) || continue
     p_id+=("$f[1]") p_host+=("$f[2]") p_online+=("$f[3]") p_seen+=("$f[4]") p_expiry+=("$f[5]")
-    p_ip+=("$f[6]") p_os+=("$f[7]") p_dns+=("$f[8]") p_cur+=("$f[9]") p_user+=("$f[10]") p_shared+=("$f[11]")
+    p_ip+=("$f[6]") p_os+=("$f[7]") p_dns+=("$f[8]") p_cur+=("$f[9]") p_user+=("$f[10]") p_sharee+=("$f[11]")
   done
+}
+
+# Whether peer $1 (a position) is a node of this Mac's own Tailscale user: the same user ID,
+# and not a sharee's. Host names are chosen by a node's owner, and host keys are public, so
+# this is what makes a node mine.
+own_node() {
+  [[ -n $self_user && $p_user[$1] == $self_user && $p_sharee[$1] == false ]]
 }
 
 # The peer with node ID $1, as (online, last seen, key expiry) in $peer; 1 when it isn't there.
@@ -367,14 +409,14 @@ probe_home() {
 
 # ---- problems
 
-problem() { found[$1]=$2; looked+=($1); }
+problem() { found[$1]=$2; looked+=($1); [[ -n ${3:-} ]] && found_since[$1]=$3; } # name, detail, [since]
 
 # Since when problem $1 is open, counting this run, in $REPLY; 1 when it isn't.
 open_since() {
   local since=${S[problem.$1.since]-}
   if (( ${looked[(Ie)$1]} )); then
     (( ${+found[$1]} )) || return 1
-    REPLY=${since:-$now}
+    REPLY=${since:-${found_since[$1]:-$now}}
   else
     [[ -n $since ]] || return 1
     REPLY=$since
@@ -385,7 +427,8 @@ settle_problems() {
   local name
   for name in ${(u)looked}; do
     if (( ${+found[$name]} )); then
-      [[ -n ${S[problem.$name.since]-} ]] || { log "problem: $name"; S[problem.$name.since]=$now; }
+      [[ -n ${S[problem.$name.since]-} ]] ||
+        { log "problem: $name"; S[problem.$name.since]=${found_since[$name]:-$now}; }
       S[problem.$name.detail]=$found[$name]
     elif [[ -n ${S[problem.$name.since]-} ]]; then
       log "cleared: $name"
@@ -442,40 +485,62 @@ message() {
 
 # ---- one check
 
-# The enrolled node, or one that took its place (looked for at home only): online, the same host
-# name, signed in as the same Tailscale user as this Mac and not shared in from another tailnet,
-# and showing the enrolled host keys over Tailscale. The user is what counts: host names are
-# chosen by a node's owner, and ssh-keyscan only shows public keys, which anyone can replay.
-# Into $peer; 1 when neither is there, with why a node of that name wasn't taken in $REPLY.
+# The enrolled node while it is online. Otherwise, at home only, a node that took its place: a
+# re-auth drops the old node from the list, but a reinstall leaves it there, offline, until it
+# is deleted in the admin console. That node is online, has the same host name, is my own
+# (own_node: the user is what counts, since ssh-keyscan only shows public keys, which anyone can
+# replay) and shows the enrolled host keys over Tailscale. Failing that, the enrolled node,
+# offline. Into $peer; 1 when neither is there, with why a node of that name wasn't taken in
+# $REPLY.
 find_studio() {
   local id=${S[enrolled.id]} i why=
-  peer_of $id && return 0
-  at_home || { REPLY=; return 1; }
-  for (( i = 1; i <= $#p_id; i++ )); do
-    [[ $p_online[i] == true && $p_id[i] != $id && ${(L)p_host[i]} == "${(L)S[enrolled.hostName]-}" ]] || continue
-    if [[ -z $self_user || $p_user[i] != $self_user || $p_shared[i] != false ]]; then
-      why="; a node with its name is online but isn't signed in as your Tailscale user"; continue
-    fi
-    [[ $p_id[i] =~ $id_re && $p_ip[i] =~ $ip_re ]] || continue
-    keyscan $p_ip[i]
-    keys_within enrolled.keys || { why="; a node with its name is online but shows other host keys"; continue; }
-    S[rebound.at]=$now S[rebound.from]=$id S[rebound.to]=$p_id[i] S[enrolled.id]=$p_id[i]
-    log "re-bound: the Studio came back as a new Tailscale node of yours with its enrolled host key"
-    note="re-bound the Studio's new Tailscale node"
-    peer_of $p_id[i]
-    return 0
-  done
+  local -a listed
+  if peer_of $id; then
+    [[ $peer[1] == true ]] && return 0
+    listed=($peer)
+  fi
+  if at_home; then
+    for (( i = 1; i <= $#p_id; i++ )); do
+      [[ $p_online[i] == true && $p_id[i] != $id && ${(L)p_host[i]} == "${(L)S[enrolled.hostName]-}" ]] || continue
+      own_node $i || { why="; a node with its name is online but isn't signed in as your Tailscale user"; continue; }
+      [[ $p_id[i] =~ $id_re && $p_ip[i] =~ $ip_re ]] || continue
+      keyscan $p_ip[i]
+      keys_within enrolled.keys || { why="; a node with its name is online but shows other host keys"; continue; }
+      S[rebound.at]=$now S[rebound.from]=$id S[rebound.to]=$p_id[i] S[enrolled.id]=$p_id[i]
+      log "re-bound: the Studio came back as a new Tailscale node of yours with its enrolled host key"
+      note="re-bound the Studio's new Tailscale node"
+      peer_of $p_id[i]
+      return 0
+    done
+  fi
+  (( $#listed )) && { peer=($listed); return 0; }
   REPLY=$why
   return 1
+}
+
+# A check that can't judge. When this Mac's own Tailscale is what stops it (signed out, as when
+# its node key expires, stopped, or offline) for an hour, that is the cannot-judge problem,
+# counted from the first such check, so a watcher that can't see is never green. A Mac that just
+# woke is not that: it judges 3 minutes on.
+cannot_judge() { # why, and 1 when it counts toward cannot-judge
+  observe "cannot judge: $1"
+  (( $2 )) || return 0
+  [[ -n ${S[blind.since]-} ]] || S[blind.since]=$now
+  (( now - S[blind.since] >= CANNOT_JUDGE_AFTER )) || return 0
+  span $(( now - S[blind.since] ))
+  problem cannot-judge "no check could judge for $REPLY: $1 (tailscale status here; sign it in or reconnect)" $S[blind.since]
 }
 
 watch_studio() {
   read_tailscale || { problem tailscale-cli $REPLY; observe "no look: tailscale failed"; return; }
   looked+=(tailscale-cli)
-  [[ $backend == Running ]] || { observe "cannot judge: this Mac's Tailscale is $backend"; return; }
-  [[ $self_online == true ]] || { observe "cannot judge: this Mac is offline"; return; }
-  awake_since || { observe "cannot judge: this Mac's wake time is unreadable"; return; }
-  (( now - REPLY >= AWAKE_BEFORE_JUDGING )) || { observe "cannot judge: this Mac just woke"; return; }
+  # The wake first: in its first minutes Tailscale may not be back yet, and that is no problem.
+  awake_since || { cannot_judge "this Mac's wake time is unreadable" 1; return; }
+  (( now - REPLY >= AWAKE_BEFORE_JUDGING )) || { cannot_judge "this Mac just woke" 0; return; }
+  [[ $backend == Running ]] || { cannot_judge "this Mac's Tailscale is $backend" 1; return; }
+  [[ $self_online == true ]] || { cannot_judge "this Mac is offline" 1; return; }
+  S[blind.since]=
+  looked+=(cannot-judge)
 
   if ! find_studio; then
     problem peer-missing "the enrolled Tailscale node is gone and no node of yours with the Studio's name and host key took its place$REPLY (run studio-watch enroll at home)"
@@ -526,6 +591,7 @@ studio_online() {
 studio_offline() { # last seen, key expiry (epoch seconds, 0 for none)
   local -i last_seen=$1 expiry=$2 start count=1 threshold
   local probe=away kind
+  offline_judged=1
   start=${S[outage.start]:-0}
   # A new outage, or one that began after the Studio came back between two checks.
   if (( ! start || (last_seen > start + 60 && last_seen <= now) )); then
@@ -554,8 +620,7 @@ studio_offline() { # last seen, key expiry (epoch seconds, 0 for none)
   (( count >= 2 && now - start >= threshold )) || return 0
   local -a sent=(${(f)${S[outage.sent]-}})
   (( ${sent[(Ie)$kind]} || $#sent >= 3 )) && return 0
-  num snoozeUntil
-  if (( now < REPLY )); then
+  if snoozed; then
     [[ -n ${S[outage.snoozeLogged]-} ]] || log "snoozed: no push"
     S[outage.snoozeLogged]=1
     return 0
@@ -618,8 +683,10 @@ drill_start() {
 }
 
 # The drill's notice has 2 hours from when claude-pool owes it: when it was queued, or the later
-# "due" that --status gives when claude-pool held it (the night, or its hourly limit).
+# "due" that --status gives when claude-pool held it (the night, or its hourly limit). With the
+# drill off, nothing about it is followed up, so drill-failed stays closed.
 drill_follow_up() {
+  [[ -n ${S[drill.off]-} ]] && { looked+=(drill-failed); return 0; }
   (( notify_ok )) || return 0
   local result=${S[drill.result]-} answer
   integer from=${S[drill.sentAt]:-0} due
@@ -685,11 +752,15 @@ cmd_check() {
   else
     watch_studio
   fi
+  # Two findings make a pair only with no other check between them.
+  (( offline_judged )) || S[outage.streakKind]= S[outage.streakCount]= S[outage.streakAt]=
   daily_push_path
   drill_follow_up
   blind_pushes
   settle_problems
   save_state
+  # A snooze shows in job health, so mac-check's Studio watch line says it too.
+  if snoozed; then wall $REPLY; note="snoozed until $REPLY: no pushes about the Studio${note:+; $note}"; fi
   [[ -n $note ]] && job_health_note $note
   return 0
 }
@@ -721,7 +792,9 @@ cmd_enroll() {
 enroll_studio() { # router, peer name, home address
   local router_mac=$1 name=${(L)2} lan=$3 i
   local -a picked
+  [[ -n $self_user ]] || die "tailscale status doesn't say which user this Mac is signed in as"
   for (( i = 1; i <= $#p_id; i++ )); do
+    own_node $i || continue
     if [[ -n $name ]]; then
       [[ ${(L)p_host[i]} == "$name" || ${(L)p_dns[i]} == "$name" ]] && picked+=($i)
     else
@@ -730,8 +803,8 @@ enroll_studio() { # router, peer name, home address
   done
   if (( $#picked != 1 )); then
     local -a macs
-    for (( i = 1; i <= $#p_id; i++ )); [[ $p_online[i] == true && $p_os[i] == macOS ]] && macs+=($p_host[i])
-    die "found $#picked Tailscale machines for ${2:-a Mac named like studio}; name it with --peer (online Macs: ${(j:, :)macs:-none})"
+    for (( i = 1; i <= $#p_id; i++ )); own_node $i && [[ $p_online[i] == true && $p_os[i] == macOS ]] && macs+=($p_host[i])
+    die "found $#picked Tailscale machines of yours for ${2:-a Mac named like studio}; name it with --peer (your online Macs: ${(j:, :)macs:-none})"
   fi
   i=$picked[1]
   local id=$p_id[i] host=$p_host[i]
@@ -803,7 +876,9 @@ cmd_snooze() {
     print "Not snoozed."
   else
     local -A unit=(m 60 h 3600 d 86400)
-    [[ $1 =~ '^([1-9][0-9]{0,3})([mhd])$' ]] || usage
+    [[ $1 =~ '^([1-9][0-9]{0,4})([mhd])$' ]] || usage
+    (( match[1] * unit[$match[2]] <= SNOOZE_MAX )) ||
+      die "a snooze lasts at most 14 days (14d), so a forgotten one can't hide the Studio for long"
     S[snoozeUntil]=$(( now + match[1] * unit[$match[2]] ))
     wall $S[snoozeUntil]; print -r -- "No pushes about the Studio until $REPLY."
   fi
@@ -840,7 +915,9 @@ cmd_status() {
       none) line="the same as after it, so the warning at home says it may be waiting at the FileVault screen" ;;
       *) line="not recorded (studio-watch enroll --prelogin while it waits at the FileVault screen)" ;;
     esac
-    print -r -- "Before unlock: $line"
+    if [[ -n ${S[prelogin.at]-} ]]; then wall $S[prelogin.at]; print -r -- "Before unlock, recorded $REPLY: $line"
+    else print -r -- "Before unlock: $line"
+    fi
     [[ -n ${S[rebound.at]-} ]] && { wall $S[rebound.at]; print -r -- "Re-bound: from node ${S[rebound.from]-} to node $S[rebound.to], $REPLY"; }
   fi
   if [[ -n ${S[observation.at]-} ]]; then
@@ -853,8 +930,7 @@ cmd_status() {
     wall $S[outage.start]
     print -r -- "Outage: off Tailscale since $REPLY; pushed: ${${(j:, :)sent}:-nothing yet}"
   fi
-  num snoozeUntil
-  (( now < REPLY )) && { wall $REPLY; print -r -- "Snoozed until $REPLY"; }
+  snoozed && { wall $REPLY; print -r -- "Snoozed until $REPLY"; }
   local -a problems
   for name in $PROBLEMS; do
     [[ -n ${S[problem.$name.since]-} ]] && problems+=("  $name: ${S[problem.$name.detail]-}")

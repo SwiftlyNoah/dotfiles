@@ -109,21 +109,27 @@ esac'
 
 tailnet() { # Studio online (true or false), last seen (epoch, 0 for the zero time), then
   # name=value: self (online), backend, id, ip, expiry (epoch), user (the Studio node's owner;
-  # this Mac's is 5001), sharee (true: shared in from another tailnet)
-  local online=$1 seen=$2 self=true backend=Running id=$STUDIO_ID ip=$TS_IP expiry=0 user=5001 sharee=false kv
+  # this Mac's is 5001), sharee (true: a node of a user this tailnet shared a node with), also
+  # (the ID of a second node with the Studio's name, offline since the same time, as an old
+  # node left listed after a reinstall)
+  local online=$1 seen=$2 self=true backend=Running id=$STUDIO_ID ip=$TS_IP expiry=0 user=5001 sharee=false also= kv
   shift 2
   for kv; local $kv
   local seen_iso=0001-01-01T00:00:00Z expiry_iso=
   (( seen )) && { iso $seen; seen_iso=$REPLY; }
   (( expiry )) && { iso $expiry; expiry_iso=$REPLY; }
   jq -n --arg backend $backend --argjson self $self --arg id $id --arg ip $ip --argjson online $online \
-    --arg seen "$seen_iso" --arg expiry "$expiry_iso" --argjson user $user --argjson sharee $sharee '
+    --arg seen "$seen_iso" --arg expiry "$expiry_iso" --argjson user $user --argjson sharee $sharee \
+    --arg also "$also" '
     {BackendState: $backend, Self: {HostName: "laptop-test", Online: $self, UserID: 5001},
-     Peer: {"nodekey:aa01": ({ID: $id, HostName: "studio-test", DNSName: "studio-test.example.ts.net.",
+     Peer: ({"nodekey:aa01": ({ID: $id, HostName: "studio-test", DNSName: "studio-test.example.ts.net.",
        OS: "macOS", Online: $online, LastSeen: $seen, TailscaleIPs: [$ip, "fd7a:115c:a1e0::7"],
        CurAddr: "192.168.77.7:41641", UserID: $user}
        + (if $sharee then {ShareeNode: true} else {} end)
-       + (if $expiry == "" then {} else {KeyExpiry: $expiry} end))}}' \
+       + (if $expiry == "" then {} else {KeyExpiry: $expiry} end))}
+       + (if $also == "" then {} else {"nodekey:aa02": {ID: $also, HostName: "studio-test",
+         DNSName: "studio-test-1.example.ts.net.", OS: "macOS", Online: false, LastSeen: $seen,
+         TailscaleIPs: ["100.64.0.8"], UserID: 5001}} end))}' \
     >$W/tailscale.json
 }
 scan() { # address, what answers: normal, prelogin, banner (normal keys, the other banner), other,
@@ -214,6 +220,12 @@ check "enroll refuses a home address whose keys differ from the Studio's over Ta
   '(( st == 2 )) && [[ $err == *"its host keys differ"* ]]'
 scan $LAN normal; tailnet false $now; sw enroll
 check "enroll refuses a Studio that is offline" '(( st == 2 )) && [[ $err == *"offline on Tailscale"* ]]'
+for who in user=7002 sharee=true; do
+  tailnet true $now $who; sw enroll
+  check "enroll refuses a node with the Studio's name and keys but $who" \
+    '(( st == 2 )) && [[ $err == *"found 0 Tailscale machines of yours"* && $(state enrolled.id) == $STUDIO_ID ]]'
+done
+tailnet true $now
 tailnet true $now; sw enroll --prelogin
 check "enroll --prelogin refuses while the Studio is online" '(( st == 2 )) && [[ $err == *"online on Tailscale"* ]]'
 prelogin prelogin
@@ -230,6 +242,9 @@ check "only some of the normal keys and the same banner: distinct none" \
   '[[ $(state enrolled.distinct) == none && $out == *"looks the same as after it"* ]]'
 prelogin overlap
 check "a normal key and one only before unlock: distinct keys" '[[ $(state enrolled.distinct) == keys ]]'
+sw status
+check "status says when the before-unlock record was made" \
+  '[[ $out == *"Before unlock, recorded 3:00 am: other host keys"* ]]'
 tailnet false $now; scan $LAN none; sw enroll --prelogin
 check "no answer before unlock: refused, the record unchanged" \
   '(( st == 2 )) && [[ $err == *"may not join Wi-Fi"* && $(state enrolled.distinct) == keys ]]'
@@ -373,6 +388,40 @@ pushes; check "this Mac offline: cannot judge, no push, no problem" \
 tailnet false $T0 backend=Stopped
 for m in 55 60; at_check $(( T0 + m * 60 ))
 pushes; check "this Mac's Tailscale stopped: cannot judge, no push" '(( REPLY == 0 )) && health ".ok"'
+# This Mac's own Tailscale signed out (its node key expired) or offline for good: no check can
+# judge. That is a problem of its own after an hour, pushed a day after it began, so the
+# watcher is never blind with every signal green.
+for why in backend=NeedsLogin self=false; do
+  fresh
+  tailnet false $T0 $why; network home; scan $LAN none
+  at_check $(( T0 + 300 )); at_check $(( T0 + 1800 ))
+  check "$why for 25 minutes: no problem yet" 'health ".ok"'
+  at_check $(( T0 + 3900 ))
+  check "$why for an hour: cannot-judge, no Studio push" \
+    'health ".summary | startswith(\"cannot-judge: \")" && [[ ! -s $W/pushes ]]'
+  for d in 1 2 3 4; at_check $(( T0 + d * 86400 + 600 ))
+  check "$why a day after it began: one Studio watch needs a look push" \
+    '[[ $(pushed) == "studio-watch:blind:cannot-judge:2026-w51|Studio watch needs a look|The MacBook can'"'"'t watch your Mac Studio right now (the MacBook'"'"'s own Tailscale is signed out, stopped or offline). Run studio-watch status on the MacBook." ]]'
+  for d in 5 6 40; at_check $(( T0 + d * 86400 + 600 ))
+  pushes; check "$why for weeks: one push a week, job health failing all along" \
+    '(( REPLY == 3 )) && health ".ok == false"'
+  tailnet false $T0; at_check $(( T0 + 40 * 86400 + 900 ))
+  problems; check "$why, then a judged check: cleared" '[[ $REPLY != *cannot-judge* ]]'
+done
+fresh
+tailnet false $T0 backend=NeedsLogin
+for h in 1 2 5 30 50; { woke $(( T0 + h * 3600 - 60 )); at_check $(( T0 + h * 3600 )); }
+check "checks only ever a minute after a wake, Tailscale not back yet: no cannot-judge" \
+  'health ".ok" && [[ ! -s $W/pushes ]]'
+# A check that can't judge between two that do breaks the pair.
+fresh
+t1=$(( T0 + 1000 ))
+outage $t1 none; at_check $(( t1 + 1500 ))
+tailnet false $t1 self=false; at_check $(( t1 + 1800 ))
+tailnet false $t1; at_check $(( t1 + 2100 ))
+pushes; check "a check that can't judge between two that do: no pair, no push" '(( REPLY == 0 ))'
+at_check $(( t1 + 2400 ))
+pushes; check "the next judged check makes the pair" '(( REPLY == 1 ))'
 # A judged check, then this Mac asleep 8 hours: the old finding doesn't make a pair.
 fresh
 tailnet false $T0; network home; scan $LAN none
@@ -407,6 +456,17 @@ tailnet true $T0 id=nStudio0002CNTRL ip=100.64.0.9; scan 100.64.0.9 normal
 at_check $(( T0 + 300 ))
 check "a new node with the Studio's name and enrolled key: re-bound, no push, no problem" \
   '[[ $(state enrolled.id) == nStudio0002CNTRL && ! -s $W/pushes ]] && health ".ok"'
+# A reinstall leaves the old node listed, offline, until it is deleted in the admin console.
+fresh
+tailnet true $T0 id=nStudio0002CNTRL ip=100.64.0.9 also=$STUDIO_ID; scan 100.64.0.9 normal
+for m in 5 10 35 40; at_check $(( T0 + m * 60 ))
+check "a new node with the Studio's name and key, the old one still listed offline: re-bound, no push" \
+  '[[ $(state enrolled.id) == nStudio0002CNTRL && $(state rebound.from) == $STUDIO_ID && ! -s $W/pushes ]] && health ".ok"'
+fresh
+tailnet true $T0 id=nImpostor03CNTRL ip=100.64.0.9 user=7002 also=$STUDIO_ID; scan 100.64.0.9 normal
+for m in 5 10 35 40; at_check $(( T0 + m * 60 ))
+check "the old node listed offline and another user's node with its name: not taken, the outage pushed" \
+  '[[ $(state enrolled.id) == $STUDIO_ID && $(pushed) == studio-watch:neutral:$T0\|* ]]'
 fresh
 tailnet true $T0 id=nImpostor01CNTRL ip=100.64.0.9; scan 100.64.0.9 other
 at_check $(( T0 + 300 ))
@@ -482,6 +542,32 @@ for bad in releases missing unexecutable; do
   check "notify $bad: notify-path, and claude-pool never runs" \
     'health ".summary | startswith(\"notify-path: \")" && [[ $(<$W/calls.log) != *fake-notify* ]]'
 done
+# claude-pool's release store, as lib/release.py lays it out: current is a relative link to
+# releases/<sha>, which gc removes once current moves on. A path through current, or a link
+# into it, is the stable launcher; a link straight to releases/<sha> is not.
+store=$tmp/share/claude-pool sha=0123456789abcdef0123456789abcdef01234567
+mkdir -p $store/releases/$sha $tmp/local-bin $tmp/pinned-bin
+cp $B/fake-notify $store/releases/$sha/fake-notify
+ln -s releases/$sha $store/current
+ln -s $store/current/fake-notify $tmp/local-bin/fake-notify
+ln -s $store/releases/$sha/fake-notify $tmp/pinned-bin/fake-notify
+for via in current link pinned; do
+  fresh
+  case $via in
+    current) notify_path=$store/current/fake-notify ;;
+    link) notify_path=$tmp/local-bin/fake-notify ;;
+    pinned) notify_path=$tmp/pinned-bin/fake-notify ;;
+  esac
+  tailnet false $T0; network away; : >$W/calls.log
+  for m in 30 35; at_check $(( T0 + m * 60 ))
+  if [[ $via == pinned ]]; then
+    check "notify, a link straight to releases/<sha>: notify-path, and claude-pool never runs" \
+      'health ".summary | startswith(\"notify-path: \")" && [[ $(<$W/calls.log) != *fake-notify* ]]'
+  else
+    check "notify, $via through the release store's current: taken, and the push goes" \
+      'health ".ok" && [[ $(pushed) == studio-watch:away:$T0\|* ]]'
+  fi
+done
 
 # ---- the monthly drill
 
@@ -526,6 +612,13 @@ check "drill: queued 4 hours on but due an hour ago is still waiting" \
   '[[ $(state drill.result) == waiting ]] && health ".ok"'
 at_check $(( drill_at + 5 * 3600 + 600 ))
 check "drill: 2 hours past its due fails" 'health ".summary | startswith(\"drill-failed: \")"'
+# Turned off while its notice waits: nothing about the drill opens again.
+fresh; sw drill on
+print '{"status": "queued"}' >$W/notify-status
+at 2027-01-03T19:05; now=$REPLY; drill_at=$now; tailnet true $now; at_check $now
+sw drill off
+for h in 1 3 5 24; at_check $(( drill_at + h * 3600 ))
+check "drill off while its notice waits: no drill-failed after" 'health ".ok" && [[ $(problems; print $REPLY) != *drill-failed* ]]'
 fresh
 at 2027-01-03T19:05; now=$REPLY; tailnet true $now; at_check $now
 sw status
@@ -565,8 +658,24 @@ check "snooze says until when" '[[ $out == "No pushes about the Studio until 3:0
 tailnet false $T0; network away
 for m in 30 35 40; at_check $(( T0 + m * 60 ))
 pushes; check "snoozed: no push" '(( REPLY == 0 ))'
+check "snoozed: job health says so, so mac-check shows it" \
+  'health ".ok and (.summary | startswith(\"snoozed until 3:00 am on Dec 19\"))"'
 sw snooze off; at_check $(( T0 + 45 * 60 ))
 pushes; check "snooze off: the push it held" '(( REPLY == 1 ))'
+check "snooze off: job health no longer says snoozed" 'health ".ok and .summary == \"ok\""'
+# A snooze lasts at most 14 days, so a typo can't hide the Studio for years.
+fresh
+sw snooze 15d
+check "snooze refuses more than 14 days" '(( st == 2 )) && [[ $err == *"14 days"* && -z $(state snoozeUntil) ]]'
+sw snooze 9999d
+check "snooze refuses 9999 days" '(( st == 2 )) && [[ -z $(state snoozeUntil) ]]'
+at 2026-12-25T03:00; now=$REPLY; sw snooze 14d
+check "snooze into next year names the year" '[[ $out == "No pushes about the Studio until 3:00 am on Jan 8, 2027." ]]'
+# One set past the limit some other way (an older script, a hand edit) is not honored.
+jq --arg u $(( T0 + 9999 * 86400 )) '.snoozeUntil = $u' $S/state.json >$tmp/state.new && mv $tmp/state.new $S/state.json
+tailnet false $T0; network away
+for m in 30 35; at_check $(( T0 + m * 60 ))
+pushes; check "a snooze past 14 days in the state: not honored, the push goes" '(( REPLY == 1 ))'
 
 # ---- what it runs, and its files
 
