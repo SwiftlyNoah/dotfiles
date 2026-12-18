@@ -22,6 +22,7 @@ local time = sbar.add("item", "clock", {
 })
 
 L.bracket("clock.pill", { time.name, seconds.name }, "right")
+L.interactive("clock.pill", { time, seconds })
 
 local function tick()
   time:set({

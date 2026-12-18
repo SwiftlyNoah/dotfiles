@@ -1,7 +1,6 @@
 // Noah's Mac: a menu bar app for the things this Mac does for me. The room's lights and
-// automations (through noah-os's `noah room`, Room.swift), the portal's status and link,
-// AirDrop on for a while (the awdl-guard job keeps it off otherwise), and the Lilac Moon
-// wallpaper following the sun or held at one time of day.
+// automations (through noah-os's `noah room`, Room.swift), the portal's status and link, and
+// the Lilac Moon wallpaper following the sun or held at one time of day.
 import AppKit
 
 @main
@@ -22,10 +21,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let portal = Portal()
   private let room = RoomFeed(cli: RoomCLI.configured())
   private let menuFile = MenuFile()
+  private let outputs = OutputsFeed()
+  private let users = UsersFeed()
   private var barGuard: BarGuard?
+  private let barLook = BarLook()
   private var roomScenes: RoomScenes?
   private var scenesTriedAt: Date?
-  private var hotkeysRegistered = false
+  /// The scenes whose hotkeys are taken already.
+  private var hotkeysRegistered: Set<String> = []
   private var iconKey = ""
   /// The native menu's items above Quit while it's open, and what they show.
   private var menuItems: [NSMenuItem] = []
@@ -53,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     barGuard.onDown = { [weak self] down in self?.statusItem.isVisible = down }
     self.barGuard = barGuard
     repeating(BarGuard.interval, tolerance: 1) { Task { await AppDelegate.shared?.barGuard?.check() } }
+    barLook.start()
 
     portal.onChange = { [weak self] in self?.menuChanged() }
     portal.refresh()
@@ -67,8 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     room.start()
     Termination.onSignal { AppDelegate.shared?.room.stop() }
 
-    // The icon and the menu follow AirDrop's real state and the wallpaper, which can change
-    // without this app (the guard job closing a window when it ends).
+    // The icon and the menu follow the wallpaper, which can change without this app, and the
+    // menu bar turning light or dark.
     repeating(3, tolerance: 1) {
       AppDelegate.shared?.updateIcon()
       AppDelegate.shared?.menuChanged()
@@ -113,18 +117,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       menuChanged(force: true)
     case "room":
       if let value = query(url, "do"), let action = RoomAction(value: value) { run(action) }
-    case "airdrop":
-      guard let minutes = query(url, "minutes").flatMap(Int.init) else { return }
-      // Only the times the menu offers, so no link can keep the radio up for days.
-      guard MenuExport.airDropMinutes.contains(minutes) else {
-        logLine("airdrop: a link asked for \(minutes) minutes, which the menu doesn't offer; ignored")
-        return
-      }
-      report(minutes > 0 ? AirDrop.turnOn(minutes: minutes) : AirDrop.turnOff())
-      DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-        self?.updateIcon()
-        self?.menuChanged()
-      }
+    case "outputs", "output":
+      outputs.handle(url)
+    case "users", "switch-user", "login-window", "users-settings":
+      users.handle(url)
     case "wallpaper":
       guard let frame = query(url, "frame") else { return }
       if frame == "sun" {
@@ -142,36 +138,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == name }?.value
   }
 
-  /// The moon, unless AirDrop is on (radio waves). The moon takes the bars' color while they're
-  /// on and fills with amber during wind down. The 3 s timer also catches the menu bar turning
-  /// light or dark.
+  /// The moon: it takes the bars' color while they're on and fills with amber during wind down.
+  /// The 3 s timer also catches the menu bar turning light or dark.
   private func updateIcon(force: Bool = false) {
-    let airDrop = AirDrop.isUp
     let lightBar = statusItem.button?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua
     let moon = RoomIcon.of(room.state, palette: roomScenes?.palette ?? [:], lightMenuBar: lightBar)
-    let key = airDrop ? "airdrop" : "\(moon)"
+    let key = "\(moon)"
     guard force || key != iconKey else { return }
     iconKey = key
     // The bar is always dark, so it gets the moon as a dark menu bar would show it.
-    Bar.publish(RoomIcon.of(room.state, palette: roomScenes?.palette ?? [:]), airDrop: airDrop)
-    let image: NSImage?
-    if airDrop {
-      image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: "Noah's Mac, AirDrop on")
-      image?.isTemplate = true
-    } else {
-      image = RoomMenuItems.moon(moon)
-    }
-    statusItem.button?.image = image
+    Bar.publish(RoomIcon.of(room.state, palette: roomScenes?.palette ?? [:]))
+    statusItem.button?.image = RoomMenuItems.moon(moon)
   }
 
   // MARK: The menu
 
   /// What the menu shows now.
   private func current() -> Shown {
-    let others = MenuExport.Others(portal: portal.status, airDropUntil: AirDrop.openUntil(), airDropUp: AirDrop.isUp,
-                                   wallpaper: Wallpaper.current(), frames: Wallpaper.frames)
-    return Shown(room: RoomMenu.build(room.state, now: .now, pageAvailable: roomPage != nil), dots: roomScenes?.dots,
-                 others: MenuExport.otherRows(others, now: .now))
+    let others = MenuExport.Others(portal: portal.status, wallpaper: Wallpaper.current(), frames: Wallpaper.frames)
+    return Shown(room: RoomMenu.build(room.state, now: .now, pageAvailable: roomPage != nil, scenes: roomScenes?.scenes),
+                 dots: roomScenes?.dots,
+                 others: MenuExport.otherRows(others))
   }
 
   /// Something the menu shows may have changed: the bar's copy is written when it did (always
@@ -238,16 +225,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     scenesTriedAt = .now
     Task {
       if case .ok(let data) = await room.cli.export(), let scenes = RoomScenes.decode(data) { roomScenes = scenes }
+      registerHotkeys()
       updateIcon()
       menuChanged()
     }
   }
 
-  /// ⌃⌥F and ⌃⌥W are taken from every other app only once `noah room` exists on this Mac.
+  /// ⌃⌥F and ⌃⌥W are taken from every other app only once `noah room` exists on this Mac, and
+  /// ⌃⌥P once its export lists the Party scene.
   private func registerHotkeys() {
-    guard !hotkeysRegistered, room.state.cliExists else { return }
-    hotkeysRegistered = true
-    for (key, hotkey) in RoomMenu.hotkeys {
+    guard room.state.cliExists else { return }
+    for key in RoomMenu.topScenes(roomScenes?.scenes) where !hotkeysRegistered.contains(key) {
+      guard let hotkey = RoomMenu.hotkeys[key] else { continue }
+      hotkeysRegistered.insert(key)
       Hotkeys.register(hotkey) { AppDelegate.shared?.run(.scene(key)) }
     }
   }
@@ -264,6 +254,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     guard room.state.cliExists else { return }
+    if case .pickWakeTime(let tomorrow) = action {
+      // After the menu has closed, so the picker's window takes the keys.
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        if let picked = WakePicker.ask(room.state.now?.wakeTime, tomorrow: tomorrow) {
+          run(.wakeTime(picked.at, tomorrow: picked.tomorrow))
+        }
+      }
+      return
+    }
     Task { report(await room.perform(action)) }
   }
 

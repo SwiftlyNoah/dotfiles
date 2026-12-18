@@ -524,7 +524,7 @@ struct RoomReport: Equatable {
       return RoomReport(paused: PausedChange(value: paused))
     case .resume:
       return RoomReport(paused: PausedChange(value: nil))
-    case .wakeLights, .wakeTime, .keyboardMode, .keyboardBrightness, .openPage:
+    case .wakeLights, .wakeTime, .pickWakeTime, .keyboardMode, .keyboardBrightness, .openPage:
       return RoomReport()
     }
   }
@@ -535,7 +535,7 @@ struct RoomReport: Equatable {
     let failed = (result.lights ?? [:]).filter { $0.value == "failed" }.keys.sorted { a, b in
       order(a) < order(b)
     }
-    let name = result.scene.map(Room.sceneName) ?? "The scene"
+    let name = result.scene.map { Room.sceneName($0) } ?? "The scene"
     guard !failed.isEmpty else { return ["\(name) didn't fully work."] }
     let labels = failed.map { key in
       room?.lights?.first { $0.key == key }?.label ?? Room.lightLabels[key] ?? key

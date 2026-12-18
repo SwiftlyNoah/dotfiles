@@ -1,0 +1,1555 @@
+SketchyBar 2.23.0 on macOS 26 and later: the bar goes from one whole picture to the next, with no
+squeezed text, white frames or popups assembling piece by piece.
+
+macOS 26 shows a window's new shape a frame or more before its new contents. Stock 2.23 reshapes
+a window where it stands, so a pill changing width (the app in front's name) showed its old
+picture stretched or squeezed to the new size for a frame or two, and a popup growing showed an
+empty white backing. And a window coming onto the screen shows its contents only once they land,
+so a popup opened in parts: its rows' text over the bar for a frame, then its ground, or the
+ground empty for a frame, then its rows filling in from the top.
+
+Here any change that would show one of those is staged (window.c, MARK: Stages): every window it
+touches is drawn where it goes but invisible (one already on screen through a replacement window,
+drawn while the old one stays up), and as the event that drew them ends, one transaction shows
+them all and takes the old ones away. A popup that closes as another opens (a handoff) closes in the same
+transaction, so the next is drawn in the very frame the last one leaves. Changes that come while
+a stage waits join it. A small change to a window that stays put and keeps its size (the clock's
+second, a hover's color) is drawn in place as before. A replaced window is kept as a spare.
+
+Item windows draw through Core Animation layer surfaces (surface.m, the way 2.24 draws): drawing
+into a window context waits on the window server about 0.85 ms a window, so a 36 row popup took
+30 ms of the main thread and its rows landed one by one; a layer surface takes its whole bitmap
+at once, about 3 ms for all 36. The bar and popup grounds, which blur what is behind them, keep
+window contexts. All of an event's surfaces land in one Core Animation commit. A ground takes its
+contents in a frame or so after they are flushed, and nothing at all while fully transparent, so
+in a stage it waits at alpha 1/255 and the stage gives it 16 ms. A popup's ground is drawn again
+only when its own look or size changes: stock 2.23 redrew it with every frame of its host's
+animation (a hover's color), and now and then the screen caught it empty.
+
+On macOS 26 and later updates are no longer disabled around each transaction (as in 2.24):
+reenabling them waited on the window server for up to a frame per event, on the main thread.
+
+A popup opened on hover now closes when the pointer leaves it. The window server says the pointer
+entered or left a window only for the window on top under it, and the bar's own window lies under
+the band (an item spanning it) and a popup's under its rows, so mouse.exited.global and
+mouse.entered.global hardly ever came (stock 2.23 too, measured). While a popup shows, SketchyBar
+looks at the pointer once a frame (event.c, MARK: Hover watch) and sends them as it leaves the bar
+and every popup or comes back; the gap between a popup and the bar counts as the popup's. An enter
+the window server sends after the watch has seen the pointer leave (a popup's last row, crossed on
+the way out) is dropped: taken, it put the pointer back in a popup it had left, and that popup
+stayed open (2 quick exits in 30, measured). And
+mouse.exited.global's exit goes only to the items the pointer was on, not every item: a hundred
+popup rows woke the config a hundred times at each exit.
+
+A popup row's window is made 560 pt wide (wider if its row is) when it first takes a shape, and
+keeps that shape when its row only narrows (window.c, window_fits): a new shape costs the window
+server a fresh backing store, about 5 ms a window on the main thread, so an app menu lent rows
+another menu had used took 250 to 470 ms to open, and now takes about 100. What lies past the row
+is left clear, and a click there does nothing.
+
+Also: a reload stops the config that ran before it (hotload.c). One still loading, as when a
+reload comes moments after the bar starts, went on adding its items after the reload cleared
+them, ahead of the new config's: the bar came back in the wrong order (the app's name at the
+screen's edge, the moon after the menus). And a popup destroyed with its host (a reload, `--remove`) no longer reads its items after
+they are freed, which crashed SketchyBar on reloads with the earlier popup patch.
+
+2.24 has the layer renderer but loses the bar's blur (FelixKratz/SketchyBar#839) and doesn't draw
+this config's text yet. Drop this patch once a release does all of this.
+
+diff --git a/makefile b/makefile
+index 648fc47..cd5a401 100644
+--- a/makefile
++++ b/makefile
+@@ -9,7 +9,8 @@ LIBS     = -framework Carbon \
+ 					 -F/System/Library/PrivateFrameworks \
+ 					 -framework SkyLight \
+ 					 -framework DisplayServices \
+-					 -framework MediaRemote
++					 -framework MediaRemote \
++					 -framework QuartzCore
+ 
+ ODIR     = bin
+ SRC      = src
+@@ -18,7 +19,7 @@ _OBJ = alias.o background.o bar_item.o custom_events.o event.o graph.o \
+ 			 image.o mouse.o shadow.o font.o text.o message.o mouse.o bar.o color.o \
+ 			 window.o bar_manager.o display.o group.o mach.o popup.o \
+ 			 animation.o workspace.om volume.o slider.o power.o wifi.om media.om \
+-			 hotload.o app_windows.o
++			 hotload.o app_windows.o surface.om
+ 
+ OBJ  = $(patsubst %, $(ODIR)/%, $(_OBJ))
+ 
+diff --git a/src/bar.c b/src/bar.c
+index 379e992..b3c725c 100644
+--- a/src/bar.c
++++ b/src/bar.c
+@@ -169,8 +169,9 @@ void bar_draw(struct bar* bar, bool forced, bool threaded) {
+     struct window* window = bar_item_get_window(bar_item, bar->adid);
+ 
+     if (!bar_draws_item(bar, bar_item)){
+-      if (!CGPointEqualToPoint(window->origin, g_nirvana)) {
+-        window_move(window, g_nirvana);
++      if (!CGPointEqualToPoint(window->origin, g_nirvana)
++          || !CGPointEqualToPoint(window->placed, g_nirvana)) {
++        window_stage_move(window, g_nirvana);
+       }
+ 
+       bar_item_remove_associated_bar(bar_item, bar->adid);
+@@ -190,6 +191,7 @@ void bar_draw(struct bar* bar, bool forced, bool threaded) {
+ 
+     if (!window_apply_frame(window, forced) && !bar_item->needs_update)
+       continue;
++    window_prepare_draw(window);
+ 
+     if (bar_item->update_mask & UPDATE_MOUSE_ENTERED
+         || bar_item->update_mask & UPDATE_MOUSE_EXITED) {
+@@ -197,7 +199,9 @@ void bar_draw(struct bar* bar, bool forced, bool threaded) {
+     }
+ 
+     windows_freeze();
+-    if (threaded && g_used_threads < MAX_RENDER_THREADS) {
++    // A layered window draws on the main thread: its drawing is cheap, and its surface lands in
++    // the event's one commit.
++    if (threaded && !window->surface && g_used_threads < MAX_RENDER_THREADS) {
+       uint32_t thread_id = g_used_threads++;
+       struct draw_item_payload {
+         struct window* window;
+diff --git a/src/bar_item.c b/src/bar_item.c
+index 39311e4..5539e00 100644
+--- a/src/bar_item.c
++++ b/src/bar_item.c
+@@ -554,6 +554,10 @@ struct window* bar_item_get_window(struct bar_item* bar_item, uint32_t adid) {
+   if (!bar_item->windows[adid - 1]) {
+     bar_item->windows[adid - 1] = malloc(sizeof(struct window));
+     window_init(bar_item->windows[adid - 1]);
++    bar_item->windows[adid - 1]->layered = !bar_item->blur_radius
++                                           && !getenv("SKETCHYBAR_NO_LAYERS");
++    bar_item->windows[adid - 1]->roomy = bar_item->parent != NULL
++                                         && !getenv("SKETCHYBAR_NO_ROOMY");
+     window_create(bar_item->windows[adid - 1],
+                   (CGRect){{g_nirvana.x,g_nirvana.y}, {1, 1}});
+     if (!bar_item->shadow) window_disable_shadow(bar_item->windows[adid - 1]);
+diff --git a/src/bar_manager.c b/src/bar_manager.c
+index a201a05..c461cf5 100644
+--- a/src/bar_manager.c
++++ b/src/bar_manager.c
+@@ -423,6 +423,44 @@ void bar_manager_reset_bar_association(struct bar_manager* bar_manager) {
+     bar_item_reset_associated_bar(bar_manager->bar_items[i]);
+ }
+ 
++// Every window SketchyBar has: the bars', the items', the popups'.
++void bar_manager_for_each_window(void (*fn)(struct window*)) {
++  for (int i = 0; i < g_bar_manager.bar_count; i++) fn(&g_bar_manager.bars[i]->window);
++  for (int i = 0; i < g_bar_manager.bar_item_count; i++) {
++    struct bar_item* bar_item = g_bar_manager.bar_items[i];
++    for (int j = 0; j < bar_item->num_windows; j++) {
++      if (bar_item->windows[j]) fn(bar_item->windows[j]);
++    }
++    fn(&bar_item->popup.window);
++  }
++}
++
++// Whether this refresh shows something that must be staged (window.c): a window coming onto the
++// screen, or one on screen changing size. Then the whole refresh is drawn off screen and goes up
++// at once. Asked after the bounds are known and before anything is drawn.
++static bool bar_manager_needs_stage(struct bar_manager* bar_manager) {
++  for (int i = 0; i < bar_manager->bar_count; i++) {
++    struct bar* bar = bar_manager->bars[i];
++    if (bar->sid < 1 || bar->adid < 1) continue;
++    for (int j = 0; j < bar_manager->bar_item_count; j++) {
++      struct bar_item* bar_item = bar_manager->bar_items[j];
++      if (!bar_draws_item(bar, bar_item)) continue;
++      struct window* window = bar_item_get_window(bar_item, bar->adid);
++      if (!window || !window->id) continue;
++      if (!window_on_screen(window)
++          && !CGPointEqualToPoint(window->origin, g_nirvana)) return true;
++      if (window_on_screen(window) && window->needs_resize) return true;
++      struct popup* popup = &bar_item->popup;
++      if (popup->drawing && popup->num_items > 0
++          && bar->adid == bar_manager->active_adid) {
++        if (!popup->window.id || !window_on_screen(&popup->window)
++            || popup->window.needs_resize) return true;
++      }
++    }
++  }
++  return false;
++}
++
+ void bar_manager_refresh(struct bar_manager* bar_manager, bool forced, bool threaded) {
+   if (bar_manager->frozen) return;
+   if (forced) {
+@@ -434,10 +472,20 @@ void bar_manager_refresh(struct bar_manager* bar_manager, bool forced, bool thre
+ 
+   if (forced || bar_manager->bar_needs_resize) bar_manager_resize(bar_manager);
+ 
++  bool redraw[bar_manager->bar_count + 1];
+   for (int i = 0; i < bar_manager->bar_count; ++i) {
+-    if (forced
+-        || bar_manager_bar_needs_redraw(bar_manager, bar_manager->bars[i])) {
+-      bar_calculate_bounds(bar_manager->bars[i]);
++    redraw[i] = forced
++                || bar_manager_bar_needs_redraw(bar_manager, bar_manager->bars[i]);
++    if (redraw[i]) bar_calculate_bounds(bar_manager->bars[i]);
++  }
++
++  if (bar_manager_needs_stage(bar_manager)) windows_stage();
++  for (int j = 0; j < bar_manager->bar_item_count; j++) {
++    popup_close_pending(&bar_manager->bar_items[j]->popup);
++  }
++
++  for (int i = 0; i < bar_manager->bar_count; ++i) {
++    if (redraw[i]) {
+       bar_draw(bar_manager->bars[i], false, threaded);
+       if (bar_manager->needs_ordering) {
+         bar_order_item_windows(bar_manager->bars[i]);
+@@ -661,7 +709,7 @@ struct bar_item* bar_manager_get_item_by_wid(struct bar_manager* bar_manager, ui
+       struct window* window = bar_item_get_window(bar_item, adid);
+       if (!window) continue;
+ 
+-      if (window->id == wid) {
++      if (window_has_id(window, wid)) {
+         if (window_out) *window_out = window;
+         return bar_item;
+       }
+@@ -695,7 +743,7 @@ struct popup* bar_manager_get_popup_by_wid(struct bar_manager* bar_manager, uint
+ 
+     struct window* window = &bar_item->popup.window;
+ 
+-    if (window->id == wid) {
++    if (window_has_id(window, wid)) {
+       return &bar_item->popup;
+     }
+   }
+@@ -847,8 +895,11 @@ void bar_manager_handle_mouse_entered(struct bar_manager* bar_manager, struct ba
+ 
+ void bar_manager_handle_mouse_exited(struct bar_manager* bar_manager, struct bar_item* bar_item) {
+   if (!bar_item) {
++    // Leaving the bar and its popups: an exit for each item the pointer was on (one, or a few
++    // whose exits the window server skipped), not for all of them: a hundred popup rows woke the
++    // config a hundred times for nothing.
+     for (int i = 0; i < bar_manager->bar_item_count; i++)
+-      bar_item_mouse_exited(bar_manager->bar_items[i]);
++      if (bar_manager->bar_items[i]->mouse_over) bar_item_mouse_exited(bar_manager->bar_items[i]);
+   } else {
+     bar_item_mouse_exited(bar_item);
+   }
+diff --git a/src/event.c b/src/event.c
+index 07a0232..7244dbf 100644
+--- a/src/event.c
++++ b/src/event.c
+@@ -69,6 +69,10 @@ static void event_mach_message(void* context) {
+   handle_message_mach(context);
+ }
+ 
++static void event_stage_commit(void* context) {
++  windows_stage_commit();
++}
++
+ static void event_mouse_up(void* context) {
+   CGPoint point = CGEventGetLocation(context);
+   uint32_t wid = get_wid_from_cg_event(context);
+@@ -93,6 +97,9 @@ static void event_mouse_up(void* context) {
+   if (bar_item && window) {
+     point_in_window_coords.x = point.x - window->origin.x;
+     point_in_window_coords.y = point.y - window->origin.y;
++    // A popup row's window can be wider than the row (window.c, window_fits): past its end is
++    // no part of it.
++    if (window->roomy && point_in_window_coords.x > window->frame.size.width) return;
+   }
+ 
+   bar_item_on_click(bar_item,
+@@ -128,7 +135,10 @@ static void event_mouse_dragged(void* context) {
+     bar_manager_refresh(&g_bar_manager, false, false);
+ }
+ 
++static bool hover_late(void);
++
+ static void event_mouse_entered(void* context) {
++  if (hover_late()) return;
+   uint32_t wid = get_wid_from_cg_event(context);
+ 
+   struct bar* bar = bar_manager_get_bar_by_wid(&g_bar_manager, wid);
+@@ -337,12 +347,93 @@ static void event_space_windows_changed(void* context) {
+ }
+ 
+ static void event_hotload(void* context) {
++  stop_config_file();
+   bar_manager_destroy(&g_bar_manager);
+   bar_manager_init(&g_bar_manager);
+   bar_manager_begin(&g_bar_manager);
+   exec_config_file();
+ }
+ 
++// MARK: Hover watch
++// The window server says the pointer entered or left a window only for the window on top under
++// it: the bar's own window lies under an item spanning it (the band) and a popup's under its rows,
++// so mouse.entered.global and mouse.exited.global hardly ever came, and a popup opened on hover
++// stayed open after the pointer had left it. While a popup shows, the pointer is looked at once a
++// frame instead (CGEventCreate is a few microseconds): leaving the bar and every popup sends
++// mouse.exited.global, coming back mouse.entered.global. The gap between a popup and the bar
++// counts as the popup's, so crossing it down to the popup is no exit. With no popup showing the
++// watch stops.
++#define HOVER_GAP 12.0
++static CFRunLoopTimerRef g_hover_timer = NULL;
++static bool g_hover_inside = false;
++
++static bool hover_any_popup(void) {
++  for (int i = 0; i < g_bar_manager.bar_item_count; i++) {
++    struct bar_item* bar_item = g_bar_manager.bar_items[i];
++    if (bar_item->drawing && bar_item->popup.drawing) return true;
++  }
++  return false;
++}
++
++static bool hover_inside(CGPoint point) {
++  if (bar_manager_get_bar_by_point(&g_bar_manager, point)) return true;
++  for (int i = 0; i < g_bar_manager.bar_item_count; i++) {
++    struct bar_item* bar_item = g_bar_manager.bar_items[i];
++    if (!bar_item->drawing || !bar_item->popup.drawing) continue;
++    struct window* window = &bar_item->popup.window;
++    CGRect frame = window->frame;
++    frame.origin = window->origin;
++    frame.origin.y -= HOVER_GAP;
++    frame.size.height += HOVER_GAP;
++    if (CGRectContainsPoint(frame, point)) return true;
++  }
++  return false;
++}
++
++static CGPoint hover_point(void) {
++  CGEventRef event = CGEventCreate(NULL);
++  CGPoint point = CGEventGetLocation(event);
++  CFRelease(event);
++  return point;
++}
++
++static void hover_tick(CFRunLoopTimerRef timer, void* info) {
++  struct event event = { NULL, HOVER_POLL };
++  event_post(&event);
++}
++
++static void event_hover_poll(void* context) {
++  bool inside = hover_inside(hover_point());
++  if (inside != g_hover_inside) {
++    g_hover_inside = inside;
++    if (inside) bar_manager_handle_mouse_entered_global(&g_bar_manager);
++    else bar_manager_handle_mouse_exited_global(&g_bar_manager);
++  }
++  if (g_hover_timer && !hover_any_popup()) {
++    CFRunLoopTimerInvalidate(g_hover_timer);
++    CFRelease(g_hover_timer);
++    g_hover_timer = NULL;
++  }
++}
++
++// An enter the window server sent for where the pointer was a moment ago, with the watch already
++// past it: the pointer crossed a popup's last row on its way out, and the row's enter came after
++// the watch's exit. Taken, it would bring the pointer back into a popup it has left, and nothing
++// after it would close the popup (measured: one exit in a few dozen, at a quick pointer).
++static bool hover_late(void) {
++  return g_hover_timer && !g_hover_inside && !hover_inside(hover_point());
++}
++
++// After every event: a popup showing and no watch yet starts one, from where the pointer is now.
++static void hover_watch(void) {
++  if (g_hover_timer || !hover_any_popup()) return;
++  g_hover_inside = hover_inside(hover_point());
++  double every = 1.0 / 60.0;
++  g_hover_timer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + every, every, 0, 0,
++                                       hover_tick, NULL);
++  CFRunLoopAddTimer(CFRunLoopGetMain(), g_hover_timer, kCFRunLoopCommonModes);
++}
++
+ typedef void callback_type(void*);
+ static callback_type* event_handler[] = {
+   [APPLICATION_FRONT_SWITCHED] = event_application_front_switched,
+@@ -371,6 +462,8 @@ static callback_type* event_handler[] = {
+   [ANIMATOR_REFRESH]           = event_animator_refresh,
+   [MACH_MESSAGE]               = event_mach_message,
+   [HOTLOAD]                    = event_hotload,
++  [STAGE_COMMIT]               = event_stage_commit,
++  [HOVER_POLL]                 = event_hover_poll,
+   [SPACE_WINDOWS_CHANGED]      = event_space_windows_changed,
+ };
+ 
+@@ -407,7 +500,13 @@ void event_post(struct event *event) {
+     }
+   }
+ 
++  surfaces_begin();
+   event_handler[event->type](event->context);
++  hover_watch();
++  surfaces_commit();
+   windows_unfreeze();
++  // A stage whose wait is over (none, by default) shows as this event ends, in a transaction of
++  // its own after the one that drew it.
++  if (windows_staging()) windows_stage_commit();
+   pthread_mutex_unlock(&event_mutex);
+ }
+diff --git a/src/event.h b/src/event.h
+index 627acff..63e6afc 100644
+--- a/src/event.h
++++ b/src/event.h
+@@ -31,6 +31,8 @@ enum event_type {
+   SPACE_WINDOWS_CHANGED,
+   DISTRIBUTED_NOTIFICATION,
+   HOTLOAD,
++  STAGE_COMMIT,
++  HOVER_POLL,
+ 
+   INIT_MUTEX,
+   EVENT_TYPE_COUNT
+diff --git a/src/hotload.c b/src/hotload.c
+index f9a31a6..cbca1b3 100644
+--- a/src/hotload.c
++++ b/src/hotload.c
+@@ -2,11 +2,14 @@
+ #include "event.h"
+ #include <ApplicationServices/ApplicationServices.h>
+ #include <libgen.h>
++#include <libproc.h>
++#include <signal.h>
+ 
+ extern char g_config_file[4096];
+ extern char g_name[256];
+ bool g_hotload = false;
+ int64_t g_last_hotload = 0;
++static pid_t g_config_pid = 0;
+ 
+ void hotload_set_state(int state) {
+   g_hotload = state;
+@@ -63,10 +66,30 @@ void exec_config_file() {
+     return;
+   }
+ 
+-  if (!fork_exec(g_config_file, NULL)) {
++  pid_t pid = vfork();
++  if (pid == -1) {
+     printf("failed to execute file '%s'\n", g_config_file);
+     return;
+   }
++  if (pid == 0) {
++    alarm(FORK_TIMEOUT);
++    exit(sync_exec(g_config_file, NULL));
++  }
++  g_config_pid = pid;
++}
++
++// The config that last ran stops before a reload: one still loading (a reload soon after the
++// bar starts) went on adding its items after the reload had cleared them, ahead of the new
++// config's, which then found its names taken: the bar came back in the wrong order.
++void stop_config_file() {
++  // Only while it is still this bar's child: its number may since belong to another process.
++  struct proc_bsdinfo info;
++  if (g_config_pid > 0
++      && proc_pidinfo(g_config_pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info)
++      && info.pbi_ppid == (uint32_t)getpid()) {
++    kill(g_config_pid, SIGTERM);
++  }
++  g_config_pid = 0;
+ }
+ 
+ static void handler(ConstFSEventStreamRef stream, void* context, size_t count, void* paths, const FSEventStreamEventFlags* flags, const FSEventStreamEventId* ids) {
+diff --git a/src/hotload.h b/src/hotload.h
+index 28c9282..0a021bc 100644
+--- a/src/hotload.h
++++ b/src/hotload.h
+@@ -4,6 +4,7 @@
+ #define HOTLOAD_STATE_DISABLED false
+ 
+ void exec_config_file();
++void stop_config_file();
+ void begin_receiving_config_change_events();
+ void hotload_set_state(int state);
+ int hotload_get_state();
+diff --git a/src/popup.c b/src/popup.c
+index c770851..69065ea 100644
+--- a/src/popup.c
++++ b/src/popup.c
+@@ -10,6 +10,8 @@ void popup_init(struct popup* popup, struct bar_item* host) {
+   popup->mouse_over = false;
+   popup->overrides_cell_size = false;
+   popup->needs_ordering = false;
++  popup->closing = false;
++  popup->drawn = false;
+   popup->anchor = (CGPoint){0, 0};
+   popup->y_offset = 0;
+   popup->adid = 0;
+@@ -235,9 +237,12 @@ static void popup_create_window(struct popup* popup) {
+ 
+   if (popup == &g_bar_manager.default_item.popup) return;
+ 
+-  window_create(&popup->window,(CGRect){{popup->anchor.x, popup->anchor.y},
++  // Made off screen and drawn there; it moves in with its rows (window_apply_frame stages it).
++  window_create(&popup->window,(CGRect){{g_nirvana.x, g_nirvana.y},
+                                       {popup->background.bounds.size.width,
+                                        popup->background.bounds.size.height}});
++  popup->window.origin = popup->anchor;
++  popup->window.needs_move = true;
+ 
+   if (!popup->background.shadow.enabled)
+     window_disable_shadow(&popup->window);
+@@ -250,13 +255,45 @@ static void popup_create_window(struct popup* popup) {
+ 
+   window_set_blur_radius(&popup->window, popup->blur_radius);
+   popup->needs_ordering = true;
++  popup->drawn = false;
++}
++
++// The popup's window and its items' windows leave the screen together: all moved off screen in
++// one transaction (or, with a stage waiting, when it commits). Ordered out or released on its
++// own, the popup's window went a frame before its items, which showed them over whatever was
++// behind. The popup's window is kept off screen for the next time it opens: a window that already
++// has its backing shows its new contents sooner than a new one, which comes up white.
++static void popup_hide_window(struct popup* popup) {
++  if (popup == &g_bar_manager.default_item.popup) return;
++  if (!popup->window.id) return;
++
++  windows_freeze();
++  for (int i = 0; i < popup->num_items; i++) {
++    struct bar_item* bar_item = popup->items[i];
++    if (popup->adid < 1 || bar_item->num_windows < popup->adid) continue;
++    struct window* window = bar_item->windows[popup->adid - 1];
++    if (window && window->id
++        && (!CGPointEqualToPoint(window->origin, g_nirvana) || window_on_screen(window)))
++      window_stage_move(window, g_nirvana);
++  }
++  window_stage_move(&popup->window, g_nirvana);
+ }
+ 
+ static void popup_close_window(struct popup* popup) {
+   if (popup == &g_bar_manager.default_item.popup) return;
++  if (!popup->window.id) return;
++  popup_hide_window(popup);
++  windows_unfreeze();
+   window_close(&popup->window);
+ }
+ 
++// A close asked for since the last refresh (popup_set_drawing).
++void popup_close_pending(struct popup* popup) {
++  if (!popup->closing) return;
++  popup->closing = false;
++  if (!popup->drawing) popup_hide_window(popup);
++}
++
+ static bool popup_contains_item(struct popup* popup, struct bar_item* bar_item) {
+   for (int i = 0; i < popup->num_items; i++) {
+     if (popup->items[i] == bar_item) return true;
+@@ -326,8 +363,11 @@ void popup_clear_pointers(struct popup* popup) {
+ 
+ bool popup_set_drawing(struct popup* popup, bool drawing) {
+   if (popup->drawing == drawing) return false;
+-  if (!drawing) popup_close_window(popup);
++  // Closed as the bar refreshes next, so a popup closing as another opens (a handoff) goes in
++  // the same stage: the next one drawn in the same frame the last one leaves.
++  popup->closing = !drawing;
+   popup->drawing = drawing;
++  if (drawing) popup->needs_ordering = true;
+   popup->adid = 0;
+   return true;
+ }
+@@ -338,8 +378,19 @@ void popup_draw(struct popup* popup) {
+   windows_freeze();
+   if (!popup->window.id) popup_create_window(popup);
+ 
+-  if (!window_apply_frame(&popup->window, false) && !popup->host->needs_update)
++  bool redraw = window_apply_frame(&popup->window, false)
++                || !popup->drawn
++                || !CGRectEqualToRect(popup->drawn_frame, popup->window.frame)
++                || memcmp(&popup->drawn_background, &popup->background,
++                          sizeof(struct background));
++  if (!redraw) {
++    if (popup->needs_ordering) {
++      popup_order_windows(popup);
++      popup->needs_ordering = false;
++    }
+     return;
++  }
++  window_prepare_draw(&popup->window);
+ 
+   CGContextClearRect(popup->window.context, popup->background.bounds);
+ 
+@@ -352,6 +403,9 @@ void popup_draw(struct popup* popup) {
+ 
+   CGContextFlush(popup->window.context);
+   window_flush(&popup->window);
++  popup->drawn = true;
++  popup->drawn_frame = popup->window.frame;
++  memcpy(&popup->drawn_background, &popup->background, sizeof(struct background));
+ 
+   if (popup->needs_ordering) {
+     popup_order_windows(popup);
+@@ -375,6 +429,9 @@ void popup_destroy(struct popup* popup) {
+     bar_manager_remove_item(&g_bar_manager, popup->items[i]);
+   }
+   if (popup->items) free(popup->items);
++  // Its items are gone already: only its own window is left to close.
++  popup->items = NULL;
++  popup->num_items = 0;
+   background_destroy(&popup->background);
+   popup_close_window(popup);
+ }
+diff --git a/src/popup.h b/src/popup.h
+index 8f7a882..e8e22c3 100644
+--- a/src/popup.h
++++ b/src/popup.h
+@@ -13,6 +13,13 @@ struct popup {
+   bool mouse_over;
+   bool needs_ordering;
+   bool topmost;
++  // Told to close: it closes as the bar next refreshes, staged with whatever opens then.
++  bool closing;
++  // What its window shows: drawn again only when that changes (not with each frame of its host's
++  // animation, which showed a ground drawn through a window context empty for a frame).
++  bool drawn;
++  CGRect drawn_frame;
++  struct background drawn_background;
+ 
+   char align;
+ 
+@@ -38,6 +45,7 @@ bool popup_set_drawing(struct popup* popup, bool drawing);
+ void popup_remove_item(struct popup* popup, struct bar_item* bar_item);
+ 
+ void popup_clear_pointers(struct popup* popup);
++void popup_close_pending(struct popup* popup);
+ 
+ uint32_t popup_get_width(struct popup* popup);
+ void popup_calculate_bounds(struct popup* popup, struct bar* bar);
+diff --git a/src/surface.h b/src/surface.h
+new file mode 100644
+index 0000000..af62302
+--- /dev/null
++++ b/src/surface.h
+@@ -0,0 +1,31 @@
++#pragma once
++#include <CoreGraphics/CoreGraphics.h>
++#include <stdint.h>
++
++// A window's contents as a Core Animation layer bound to the window (the way SketchyBar 2.24
++// draws): drawing goes into a bitmap and lands as one layer update, about ten times cheaper than
++// drawing into a window context, which waits on the window server for each window.
++struct surface {
++  void* context_ref;  // CAContext
++  void* layer;        // CALayer
++  uint32_t id;
++  uint32_t wid;
++  CGSize size;
++  CGContextRef context;
++  // The window's own backing, kept clear: a new or reshaped window's backing is white.
++  CGContextRef backing;
++};
++
++struct surface* surface_create(uint32_t wid, CGSize size, bool font_smoothing);
++void surface_resize(struct surface* surface, CGSize size, bool font_smoothing);
++// The same, in a window whose shape (and clear backing) stays as it is.
++void surface_resize_within(struct surface* surface, CGSize size, bool font_smoothing);
++void surface_flush(struct surface* surface);
++// Clears the window's own backing (white after a reshape) under the surface.
++void surface_clear_window(struct surface* surface);
++void surface_destroy(struct surface* surface);
++
++// Every surface drawn while handling one event lands in one Core Animation commit (each commit
++// is a round trip to the render server): event.c brackets each event with these.
++void surfaces_begin(void);
++void surfaces_commit(void);
+diff --git a/src/surface.m b/src/surface.m
+new file mode 100644
+index 0000000..8c0253c
+--- /dev/null
++++ b/src/surface.m
+@@ -0,0 +1,167 @@
++#include "surface.h"
++#include "misc/extern.h"
++#import <Foundation/Foundation.h>
++#import <QuartzCore/QuartzCore.h>
++
++extern int g_connection;
++
++@interface CAContext : NSObject
+++ (instancetype)contextWithCGSConnection:(uint32_t)connection options:(NSDictionary*)options;
++@property (nonatomic, retain) CALayer* layer;
++@property (nonatomic, readonly) uint32_t contextId;
++- (void)invalidate;
++@end
++
++// The whole backing, past the surface too (a popup row's window can be wider than its surface).
++static void surface_clear_backing(struct surface* surface) {
++  CGContextClearRect(surface->backing, (CGRect){ CGPointZero, { 16384, 16384 } });
++  CGContextFlush(surface->backing);
++}
++
++void surface_clear_window(struct surface* surface) {
++  if (surface && surface->backing) surface_clear_backing(surface);
++}
++
++static CGContextRef surface_context(CGSize size, bool font_smoothing) {
++  size_t width = (size_t)ceil(size.width * 2.0);
++  size_t height = (size_t)ceil(size.height * 2.0);
++  if (width == 0) width = 1;
++  if (height == 0) height = 1;
++  CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
++  CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, width * 4, color_space,
++                                               kCGImageAlphaPremultipliedFirst
++                                               | kCGBitmapByteOrder32Host);
++  CGColorSpaceRelease(color_space);
++  if (!context) return NULL;
++  CGContextScaleCTM(context, 2.0, 2.0);
++  CGContextSetInterpolationQuality(context, kCGInterpolationNone);
++  CGContextSetAllowsFontSmoothing(context, font_smoothing);
++  return context;
++}
++
++struct surface* surface_create(uint32_t wid, CGSize size, bool font_smoothing) {
++  CGContextRef context = surface_context(size, font_smoothing);
++  if (!context) return NULL;
++
++  CALayer* layer = [[CALayer layer] retain];
++  layer.anchorPoint = CGPointZero;
++  layer.position = CGPointZero;
++  layer.bounds = (CGRect){ CGPointZero, size };
++  layer.contentsScale = 2.0;
++  layer.opaque = NO;
++  CAContext* ca = [[CAContext contextWithCGSConnection:g_connection options:nil] retain];
++  if (!ca) {
++    [layer release];
++    CGContextRelease(context);
++    return NULL;
++  }
++  ca.layer = layer;
++
++  uint32_t sid = 0;
++  if (SLSAddSurface(g_connection, wid, &sid) != kCGErrorSuccess || !sid) {
++    ca.layer = nil;
++    [ca invalidate];
++    [ca release];
++    [layer release];
++    CGContextRelease(context);
++    return NULL;
++  }
++  SLSBindSurface(g_connection, wid, sid, 0x4, 0, ca.contextId);
++  SLSSetSurfaceBounds(g_connection, wid, sid, (CGRect){ CGPointZero, size });
++  SLSSetSurfaceResolution(g_connection, wid, sid, 2.0);
++  SLSSetSurfaceOpacity(g_connection, wid, sid, false);
++  CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
++  SLSSetSurfaceColorSpace(g_connection, wid, sid, color_space);
++  CGColorSpaceRelease(color_space);
++  SLSOrderSurface(g_connection, wid, sid, 1, 0);
++  SLSFlushSurface(g_connection, wid, sid, 0);
++
++  struct surface* surface = calloc(1, sizeof(struct surface));
++  surface->context_ref = ca;
++  surface->layer = layer;
++  surface->id = sid;
++  surface->wid = wid;
++  surface->size = size;
++  surface->context = context;
++  surface->backing = SLWindowContextCreate(g_connection, wid, NULL);
++  surface_clear_backing(surface);
++  return surface;
++}
++
++static void surfaces_open(void);
++
++static void surface_take_size(struct surface* surface, CGSize size, bool font_smoothing);
++
++void surface_resize(struct surface* surface, CGSize size, bool font_smoothing) {
++  if (!surface || CGSizeEqualToSize(surface->size, size)) return;
++  surface_take_size(surface, size, font_smoothing);
++  surface_clear_backing(surface);
++}
++
++void surface_resize_within(struct surface* surface, CGSize size, bool font_smoothing) {
++  if (!surface || CGSizeEqualToSize(surface->size, size)) return;
++  surface_take_size(surface, size, font_smoothing);
++}
++
++static void surface_take_size(struct surface* surface, CGSize size, bool font_smoothing) {
++  surfaces_open();
++  CGContextRef context = surface_context(size, font_smoothing);
++  if (!context) return;
++  CGContextRelease(surface->context);
++  surface->context = context;
++  surface->size = size;
++  SLSSetSurfaceBounds(g_connection, surface->wid, surface->id, (CGRect){ CGPointZero, size });
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  ((CALayer*)surface->layer).bounds = (CGRect){ CGPointZero, size };
++  [CATransaction commit];
++}
++
++void surface_flush(struct surface* surface) {
++  if (!surface || !surface->context) return;
++  CGImageRef image = CGBitmapContextCreateImage(surface->context);
++  if (!image) return;
++  surfaces_open();
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  ((CALayer*)surface->layer).contents = (id)image;
++  [CATransaction commit];
++  SLSFlushSurface(g_connection, surface->wid, surface->id, 0);
++  CGImageRelease(image);
++}
++
++void surface_destroy(struct surface* surface) {
++  if (!surface) return;
++  SLSRemoveSurface(g_connection, surface->wid, surface->id);
++  CAContext* ca = (CAContext*)surface->context_ref;
++  ca.layer = nil;
++  [ca invalidate];
++  [ca release];
++  [(CALayer*)surface->layer release];
++  CGContextRelease(surface->context);
++  if (surface->backing) CGContextRelease(surface->backing);
++  free(surface);
++}
++
++// The event's transaction opens with its first surface update, so an event that draws none
++// commits nothing.
++static int g_surfaces_depth = 0;
++static bool g_surfaces_open = false;
++
++void surfaces_begin(void) {
++  g_surfaces_depth++;
++}
++
++static void surfaces_open(void) {
++  if (g_surfaces_open || !g_surfaces_depth) return;
++  [CATransaction begin];
++  [CATransaction setDisableActions:YES];
++  g_surfaces_open = true;
++}
++
++void surfaces_commit(void) {
++  if (g_surfaces_depth > 0) g_surfaces_depth--;
++  if (g_surfaces_depth || !g_surfaces_open) return;
++  [CATransaction commit];
++  g_surfaces_open = false;
++}
+diff --git a/src/window.c b/src/window.c
+index 92453ac..37a5091 100644
+--- a/src/window.c
++++ b/src/window.c
+@@ -1,6 +1,7 @@
+ #include "window.h"
+ #include "bar_manager.h"
+ #include "misc/helpers.h"
++#include "event.h"
+ 
+ extern struct bar_manager g_bar_manager;
+ extern int64_t g_disable_capture;
+@@ -8,6 +9,11 @@ int g_space = 0;
+ 
+ void window_init(struct window* window) {
+   window->context = NULL;
++  window->layered = false;
++  window->roomy = false;
++  window->surface = NULL;
++  window->shown_surface = NULL;
++  window->spare_surface = NULL;
+   window->parent = NULL;
+   window->frame = CGRectNull;
+   window->id = 0;
+@@ -16,6 +22,21 @@ void window_init(struct window* window) {
+   window->needs_move = false;
+   window->needs_resize = false;
+   window->order_mode = W_ABOVE;
++  window->placed = CGPointZero;
++  window->shape = CGSizeZero;
++  window->staged = false;
++  window->counted = false;
++  window->veiled = false;
++  window->shown_id = 0;
++  window->shown_context = NULL;
++  window->shown_shape = CGSizeZero;
++  window->spare_id = 0;
++  window->spare_context = NULL;
++  window->spare_shape = CGSizeZero;
++  window->level = 0;
++  window->has_level = false;
++  window->blur_radius = 0;
++  window->no_shadow = false;
+ }
+ 
+ static CFTypeRef window_create_region(struct window* window, CGRect frame) {
+@@ -24,17 +45,16 @@ static CFTypeRef window_create_region(struct window* window, CGRect frame) {
+   return frame_region;
+ }
+ 
+-void window_create(struct window* window, CGRect frame) {
++// A new window server window at origin with the given size, and its drawing context (and
++// surface, when layered).
++static uint32_t window_new(CGPoint origin, CGSize size, CGContextRef* context, bool layered,
++                           struct surface** surface) {
+   uint64_t set_tags = kCGSExposeFadeTagBit | kCGSPreventsActivationTagBit;
+   uint64_t clear_tags = 0;
+-
+-  window->origin = frame.origin;
+-  window->frame.origin = CGPointZero;
+-  window->frame.size = frame.size;
+-  frame.origin = CGPointZero;
++  CGRect frame = { CGPointZero, size };
+ 
+   uint32_t id;
+-  CFTypeRef frame_region = window_create_region(window, frame);
++  CFTypeRef frame_region = window_create_region(NULL, frame);
+   CFTypeRef empty_region = CGRegionCreateEmptyRegion();
+   SLSNewWindowWithOpaqueShapeAndContext(g_connection,
+                                         kCGBackingStoreBuffered,
+@@ -42,27 +62,26 @@ void window_create(struct window* window, CGRect frame) {
+                                         empty_region,
+                                         13 | (1 << 18),
+                                         &set_tags,
+-                                        window->origin.x,
+-                                        window->origin.y,
++                                        origin.x,
++                                        origin.y,
+                                         64,
+                                         &id,
+                                         NULL                    );
+   CFRelease(empty_region);
+   CFRelease(frame_region);
+ 
+-  window->id = id;
+-
+-  SLSSetWindowResolution(g_connection, window->id, 2.0f);
+-  SLSSetWindowTags(g_connection, window->id, &set_tags, 64);
+-  SLSClearWindowTags(g_connection, window->id, &clear_tags, 64);
+-  SLSSetWindowOpacity(g_connection, window->id, 0);
+-
+-  window->context = SLWindowContextCreate(g_connection, window->id, NULL);
+-
+-  CGContextSetInterpolationQuality(window->context, kCGInterpolationNone);
+-  window->needs_move = false;
+-  window->needs_resize = false;
++  SLSSetWindowResolution(g_connection, id, 2.0f);
++  SLSSetWindowTags(g_connection, id, &set_tags, 64);
++  SLSClearWindowTags(g_connection, id, &clear_tags, 64);
++  SLSSetWindowOpacity(g_connection, id, 0);
+ 
++  *surface = layered ? surface_create(id, size, g_bar_manager.font_smoothing) : NULL;
++  if (*surface) {
++    *context = (*surface)->context;
++  } else {
++    *context = SLWindowContextCreate(g_connection, id, NULL);
++    CGContextSetInterpolationQuality(*context, kCGInterpolationNone);
++  }
+ 
+   if (g_bar_manager.sticky) {
+     if (!g_space) {
+@@ -77,7 +96,7 @@ void window_create(struct window* window, CGRect frame) {
+       CFRelease(space_list);
+     }
+ 
+-    CFArrayRef window_list = cfarray_of_cfnumbers(&window->id,
++    CFArrayRef window_list = cfarray_of_cfnumbers(&id,
+                                                   sizeof(uint32_t),
+                                                   1,
+                                                   kCFNumberSInt32Type);
+@@ -89,26 +108,62 @@ void window_create(struct window* window, CGRect frame) {
+ 
+     CFRelease(window_list);
+   }
++  return id;
++}
++
++void window_create(struct window* window, CGRect frame) {
++  window->origin = frame.origin;
++  window->placed = frame.origin;
++  window->shape = frame.size;
++  window->frame.origin = CGPointZero;
++  window->frame.size = frame.size;
++  window->id = window_new(frame.origin, frame.size, &window->context, window->layered,
++                          &window->surface);
++  window->needs_move = false;
++  window->needs_resize = false;
++  window->staged = false;
+ }
+ 
+ void window_clear(struct window* window) {
+   window->context = NULL;
++  window->surface = NULL;
++  window->shown_surface = NULL;
++  window->spare_surface = NULL;
+   window->parent = NULL;
+   window->id = 0;
+   window->origin = CGPointZero;
+   window->frame = CGRectNull;
+   window->needs_move = false;
+   window->needs_resize = false;
++  window->placed = CGPointZero;
++  window->shape = CGSizeZero;
++  window->staged = false;
++  window->veiled = false;
++  window->counted = false;
++  window->shown_id = 0;
++  window->shown_context = NULL;
++  window->spare_id = 0;
++  window->spare_context = NULL;
+ }
+ 
++static void windows_stage_classic();
++
+ void window_flush(struct window* window) {
+-  SLSFlushWindowContentRegion(g_connection, window->id, NULL);
++  if (window->surface) surface_flush(window->surface);
++  else {
++    SLSFlushWindowContentRegion(g_connection, window->id, NULL);
++    if (window->staged || window->veiled) windows_stage_classic();
++  }
+ }
+ 
++// On macOS 26 and later updates aren't disabled around a transaction (as in SketchyBar 2.24):
++// reenabling them waits on the window server, up to a frame each time, on the main thread, and
++// stages (MARK: Stages) already show each change whole.
+ void windows_freeze() {
+   if (g_transaction) return;
+ 
+-  SLSDisableUpdate(g_connection);
++  if (__builtin_available(macOS 26.0, *)) { }
++  else SLSDisableUpdate(g_connection);
+   g_transaction = SLSTransactionCreate(g_connection);
+ }
+ 
+@@ -117,7 +172,8 @@ void windows_unfreeze() {
+     SLSTransactionCommit(g_transaction, 0);
+     CFRelease(g_transaction);
+     g_transaction = NULL;
+-    SLSReenableUpdate(g_connection);
++    if (__builtin_available(macOS 26.0, *)) { }
++    else SLSReenableUpdate(g_connection);
+   }
+ }
+ 
+@@ -137,6 +193,8 @@ void window_set_frame(struct window* window, CGRect frame) {
+ 
+ void window_move(struct window* window, CGPoint point) {
+   window->origin = point;
++  window->placed = point;
++  window->staged = false;
+ 
+   if (__builtin_available(macOS 12.0, *)) {
+     // Monterey and later
+@@ -157,18 +215,294 @@ void window_move(struct window* window, CGPoint point) {
+   }
+ }
+ 
++// MARK: Stages
++// macOS 26 and later show a window's new shape a frame or more before its new contents: a window
++// reshaped on screen shows its old picture stretched to the new size (a pill's text squeezed as it
++// changes width) or an empty white backing, and a window that comes onto the screen (a popup's
++// background and rows) shows its parts one by one as each one's contents land. So any change
++// that would show one of those is staged: every window it touches is drawn where it goes but
++// invisible (one on screen through a replacement window, drawn while the old one stays up), and
++// then one transaction shows them all and takes the old ones away. The screen goes from one whole
++// picture to the next. Item windows draw through layer surfaces (surface.m), all of an event's in
++// one Core Animation commit that returns once the render server has them, so the stage can show
++// as soon as the event that drew it ends (event.c; measured on macOS 27: 0 torn frames, a 36 row
++// popup included). SKETCHYBAR_STAGE_MS (and SKETCHYBAR_STAGE_PER_MS for each window drawn) make it
++// wait longer, should a window server ever need it; changes that come while a stage waits join
++// it. A change to a window that stays where it is and keeps its size (a clock's second, a hover's
++// color) doesn't stage.
++#define STAGE_BASE_MS 0.0
++#define STAGE_PER_WINDOW_MS 0.0
++#define STAGE_MAX_MS 40.0
++// A window drawn through a window context (the bar's and a popup's blurred grounds) takes in its
++// contents only a frame or so after they are flushed: a stage with one waits this long after it,
++// or a popup's rows showed a frame before its ground (measured on macOS 27).
++#define STAGE_CLASSIC_MS 16.0
++static uint64_t g_stage_ns = 0;
++static uint32_t g_stage_windows = 0;
++static bool g_stage_active = false;
++static bool g_stage_scheduled = false;
++static uint64_t g_stage_started = 0;
++static uint64_t g_stage_commit_at = 0;
++
++// Windows that a stage takes off screen when it commits (a popup closed while one waited).
++struct retired { uint32_t id; CGContextRef context; struct surface* surface; };
++static struct retired* g_retired = NULL;
++static int g_retired_count = 0;
++
++static uint64_t stage_now() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
++
++static uint64_t stage_ns() {
++  static bool checked = false;
++  if (!checked) {
++    checked = true;
++    char* env = getenv("SKETCHYBAR_STAGE_MS");
++    double ms = env ? atof(env) : STAGE_BASE_MS;
++    if (ms < 0) ms = STAGE_BASE_MS;
++    g_stage_ns = (uint64_t)(ms * NSEC_PER_MSEC);
++  }
++  return g_stage_ns;
++}
++
++static double stage_per_window_ms() {
++  static double ms = -1;
++  if (ms < 0) {
++    char* env = getenv("SKETCHYBAR_STAGE_PER_MS");
++    ms = env ? atof(env) : STAGE_PER_WINDOW_MS;
++    if (ms < 0) ms = STAGE_PER_WINDOW_MS;
++  }
++  return ms;
++}
++
++static bool stage_supported() {
++  if (__builtin_available(macOS 26.0, *)) return true;
++  return false;
++}
++
++bool windows_staging() { return g_stage_active; }
++
++bool window_on_screen(struct window* window) {
++  return window->id && !CGPointEqualToPoint(window->placed, g_nirvana);
++}
++
++bool window_has_id(struct window* window, uint32_t wid) {
++  return window && wid && (window->id == wid || window->shown_id == wid);
++}
++
++static void stage_schedule(uint64_t at) {
++  if (g_stage_scheduled) return;
++  g_stage_scheduled = true;
++  uint64_t now = stage_now();
++  uint64_t wait = at > now ? at - now : 0;
++  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, wait), dispatch_get_main_queue(), ^{
++    g_stage_scheduled = false;
++    struct event event = { NULL, STAGE_COMMIT };
++    event_post(&event);
++  });
++}
++
++// Starts a stage, or gives the one waiting time for what was just drawn into it to land: the
++// base wait after the last drawing, and at least the base and a share for each window drawn
++// since it started. Never more than STAGE_MAX_MS in all, so a running animation still shows.
++void windows_stage() {
++  if (!stage_supported()) return;
++  uint64_t now = stage_now();
++  if (!g_stage_active) {
++    g_stage_active = true;
++    g_stage_started = now;
++    g_stage_windows = 0;
++    g_stage_commit_at = now + stage_ns();
++  }
++  uint64_t want = now + stage_ns();
++  uint64_t share = g_stage_started + stage_ns()
++                   + (uint64_t)(g_stage_windows * stage_per_window_ms() * NSEC_PER_MSEC);
++  if (share > want) want = share;
++  uint64_t cap = g_stage_started + (uint64_t)(STAGE_MAX_MS * NSEC_PER_MSEC);
++  if (want > cap) want = cap;
++  if (want > g_stage_commit_at) g_stage_commit_at = want;
++  stage_schedule(g_stage_commit_at);
++}
++
++static void windows_stage_classic() {
++  if (!g_stage_active) return;
++  uint64_t now = stage_now();
++  uint64_t want = now + (uint64_t)(STAGE_CLASSIC_MS * NSEC_PER_MSEC);
++  uint64_t cap = g_stage_started + (uint64_t)(STAGE_MAX_MS * NSEC_PER_MSEC);
++  if (want > cap) want = cap;
++  if (want > g_stage_commit_at) g_stage_commit_at = want;
++  stage_schedule(g_stage_commit_at);
++}
++
++static void window_set_shape(uint32_t id, CGPoint at, CGSize size) {
++  CFTypeRef region = window_create_region(NULL, (CGRect){ CGPointZero, size });
++  SLSSetWindowShape(g_connection, id, at.x, at.y, region);
++  CFRelease(region);
++}
++
++// A popup row's window keeps its shape when it only narrows, its surface (what shows) taking the
++// new size: reshaping a window makes SkyLight reload its backing store, a round trip to the
++// window server per window on the main thread, and a popup's rows narrow and widen with every
++// menu (the app menus: 36 rows a popup, every handoff). The room left over on the right is clear,
++// and a click there does nothing (event.c).
++#define ROOMY_WIDTH 560.0
++static bool window_fits(struct window* window, CGSize shape) {
++  return window->roomy && window->surface
++         && shape.height == window->frame.size.height
++         && window->frame.size.width <= shape.width
++         && window->frame.size.width >= 1;
++}
++
++static void window_fit(struct window* window) {
++  surface_resize_within(window->surface, window->frame.size, g_bar_manager.font_smoothing);
++  window->context = window->surface->context;
++}
++
++// Gives the window its size where the window server has it, and its surface the same size.
++static void window_reshape(struct window* window) {
++  if (window_fits(window, window->shape)) {
++    window_fit(window);
++    return;
++  }
++  CGSize shape = window->frame.size;
++  // Made wide at once, so a row rarely grows past its shape again.
++  if (window->roomy && window->surface && shape.width < ROOMY_WIDTH) shape.width = ROOMY_WIDTH;
++  window_set_shape(window->id, window->placed, shape);
++  window->shape = shape;
++  if (window->roomy && window->surface) {
++    window_fit(window);
++    surface_clear_window(window->surface);
++    return;
++  }
++  if (window->surface) {
++    surface_resize(window->surface, window->frame.size, g_bar_manager.font_smoothing);
++    window->context = window->surface->context;
++  }
++}
++
++static void window_disable_shadow_id(uint32_t id);
++
++// The window's next look goes into a window off screen, while the one on screen stays up until
++// the stage commits. Afterwards id and context are the new window's; callers draw into it.
++static void window_replace(struct window* window) {
++  if (window->shown_id) return;
++  window->shown_id = window->id;
++  window->shown_context = window->context;
++  window->shown_surface = window->surface;
++  window->shown_shape = window->shape;
++
++  if (window->spare_id) {
++    window->id = window->spare_id;
++    window->context = window->spare_context;
++    window->surface = window->spare_surface;
++    window->shape = window->spare_shape;
++    window->spare_id = 0;
++    window->spare_context = NULL;
++    window->spare_surface = NULL;
++  } else {
++    window->id = window_new(g_nirvana, window->frame.size, &window->context, window->layered,
++                            &window->surface);
++    window->shape = window->frame.size;
++    if (window->no_shadow) window_disable_shadow_id(window->id);
++  }
++  window->placed = g_nirvana;
++  SLSSetWindowBackgroundBlurRadius(g_connection, window->id, window->blur_radius);
++  CGContextSetAllowsFontSmoothing(window->context, g_bar_manager.font_smoothing);
++  if (window->has_level) {
++    windows_freeze();
++    SLSTransactionSetWindowLevel(g_transaction, window->id, window->level);
++  }
++  if (!CGSizeEqualToSize(window->shape, window->frame.size)) window_reshape(window);
++}
++
++extern CGError SLSTransactionSetWindowAlpha(CFTypeRef transaction, uint32_t wid, float alpha);
++
++// A window drawn for the stage waits where it goes, but invisible (alpha 0): there the window
++// server takes its new contents in at once, where off screen it takes them in only as the window
++// comes on screen, a frame late. A replacement waits just above the window it replaces.
++static void window_veil(struct window* window) {
++  windows_freeze();
++  if (!window->veiled) {
++    // A window drawn through a window context takes in nothing while fully transparent: it
++    // waits at the faintest alpha instead (1/255, nothing to see for the frame it waits).
++    SLSTransactionSetWindowAlpha(g_transaction, window->id,
++                                 window->surface ? 0.f : 1.f / 255.f);
++    window->veiled = true;
++  }
++  if (!CGPointEqualToPoint(window->placed, window->origin)) {
++    SLSTransactionMoveWindowWithGroup(g_transaction, window->id, window->origin);
++    window->placed = window->origin;
++  }
++  if (window->shown_id) {
++    SLSTransactionOrderWindow(g_transaction, window->id, W_ABOVE, window->shown_id);
++  }
++  window->staged = true;
++  if (!window->counted) {
++    window->counted = true;
++    g_stage_windows++;
++  }
++  windows_stage();
++}
++
++// Before drawing into a window: in a stage, one on screen is drawn through a replacement.
++void window_prepare_draw(struct window* window) {
++  if (!g_stage_active || !window->id) return;
++  if (window_on_screen(window) && !window->veiled && !window->shown_id) {
++    window_replace(window);
++  }
++  if (window->veiled || window->shown_id
++      || (!window_on_screen(window) && !CGPointEqualToPoint(window->origin, g_nirvana))) {
++    window_veil(window);
++  }
++}
++
++// Moves a window, or in a stage marks it to move when the stage commits.
++void window_stage_move(struct window* window, CGPoint point) {
++  if (g_stage_active && window->id) {
++    window->origin = point;
++    window->staged = true;
++    window->needs_move = false;
++    return;
++  }
++  window_move(window, point);
++}
++
+ bool window_apply_frame(struct window* window, bool forced) {
+   windows_freeze();
++  if (stage_supported()) {
++    bool resize = window->needs_resize || forced;
++    bool shown = window_on_screen(window) && !window->veiled && !window->shown_id;
++    bool target = !CGPointEqualToPoint(window->origin, g_nirvana);
++    if (resize && shown) {
++      // On screen with a new size: never reshaped in place, but replaced.
++      windows_stage();
++      window_replace(window);
++      shown = false;
++    } else if (resize) {
++      // Off screen, or invisible: reshaped where it is.
++      window_reshape(window);
++    }
++    bool moves = window->needs_move || resize;
++    window->needs_move = false;
++    window->needs_resize = false;
++
++    if (!shown && target) {
++      // Comes onto the screen (or back with a new look): drawn where it goes, invisible.
++      if (moves || window->shown_id || !window_on_screen(window) || window->veiled) {
++        windows_stage();
++        window_veil(window);
++        return true;
++      }
++    }
++    if (!CGPointEqualToPoint(window->placed, window->origin)) {
++      if (g_stage_active) window->staged = true;
++      else window_move(window, window->origin);
++    }
++    return resize;
++  }
++
+   if (window->needs_resize || forced) {
+     CFTypeRef frame_region = window_create_region(window, window->frame);
+ 
+-    if (__builtin_available(macOS 26.0, *)) {
+-      SLSSetWindowShape(g_connection, window->id,
+-                                      window->origin.x,
+-                                      window->origin.y,
+-                                      frame_region);
+-    }
+-    else if (__builtin_available(macOS 13.0, *)) {
++    if (__builtin_available(macOS 13.0, *)) {
+       // Ventura and later
+       SLSSetWindowShape(g_connection, window->id,
+                                       g_nirvana.x,
+@@ -204,6 +538,86 @@ bool window_apply_frame(struct window* window, bool forced) {
+   return false;
+ }
+ 
++static void window_release_id(uint32_t id, CGContextRef context, struct surface* surface) {
++  if (!id) return;
++  SLSOrderWindow(g_connection, id, 0, 0);
++  if (surface) surface_destroy(surface);
++  else if (context) CGContextRelease(context);
++  SLSReleaseWindow(g_connection, id);
++}
++
++// A window going away in the stage waiting: it leaves the screen when the stage commits (with
++// what replaces it), and is released after. The struct is free for a new window at once.
++void window_retire(struct window* window) {
++  if (!window->id) return;
++  g_retired = realloc(g_retired, sizeof(struct retired) * (g_retired_count + 2));
++  if (window_on_screen(window)) {
++    g_retired[g_retired_count++] = (struct retired){ window->id, window->context,
++                                                     window->surface };
++  } else window_release_id(window->id, window->context, window->surface);
++  if (window->shown_id)
++    g_retired[g_retired_count++] = (struct retired){ window->shown_id, window->shown_context,
++                                                     window->shown_surface };
++  window_release_id(window->spare_id, window->spare_context, window->spare_surface);
++  window_clear(window);
++}
++
++// A window's part of the commit: in place, and the window it replaces gone (kept as a spare).
++static void window_commit(struct window* window) {
++  if (!window->id) return;
++  if (window->veiled) {
++    SLSTransactionSetWindowAlpha(g_transaction, window->id, 1.f);
++    window->veiled = false;
++  }
++  if (!CGPointEqualToPoint(window->placed, window->origin)) {
++    SLSTransactionMoveWindowWithGroup(g_transaction, window->id, window->origin);
++    window->placed = window->origin;
++  }
++  if (window->shown_id) {
++    SLSTransactionOrderWindow(g_transaction, window->shown_id, W_OUT, 0);
++    SLSTransactionMoveWindowWithGroup(g_transaction, window->shown_id, g_nirvana);
++    if (window->spare_id) {
++      g_retired = realloc(g_retired, sizeof(struct retired) * (g_retired_count + 1));
++      g_retired[g_retired_count++] = (struct retired){ window->spare_id, window->spare_context,
++                                                       window->spare_surface };
++    }
++    window->spare_id = window->shown_id;
++    window->spare_context = window->shown_context;
++    window->spare_surface = window->shown_surface;
++    window->spare_shape = window->shown_shape;
++    window->shown_id = 0;
++    window->shown_context = NULL;
++    window->shown_surface = NULL;
++  }
++  window->staged = false;
++  window->counted = false;
++}
++
++// Iterates every window SketchyBar has (bar_manager.c).
++extern void bar_manager_for_each_window(void (*fn)(struct window*));
++
++void windows_stage_commit() {
++  if (!g_stage_active) return;
++  uint64_t now = stage_now();
++  if (now < g_stage_commit_at) {
++    stage_schedule(g_stage_commit_at);
++    return;
++  }
++  windows_freeze();
++  bar_manager_for_each_window(window_commit);
++  for (int i = 0; i < g_retired_count; i++) {
++    SLSTransactionOrderWindow(g_transaction, g_retired[i].id, W_OUT, 0);
++  }
++  g_stage_active = false;
++  windows_unfreeze();
++  for (int i = 0; i < g_retired_count; i++) {
++    if (g_retired[i].surface) surface_destroy(g_retired[i].surface);
++    else if (g_retired[i].context) CGContextRelease(g_retired[i].context);
++    SLSReleaseWindow(g_connection, g_retired[i].id);
++  }
++  g_retired_count = 0;
++}
++
+ void window_send_to_space(struct window* window, uint64_t dsid) {
+   CFArrayRef window_list = cfarray_of_cfnumbers(&window->id,
+                                                 sizeof(uint32_t),
+@@ -219,17 +633,23 @@ void window_send_to_space(struct window* window, uint64_t dsid) {
+ 
+ void window_close(struct window* window) {
+   if (!window->id) return;
++  if (g_stage_active) {
++    window_retire(window);
++    return;
++  }
+   windows_unfreeze();
+ 
+-  SLSOrderWindow(g_connection, window->id, 0, 0);
+-  CGContextRelease(window->context);
+-  SLSReleaseWindow(g_connection, window->id);
++  window_release_id(window->id, window->context, window->surface);
++  window_release_id(window->shown_id, window->shown_context, window->shown_surface);
++  window_release_id(window->spare_id, window->spare_context, window->spare_surface);
+ 
+   window_clear(window);
+ }
+ 
+ void window_set_level(struct window* window, uint32_t level) {
+   windows_freeze();
++  window->level = level;
++  window->has_level = true;
+ 
+   if (__builtin_available(macOS 14.0, *)) {
+     // Sonoma and later
+@@ -263,6 +683,22 @@ void window_assign_mouse_tracking_area(struct window* window, CGRect rect) {
+ }
+ 
+ void window_set_blur_radius(struct window* window, uint32_t blur_radius) {
++  window->blur_radius = blur_radius;
++  if (blur_radius && window->layered) {
++    // A blurred window draws through a window context: drop the surface.
++    window->layered = false;
++    if (window->surface) {
++      surface_destroy(window->surface);
++      window->surface = NULL;
++      window->context = SLWindowContextCreate(g_connection, window->id, NULL);
++      CGContextSetInterpolationQuality(window->context, kCGInterpolationNone);
++      CGContextSetAllowsFontSmoothing(window->context, g_bar_manager.font_smoothing);
++    }
++    window_release_id(window->spare_id, window->spare_context, window->spare_surface);
++    window->spare_id = 0;
++    window->spare_context = NULL;
++    window->spare_surface = NULL;
++  }
+   SLSSetWindowBackgroundBlurRadius(g_connection, window->id, blur_radius);
+ }
+ 
+@@ -271,6 +707,11 @@ void context_set_font_smoothing(CGContextRef context, bool smoothing) {
+ }
+ 
+ void window_disable_shadow(struct window* window) {
++  window->no_shadow = true;
++  window_disable_shadow_id(window->id);
++}
++
++static void window_disable_shadow_id(uint32_t id) {
+   CFIndex shadow_density = 0;
+   CFNumberRef shadow_density_cf = CFNumberCreate(kCFAllocatorDefault,
+                                                  kCFNumberCFIndexType,
+@@ -285,7 +726,7 @@ void window_disable_shadow(struct window* window) {
+                                              &kCFTypeDictionaryKeyCallBacks,
+                                              &kCFTypeDictionaryValueCallBacks);
+ 
+-  SLSWindowSetShadowProperties(window->id, shadow_props_cf);
++  SLSWindowSetShadowProperties(id, shadow_props_cf);
+   CFRelease(shadow_density_cf);
+   CFRelease(shadow_props_cf);
+ }
+diff --git a/src/window.h b/src/window.h
+index 5e26fd2..7cbe6f7 100644
+--- a/src/window.h
++++ b/src/window.h
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "misc/helpers.h"
++#include "surface.h"
+ 
+ #define kCGSExposeFadeTagBit         (1ULL <<  1)
+ #define kCGSPreventsActivationTagBit (1ULL <<  16)
+@@ -22,6 +23,39 @@ struct window {
+   CGRect frame;
+   CGPoint origin;
+   CGContextRef context;
++  // Drawn through a layer surface (item windows; set before window_create), else through a
++  // window context (the bar and popup backgrounds, which blur what is behind them).
++  bool layered;
++  // A popup row's window: it keeps its shape when it narrows (see window_fits).
++  bool roomy;
++  struct surface* surface;
++
++  // Where the window server has the window now (origin is where it goes next), and the size of
++  // its shape there.
++  CGPoint placed;
++  CGSize shape;
++  // Drawn off screen in a stage: moves to origin when the stage commits.
++  bool staged;
++  // Counted among the windows drawn for the stage waiting (their number sets how long it waits).
++  bool counted;
++  // Where it goes but invisible (alpha 0) until the stage commits.
++  bool veiled;
++  // While a stage prepares the window's next look off screen (in id and context), the window
++  // still showing it as it was; 0 when there is none.
++  uint32_t shown_id;
++  CGContextRef shown_context;
++  struct surface* shown_surface;
++  CGSize shown_shape;
++  // A window kept off screen for the next stage, so a stage rarely makes a new one.
++  uint32_t spare_id;
++  CGContextRef spare_context;
++  struct surface* spare_surface;
++  CGSize spare_shape;
++  // What a window made to replace this one copies.
++  uint32_t level;
++  bool has_level;
++  uint32_t blur_radius;
++  bool no_shadow;
+ };
+ 
+ void window_init(struct window* window);
+@@ -47,3 +81,12 @@ void context_set_font_smoothing(CGContextRef context, bool smoothing);
+ 
+ void windows_freeze();
+ void windows_unfreeze();
++
++bool window_on_screen(struct window* window);
++bool window_has_id(struct window* window, uint32_t wid);
++bool windows_staging();
++void windows_stage();
++void windows_stage_commit();
++void window_stage_move(struct window* window, CGPoint point);
++void window_prepare_draw(struct window* window);
++void window_retire(struct window* window);

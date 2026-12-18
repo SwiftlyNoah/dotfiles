@@ -106,6 +106,7 @@ test("the popup says the same event in words", function()
   local W = load()
   W.fire("noah_pool", E.moved)
   W.fire("mouse.entered", nil, "pool")
+  W.advance(0.1)
   eq(W.items.pool.props.popup.drawing, true, "opens on hover")
   eq(rows(W), table.concat({
     "Lane: wren", "5h window: 62% used, resets 3:30 PM", "Sessions: 4 live, 1 waiting for me", "Alerts: None",
@@ -170,6 +171,7 @@ test("hovering runs nothing, a click opens Noah's Pool's panel, and claude-pool 
   W.fire("noah_pool", E.mine)
   local before = #W.commands
   W.fire("mouse.entered", nil, "pool")
+  W.advance(0.1)
   W.fire("mouse.exited", nil, "pool")
   W.advance(1)
   eq(#W.commands, before, "commands on hover")

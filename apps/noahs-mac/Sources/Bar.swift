@@ -16,10 +16,9 @@ enum Bar {
     return FileManager.default.isExecutableFile(atPath: path) ? path : nil
   }
 
-  /// The event's variables: STATE is plain, tinted, wind_down or airdrop; COLOR is "#rrggbb"
-  /// for tinted and empty otherwise.
-  static func moonVariables(_ moon: RoomIcon, airDrop: Bool) -> [String] {
-    if airDrop { return ["STATE=airdrop", "COLOR="] }
+  /// The event's variables: STATE is plain, tinted or wind_down; COLOR is "#rrggbb" for tinted
+  /// and empty otherwise.
+  static func moonVariables(_ moon: RoomIcon) -> [String] {
     switch moon {
     case .plain: return ["STATE=plain", "COLOR="]
     case .tinted(let hex): return ["STATE=tinted", "COLOR=\(hex)"]
@@ -27,8 +26,8 @@ enum Bar {
     }
   }
 
-  static func publish(_ moon: RoomIcon, airDrop: Bool) {
-    trigger("noah_moon", moonVariables(moon, airDrop: airDrop))
+  static func publish(_ moon: RoomIcon) {
+    trigger("noah_moon", moonVariables(moon))
   }
 
   /// Sends the bar an event, fire and forget. The bar not running is fine: it asks again when
