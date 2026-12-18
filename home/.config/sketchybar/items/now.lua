@@ -98,8 +98,8 @@ for i = 1, ROWS do
   rows[i] = sbar.add("item", "now.row." .. i, {
     position = "popup." .. now.name,
     drawing = false,
-    icon = { font = L.fonts.key, color = L.c("subtle"), width = 100, padding_left = 14 },
-    label = { font = L.fonts.row, color = L.c("text"), padding_right = 16, max_chars = 64 },
+    icon = { font = L.fonts.key, color = L.c("subtle"), width = 124, padding_left = L.row.inset },
+    label = { font = L.fonts.row, color = L.c("text"), padding_right = L.row.trail },
     background = { height = 26 },
   })
 end
@@ -159,10 +159,11 @@ end
 
 -- The popup's lines, each { time column, text, color }: one set per row, so an open popup
 -- doesn't flicker as it refreshes.
+-- A long line ends in an ellipsis, not cut off mid-word at the popup's edge.
 local function show_rows(lines)
   for i = 1, ROWS do
     local l = lines[i]
-    rows[i]:set(l and { drawing = true, icon = { string = l[1] }, label = { string = l[2], color = l[3] } }
+    rows[i]:set(l and { drawing = true, icon = { string = l[1] }, label = { string = U.cut(l[2], 64), color = l[3] } }
       or { drawing = false })
   end
 end
@@ -321,9 +322,20 @@ end
 
 now:subscribe({ "routine", "forced" }, render)
 now:subscribe({ "noah_today", "system_woke" }, refresh)
-U.hover(now, { now, when, exam, concern }, { on_open = render })
+local lit = L.interactive("now.pill", { now, when, exam, concern })
+U.hover(now, { now, when, exam, concern }, {
+  on_open = function()
+    lit.open(true)
+    render()
+  end,
+  on_close = function() lit.open(false) end,
+})
 
-P.watch(function() render() end)
+-- Private mode shows on the pill: the closed eye, and an iris edge.
+P.watch(function(on)
+  lit.private(on)
+  render()
+end)
 
 -- today.json changes at most every 10 minutes; Hammerspoon's watch makes this a backstop.
 sbar.add("item", "now.refresh", { drawing = false, update_freq = 300, updates = true })

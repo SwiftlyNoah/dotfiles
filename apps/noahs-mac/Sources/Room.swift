@@ -143,8 +143,8 @@ struct SceneResult: Decodable, Equatable, Sendable {
   var lights: [String: String]?
 }
 
-/// One of the room's named scenes (contract 2.4). The names are fixed; their colors come from
-/// `noah room export --public` when it answers (RoomScenes).
+/// One of the room's named scenes (contract 2.4). The menu lists the ones `noah room export
+/// --public` names, with their colors (RoomScenes); until it answers, the fixed list below.
 struct RoomScene: Equatable, Sendable {
   let key: String
   let name: String
@@ -175,8 +175,28 @@ enum Room {
     .init(key: "away", name: "Away", family: "system"),
   ]
 
-  static func sceneName(_ key: String) -> String {
-    scenes.first { $0.key == key }?.name ?? key
+  /// The families in the order the menu lists them. A family the export names that isn't here
+  /// (a newer room service's fun scenes, Party among them) goes after the moods, before sleep;
+  /// `system` (Away) is never listed, since Room off is its item.
+  static let familyOrder = ["everyday", "moods", "sleep"]
+
+  /// The scenes the menu lists, in families: the export's (its names, its order inside each
+  /// family), or the fixed list until the export has answered.
+  static func listed(_ exported: [RoomScene]?) -> [[RoomScene]] {
+    let source = exported.flatMap { $0.isEmpty ? nil : $0 } ?? scenes
+    let all = source.filter { $0.family != "system" }
+    var families: [String] = []
+    for s in all where !families.contains(s.family) { families.append(s.family) }
+    let others = families.filter { !familyOrder.contains($0) }
+    let order = ["everyday", "moods"] + others + ["sleep"]
+    return order.map { family in all.filter { $0.family == family } }.filter { !$0.isEmpty }
+  }
+
+  /// A scene's name: the fixed list's, else its key as words ("party" as "Party").
+  static func sceneName(_ key: String, among exported: [RoomScene]? = nil) -> String {
+    if let s = (exported ?? []).first(where: { $0.key == key }) ?? scenes.first(where: { $0.key == key }) { return s.name }
+    let words = key.replacingOccurrences(of: "-", with: " ")
+    return words.prefix(1).uppercased() + words.dropFirst()
   }
 
   /// The four Hue lights' labels (contract 2.1), for when RoomNow doesn't carry them.
@@ -217,6 +237,11 @@ enum Room {
     guard hhmm.count == 5, parts.count == 2, let h = Int(parts[0]), let m = Int(parts[1]), (0..<24).contains(h), (0..<60).contains(m)
     else { return nil }
     return h * 60 + m
+  }
+
+  /// 450 minutes after midnight as "07:30".
+  static func hhmm(_ minutes: Int) -> String {
+    String(format: "%02d:%02d", minutes / 60, minutes % 60)
   }
 
   /// "07:30" as "7:30 am", the one way the menu writes a time (noah-os's own lines write it so
@@ -325,6 +350,9 @@ enum RoomAction: Equatable, Sendable {
   case keyboardMode(String)
   /// The keyboard's brightness in percent, keeping its mode.
   case keyboardBrightness(Int)
+  /// Asks for a wake-up time of any minute (a small time picker), for the next morning only or
+  /// every morning (`tomorrow` is where the picker starts), then sets it as `wakeTime` does.
+  case pickWakeTime(tomorrow: Bool)
   case openPage
 
   /// The `noah room` arguments for it (before `--json --client menubar`), or nil when it isn't a
@@ -342,7 +370,7 @@ enum RoomAction: Equatable, Sendable {
     case .wakeTime(nil, _): ["wake", "at", "auto"]
     case .keyboardMode(let mode): ["keyboard", mode]
     case .keyboardBrightness(let percent): ["keyboard", "brightness", String(percent)]
-    case .openPage: nil
+    case .pickWakeTime, .openPage: nil
     }
   }
 }
@@ -376,10 +404,19 @@ struct RoomMenu: Equatable, Sendable {
   var header: String
   var entries: [RoomEntry]
 
-  static let hotkeys: [String: Hotkey] = ["focus": Hotkey(letter: "f"), "watch": Hotkey(letter: "w")]
+  /// The scenes with a global chord, which sit at the top of the menu. Party's is taken only
+  /// once the room service has the Party scene (`topScenes`).
+  static let hotkeys: [String: Hotkey] = ["focus": Hotkey(letter: "f"), "watch": Hotkey(letter: "w"), "party": Hotkey(letter: "p")]
 
-  /// The Room part of the menu. `pageAvailable` is whether the portal has a link to open.
-  static func build(_ state: RoomState, now: Date, zone: TimeZone = .current, pageAvailable: Bool) -> RoomMenu {
+  /// Focus and Watch always; Party when the export lists it (an older room service has none).
+  static func topScenes(_ exported: [RoomScene]?) -> [String] {
+    ["focus", "watch"] + ((exported ?? []).contains { $0.key == "party" } ? ["party"] : [])
+  }
+
+  /// The Room part of the menu. `pageAvailable` is whether the portal has a link to open;
+  /// `scenes` is the export's list of scenes (RoomScenes), nil until it has answered.
+  static func build(_ state: RoomState, now: Date, zone: TimeZone = .current, pageAvailable: Bool,
+                    scenes exported: [RoomScene]? = nil) -> RoomMenu {
     let room = state.now
     let live = room != nil
     var entries: [RoomEntry] = []
@@ -390,20 +427,18 @@ struct RoomMenu: Equatable, Sendable {
     }
 
     let current = room?.scene?.last
-    // Focus and Watch sit at the top with their hotkeys; every scene is in the submenu with its
-    // colors (only there, so the main menu's titles keep their left edge).
+    // Focus, Watch and Party sit at the top with their hotkeys; every scene is in the submenu
+    // with its colors (only there, so the main menu's titles keep their left edge), the fun ones
+    // in a family of their own after the moods.
     func scene(_ key: String, top: Bool) -> RoomEntry.Item {
-      .init(title: Room.sceneName(key), action: .scene(key), enabled: live, checked: current == key,
+      .init(title: Room.sceneName(key, among: exported), action: .scene(key), enabled: live, checked: current == key,
             hotkey: top ? hotkeys[key] : nil, dot: top ? nil : key)
     }
-    entries.append(.item(scene("focus", top: true)))
-    entries.append(.item(scene("watch", top: true)))
+    for key in topScenes(exported) { entries.append(.item(scene(key, top: true))) }
     var more: [RoomEntry] = []
-    for family in ["everyday", "moods", "sleep"] {
+    for family in Room.listed(exported) {
       if !more.isEmpty { more.append(.separator) }
-      for s in Room.scenes where s.family == family {
-        more.append(.item(scene(s.key, top: false)))
-      }
+      for s in family { more.append(.item(scene(s.key, top: false))) }
     }
     entries.append(.submenu("More scenes", more))
     // Room off is only the away scene, and the clock's automations carry on; Leaving is away mode
@@ -491,18 +526,50 @@ struct RoomMenu: Equatable, Sendable {
     return "Off until \(day)"
   }
 
-  /// The times a wake-up time list offers: every quarter hour for an hour either side of
-  /// `center` ("HH:MM", 8:00 when there is none) rounded to the nearest quarter hour, kept inside
-  /// the day. Nine rows fit the bar's popup on the screen; a time further off is two picks away.
+  /// The times a wake-up time list offers: every half hour for an hour either side of `center`
+  /// ("HH:MM", 8:00 when there is none) rounded to the nearest half hour, kept inside the day.
+  /// Five rows keep the bar's popup on a laptop's screen; any other minute is Pick a time's.
   static func wakeTimes(around center: String?) -> [String] {
-    let middle = ((center.flatMap(Room.minutes) ?? 8 * 60) + 7) / 15 * 15
-    let start = min(max(middle - 60, 0), 24 * 60 - 15 - 120)
-    return stride(from: start, through: start + 120, by: 15).map { String(format: "%02d:%02d", $0 / 60, $0 % 60) }
+    let middle = ((center.flatMap(Room.minutes) ?? 8 * 60) + 15) / 30 * 30
+    let start = min(max(middle - 60, 0), 24 * 60 - 30 - 120)
+    return stride(from: start, through: start + 120, by: 30).map(Room.hhmm)
+  }
+
+  /// The steps from the usual wake time that Tomorrow only offers, in minutes, with their words.
+  static let tomorrowSteps: [(minutes: Int, words: String)] = [
+    (-30, "Half an hour earlier"), (30, "Half an hour later"), (60, "An hour later"),
+  ]
+
+  /// The times offered for the next morning only: the usual time (every morning's, else the sleep
+  /// schedule's) half an hour earlier, or half an hour or an hour later, each with those words
+  /// under it, or 7, 8 and 9 am when there is no usual time. The one set is in the list.
+  static func tomorrowTimes(_ wake: RoomNow.WakeTime) -> [(at: String, words: String?)] {
+    var list: [(at: String, words: String?)]
+    if let usual = (wake.everyMorning ?? wake.sleepSchedule).flatMap(Room.minutes) {
+      list = tomorrowSteps.compactMap { step in
+        let m = usual + step.minutes
+        return (0..<24 * 60).contains(m) ? (Room.hhmm(m), step.words) : nil
+      }
+    } else {
+      list = ["07:00", "08:00", "09:00"].map { ($0, nil) }
+    }
+    if let once = wake.tomorrowOnly?.at, Room.minutes(once) != nil, !list.contains(where: { $0.at == once }) {
+      list.append((once, nil))
+      list.sort { $0.at < $1.at }
+    }
+    return list
+  }
+
+  /// Where a time picker starts: the time set for that choice, else the next wake time, else 8:00.
+  static func pickerStart(_ wake: RoomNow.WakeTime?, tomorrow: Bool) -> String {
+    let set = tomorrow ? wake?.tomorrowOnly?.at : wake?.everyMorning
+    return [set, wake?.at, wake?.sleepSchedule].compactMap { $0 }.first { Room.minutes($0) != nil } ?? "08:00"
   }
 
   /// "Wake-up time" with the next morning's time and its source under it, and inside: Use sleep
-  /// schedule, then Every morning and Tomorrow only, each a short list of times around the one
-  /// set (else the next wake time), that one checked.
+  /// schedule; then Tomorrow only, a few times near the usual one; then Every morning, a short
+  /// list of times around the one set (else the next wake time); and Pick a time, for any minute
+  /// either way. The times set are checked.
   static func wakeTimeMenu(_ wake: RoomNow.WakeTime, enabled: Bool) -> RoomEntry {
     func times(_ checked: String?, tomorrow: Bool) -> [RoomEntry] {
       var list = wakeTimes(around: checked ?? wake.at)
@@ -514,13 +581,19 @@ struct RoomMenu: Equatable, Sendable {
     }
     let once = wake.tomorrowOnly?.at
     let auto = wake.everyMorning == nil && once == nil
-    let inner: [RoomEntry] = [
+    var inner: [RoomEntry] = [
       .item(.init(title: "Use sleep schedule", subtitle: wake.sleepSchedule.flatMap(Room.clockWords), action: .wakeTime(nil, tomorrow: false),
                   enabled: enabled, checked: auto)),
       .separator,
-      .submenu("Every morning", times(wake.everyMorning, tomorrow: false)),
-      .submenu("Tomorrow only", times(once, tomorrow: true), subtitle: wake.morning.flatMap(Room.shortDay)),
+      .info(["Tomorrow only", wake.morning.flatMap(Room.shortDay)].compactMap { $0 }.joined(separator: " · ")),
     ]
+    for t in tomorrowTimes(wake) {
+      inner.append(.item(.init(title: Room.clockWords(t.at) ?? t.at, subtitle: t.words, action: .wakeTime(t.at, tomorrow: true),
+                               enabled: enabled, checked: t.at == once)))
+    }
+    inner.append(.separator)
+    inner.append(.submenu("Every morning", times(wake.everyMorning, tomorrow: false), subtitle: wake.everyMorning.flatMap(Room.clockWords)))
+    inner.append(.item(.init(title: "Pick a time", action: .pickWakeTime(tomorrow: true), enabled: enabled)))
     return .submenu("Wake-up time", inner, subtitle: wakeTimeWords(wake))
   }
 
@@ -660,34 +733,46 @@ enum Color {
 
 // MARK: Scene colors
 
-/// The scenes' colors from `noah room export --public` (contract 8): for each scene, the bars'
-/// colors (or the fan's when the bars are off), as the dot beside it in the menu shows them.
+/// The scenes from `noah room export --public` (contract 8): each scene's name and family, in
+/// the export's order, and its colors: the bars' (or the fan's when the bars are off), as the dot
+/// beside it in the menu shows them. A scene the app can't read (a newer shape) is left out, not
+/// the whole export.
 struct RoomScenes: Equatable, Sendable {
   var palette: [String: String] = [:] // color name to "#rrggbb"
   var dots: [String: [String]] = [:] // scene key to one or two "#rrggbb"
+  var scenes: [RoomScene] = []
 
   private struct Export: Decodable {
     var palette: [String: Swatch]
-    var scenes: [Scene]
+    var scenes: [Lenient<Scene>]
     struct Swatch: Decodable { var hex: String }
     struct Scene: Decodable {
       var key: String
-      var lights: [String: Light]
+      var name: String?
+      var family: String?
+      var lights: [String: Lenient<Light>]?
     }
     struct Light: Decodable {
-      var on: Bool
+      var on: Bool?
       var color: String?
       var kelvin: Int?
     }
+  }
+
+  /// A value that decodes to nil instead of failing what holds it.
+  private struct Lenient<T: Decodable>: Decodable {
+    var value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
   }
 
   static func decode(_ data: Data) -> RoomScenes? {
     guard let export = try? JSONDecoder().decode(Export.self, from: data) else { return nil }
     var result = RoomScenes()
     result.palette = export.palette.mapValues { $0.hex.lowercased() }
-    for scene in export.scenes {
+    for scene in export.scenes.compactMap(\.value) {
+      result.scenes.append(RoomScene(key: scene.key, name: scene.name ?? Room.sceneName(scene.key), family: scene.family ?? "other"))
       func hex(_ key: String) -> String? {
-        guard let light = scene.lights[key], light.on else { return nil }
+        guard let light = scene.lights?[key]?.value, light.on == true else { return nil }
         if let name = light.color { return result.palette[name] }
         return light.kelvin.map(Color.kelvin)
       }

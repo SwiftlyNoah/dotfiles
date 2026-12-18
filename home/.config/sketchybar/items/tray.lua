@@ -18,13 +18,15 @@ local G = {
 }
 
 local function pill(name, icon, color, click)
-  return sbar.add("item", "tray." .. name, L.pill_item({
+  local item = sbar.add("item", "tray." .. name, L.pill_item({
     position = "right",
     drawing = false,
     updates = true,
     icon = { string = icon, color = L.c(color) },
     click_script = click,
   }))
+  L.interactive(item, { item })
+  return item
 end
 
 -- Shows a pill with text, or with its icon alone and centered when the text is empty.

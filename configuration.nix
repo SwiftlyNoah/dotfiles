@@ -317,40 +317,6 @@ in
   };
 
   launchd.daemons = {
-    # AWDL (the Wi-Fi link behind AirDrop, AirPlay, Sidecar, Universal Control and
-    # Continuity Camera) pulls the Wi-Fi radio off the network every ~13 seconds while it is
-    # up, a 1.5 second lag burst that freezes video calls (measured in Stone Hall: pings to
-    # the first campus router went from 23 of 200 over 100 ms to 1). So it stays down, and
-    # `airdrop` (home/bin/airdrop) opens a window of minutes by writing an end time to the
-    # file below. The job is root because only root can bring the interface up or down; it
-    # reads that file as a number and nothing else.
-    awdl-guard = {
-      script = ''
-        allow="/Users/${user}/Library/Application Support/awdl-guard/allow-until"
-        last=down
-        while :; do
-          end=0
-          if [ -f "$allow" ]; then
-            v=$(/usr/bin/head -c 20 "$allow" | /usr/bin/tr -cd '0-9')
-            if [ -n "$v" ] && [ ''${#v} -le 12 ]; then end=$v; fi
-          fi
-          if [ "$end" -gt "$(/bin/date +%s)" ]; then want=up; else want=down; fi
-          if /sbin/ifconfig awdl0 | /usr/bin/grep -Eq 'flags=[0-9a-f]+<UP[,>]'; then is=up; else is=down; fi
-          if [ "$want" = down ] && [ "$is" = up ]; then
-            /sbin/ifconfig awdl0 down
-          elif [ "$want" = up ] && [ "$last" = down ] && [ "$is" = down ]; then
-            /sbin/ifconfig awdl0 up
-          fi
-          last=$want
-          /bin/sleep 1
-        done
-      '';
-      serviceConfig = {
-        RunAtLoad = true;
-        KeepAlive = true;
-      };
-    };
-
     # What other accounts on this Mac (a friend's, and the services' own users) may not reach,
     # enforced by pf, since every account shares 127.0.0.1 and the Mac's one tailnet:
     # - ${user}'s shared browsers: their DevTools ports (`browsers` in local/config.json) take
@@ -465,8 +431,9 @@ in
       };
 
     # The Studio's sensor log (apps/studio-sensors): macmon's power, load, memory pressure and
-    # temperatures every 10 seconds, plus who is using the Mac, in /Users/Shared/studio-sensors
-    # for every account and for `studio-stats` (home/bin) over ssh from other Macs. It runs as the
+    # temperatures every 10 seconds, plus who is using the Mac and the network, in
+    # /Users/Shared/studio-sensors for every account and for `studio-stats` (home/bin) over ssh
+    # from other Macs. It runs as the
     # account `studioSensors.user` names in local/config.json (a friend's, at his request), from
     # boot, logged in or not; a Mac whose local config names none gets no job.
     studio-sensors =
@@ -593,6 +560,13 @@ in
             /usr/sbin/sysctl -w net.inet.ip.forwarding=0 >/dev/null
             echo "$(/bin/date -u +%FT%TZ) pf or its hue-bridge anchor is gone: forwarding off, restarting" >> "$log"
             kill $$
+          fi
+          # Turning Internet Sharing off sets forwarding back to 0 behind this job's back, which
+          # cut the bridge off until its clock reset to 1980 (2026-12-15). pf and the blocks are
+          # checked just above, so forwarding can go back on safely.
+          if [ "$(/usr/sbin/sysctl -n net.inet.ip.forwarding)" != 1 ]; then
+            /usr/sbin/sysctl -w net.inet.ip.forwarding=1 >/dev/null
+            echo "$(/bin/date -u +%FT%TZ) forwarding was off (Internet Sharing resets it): on again" >> "$log"
           fi
           { /bin/date -u +%Y-%m-%dT%H:%M:%SZ
             states=$(/sbin/pfctl -s state 2>/dev/null | /usr/bin/grep -F '192.168.77.10:')
@@ -726,11 +700,13 @@ in
   ];
 
   # Dev servers (Expo, Firebase emulator, Proxyman, Android emulator) all bind
-  # listening sockets. Stealth mode keeps them from answering probes on untrusted
-  # networks. blockAllIncoming stays false so localhost development still works.
+  # listening sockets; the firewall asks before an unsigned one takes connections.
+  # blockAllIncoming stays false so localhost development still works. Stealth mode
+  # stays off: it drops the HomePod's AirPlay clock replies (PTP), so audio to it
+  # never syncs and stays silent.
   networking.applicationFirewall = {
     enable = true;
-    enableStealthMode = true;
+    enableStealthMode = false;
     blockAllIncoming = false;
     allowSigned = true;
     allowSignedApp = true;

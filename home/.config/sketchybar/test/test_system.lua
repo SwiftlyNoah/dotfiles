@@ -247,7 +247,7 @@ test("Studio: one jq for both files, a fan row without -1%, and no sample from a
   eq(#W.items["studio.cpu"].pushed, 2, "no samples from a hover or private mode")
 
   W = load()
-  eq(W.label("studio.fan.state"), "58%  ·  set to 60% until 2:45 PM  ·  2100, 2110 rpm", "manual fans")
+  eq(W.label("studio.fan.state"), "58% · set to 60% until 2:45 PM · 2100, 2110 rpm", "manual fans")
   assert(W.drawing("studio.fan.auto"), "no way back to automatic")
   eq(prop(W, "studio.fan.slider", "slider", "percentage"), 60, "slider")
 
@@ -265,16 +265,16 @@ test("Studio disk: a popup row always, even with no sensor read, and a gold pill
     end
   end
   local W = load({ rules = { { "^df ", read("df-70.txt") } } })
-  eq(disk_row(W), "307 GB free of 1.0 TB  ·  30%", "70% used row")
+  eq(disk_row(W), "307 GB free of 1.0 TB · 30%", "70% used row")
   assert(not W.drawing("studio.disk"), "a disk pill at 30% free")
 
   W = load({ env = { STUDIO_SENSORS_DIR = SYS .. "/unread" }, rules = { { "^df ", read("df-70.txt") } } })
   eq(W.label("studio.cpu"), "–", "CPU with no sensor read")
-  eq(disk_row(W), "307 GB free of 1.0 TB  ·  30%", "the disk row with no sensor read")
+  eq(disk_row(W), "307 GB free of 1.0 TB · 30%", "the disk row with no sensor read")
   assert(not W.drawing("studio.row.2"), "a sensor row with no sensor read")
 
   W = load({ rules = { { "^df ", read("df-95.txt") } } })
-  eq(disk_row(W), "51 GB free of 1.0 TB  ·  5%", "95% used row")
+  eq(disk_row(W), "51 GB free of 1.0 TB · 5%", "95% used row")
   assert(W.drawing("studio.disk"), "no disk pill at 5% free")
   eq(W.label("studio.disk"), "51 GB free", "disk pill")
   eq(prop(W, "studio.disk", "label", "color"), L.c("gold"), "disk pill color")
@@ -315,6 +315,7 @@ test("Controls: asks macOS only while open; a volume key moves the slider from I
   W.fire("volume_change", { INFO = "60" })
   eq(count(W, "osascript", from), 2, "volume read while open")
   W.fire("mouse.exited.global", nil, "controls")
+  W.advance(1)
   W.fire("volume_change", { INFO = "20" })
   W.fire("noah_controls")
   eq(count(W, "osascript", from), 2, "reads once shut")
@@ -391,6 +392,96 @@ test("Controls: Bluetooth goes off only on a second click, and back on in one", 
   eq(W.label("controls.bluetooth"), "Bluetooth · off", "off")
   W.fire("mouse.clicked", nil, "controls.bluetooth")
   eq(last(W, "blueutil %-%-power 1"), "blueutil --power 1; sketchybar --trigger noah_controls", "on in one click")
+end)
+
+test("Controls: Noah's Mac's outputs, AirPlay speakers among them, once it answers; SwitchAudioSource until then", function()
+  local dir = S.home .. "/Library/Application Support/Noah's Mac"
+  assert(os.execute('mkdir -p "' .. dir .. '"'))
+  os.remove(dir .. "/outputs.json")
+  S.forget()
+  -- No list from Noah's Mac yet: the bar starts with none.
+  local W = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG },
+                   rules = { { "SwitchAudioSource", read("outputs.txt") }, { "blueutil", "1\n" } } })
+  local f = assert(io.open(dir .. "/outputs.json", "w"))
+  f:write([[{"rows": [
+    {"kind": "item", "text": "Kestrel Desk Speakers", "link": "noahsmac://output?uid=FixtureDeskSpeakers"},
+    {"kind": "item", "text": "Loft", "subtitle": "AirPlay", "checked": true, "link": "noahsmac://output?airplay=Loft"},
+    {"kind": "item", "text": "Marlow's Kitchen", "subtitle": "AirPlay", "link": "noahsmac://output?airplay=Marlow%27s%20Kitchen"},
+    {"kind": "item", "text": "More outputs…", "subtitle": "AirPlay nearby", "link": "noahsmac://output?picker=1"}
+  ]}]])
+  f:close()
+  S.forget()
+  local from = #W.commands
+  W.fire("mouse.clicked", nil, "controls")
+  eq(count(W, "SwitchAudioSource", from), 1, "the wired list first")
+  assert(last(W, "noahsmac://outputs"), "Noah's Mac wasn't asked")
+  eq(W.label("controls.output.1"), "Output 1", "SwitchAudioSource's, private")
+  W.fire("noah_outputs")
+  eq(W.label("controls.output.2"), "Output 2 · AirPlay", "a speaker, private")
+  W.fire("noah_privacy", { ON = "0" })
+  eq(W.label("controls.output.1"), "Kestrel Desk Speakers", "wired")
+  eq(W.label("controls.output.2"), "Loft · AirPlay", "the AirPlay speaker playing")
+  eq(W.icon("controls.output.2"), "\u{F012C}", "checked")
+  eq(W.label("controls.output.4"), "More outputs… · AirPlay nearby", "the Sound settings")
+  assert(not W.drawing("controls.output.5"), "a row too many")
+  eq(prop(W, "controls.output.3", "click_script"), "", "no shell switch for Noah's Mac's rows")
+  -- A click opens the row's link and keeps the popup; the Sound settings close it.
+  W.fire("mouse.clicked", nil, "controls.output.3")
+  assert(last(W, "noahsmac://output%?airplay=Marlow%%27s%%20Kitchen"), "the speaker's link")
+  eq(prop(W, "controls", "popup", "drawing"), true, "open after picking a speaker")
+  W.fire("mouse.clicked", nil, "controls.output.4")
+  assert(last(W, "noahsmac://output%?picker=1"), "the picker's link")
+  eq(prop(W, "controls", "popup", "drawing"), false, "the Sound settings take over")
+  -- Opened again while Noah's Mac answers: no SwitchAudioSource.
+  W.advance(30)
+  local before = count(W, "SwitchAudioSource", from)
+  W.fire("mouse.clicked", nil, "controls")
+  eq(count(W, "SwitchAudioSource", from), before, "SwitchAudioSource with Noah's Mac answering")
+  eq(W.label("controls.output.2"), "Loft · AirPlay", "its list straight away")
+  W.fire("noah_outputs")
+  W.advance(3)
+  eq(count(W, "SwitchAudioSource", from), before, "SwitchAudioSource after Noah's Mac answered")
+  W.fire("mouse.clicked", nil, "controls")
+  -- Later, its last list shows at once while it's asked again (no rows jumping as it opens), and
+  -- SwitchAudioSource's takes over only when it doesn't answer.
+  W.advance(200)
+  W.fire("mouse.clicked", nil, "controls")
+  eq(count(W, "SwitchAudioSource", from), before, "SwitchAudioSource before Noah's Mac had its chance")
+  eq(W.label("controls.output.2"), "Loft · AirPlay", "the last list while it's asked")
+  W.advance(3)
+  eq(count(W, "SwitchAudioSource", from), before + 1, "SwitchAudioSource once Noah's Mac is quiet")
+  eq(W.label("controls.output.1"), "Kestrel Desk Speakers", "its list")
+  -- A bar started with Noah's Mac's last list on disk opens on it, with no wired list first.
+  W = load({ env = { BAR_TEST = "1", BAR_TEST_LOG = LOG },
+             rules = { { "SwitchAudioSource", read("outputs.txt") }, { "blueutil", "1\n" } } })
+  from = #W.commands
+  W.fire("mouse.clicked", nil, "controls")
+  eq(count(W, "SwitchAudioSource", from), 0, "SwitchAudioSource with a list on disk")
+  eq(W.label("controls.output.4"), "More outputs… · AirPlay nearby", "the list on disk")
+  os.remove(dir .. "/outputs.json")
+  S.forget()
+end)
+
+test("volume: keeps its slot and fades in, holds 2 s after the last change, fades out", function()
+  local W = load()
+  local L = require("lilac")
+  local function v() return W.items.volume.props end
+  local slot = v().width
+  assert(slot > 0, "no slot kept")
+  eq(v().label.color, L.c("text", 0), "its text clear while shut")
+  W.fire("volume_change", { INFO = "40" })
+  eq(W.label("volume"), "40%", "level")
+  eq(v().label.color, L.c("text"), "text faded in")
+  eq(W.animations[#W.animations].curve, L.motion.change.curve, "opens in the change motion")
+  W.advance(1.5)
+  W.fire("volume_change", { INFO = "100" })
+  eq(v().width, slot, "a new level, even 100%, keeps the width")
+  W.advance(1.5)
+  eq(v().label.color, L.c("text"), "a new level holds it another 2 s")
+  W.advance(1)
+  eq(v().label.color, L.c("text", 0), "faded 2 s after the last change")
+  eq(v().width, slot, "and its slot kept")
+  eq(v().background.border_color, L.c("high", 0), "its edge gone too")
 end)
 
 S.done()
