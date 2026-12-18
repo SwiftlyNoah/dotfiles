@@ -92,6 +92,7 @@ function S.load(opts)
     return t
   end
   local timers = {
+    secondsSinceEpoch = function() return W.now end,
     doEvery = function(seconds, fn) return timer({ every = seconds, fn = fn }):start() end,
     new = function(seconds, fn) return timer({ every = seconds, fn = fn }) end,
     doAfter = function(seconds, fn) return timer({ delay = seconds, fn = fn }):start() end,
@@ -354,7 +355,11 @@ function S.load(opts)
         W.mtimes[path] = W.mtimes[path] or W.now
         return { mode = "file", modification = W.mtimes[path] }
       end,
-      pathToAbsolute = function(path) return path end,
+      -- ~/.hammerspoon/init.lua is a link to the repo's, so the files beside it are the repo's.
+      pathToAbsolute = function(path)
+        if path == home .. "/.hammerspoon/init.lua" then return S.init end
+        return path
+      end,
     },
     json = {
       read = function(path)
@@ -390,11 +395,24 @@ function S.load(opts)
     canvas = setmetatable({ new = function() return chain({}) end, windowLevels = { floating = 3, status = 25 } }, {}),
     image = { imageFromPath = function() return {} end },
     geometry = { rect = function(x, y, w, h) return { x = x, y = y, w = w, h = h } end },
-    keycodes = { map = { f19 = 80, f20 = 90 } },
+    keycodes = { map = { f19 = 80, f20 = 90, capslock = 57, ["["] = 33, ["]"] = 30 } },
     eventtap = {
       new = function() return chain({ isEnabled = function() return true end }) end,
-      event = { types = { keyDown = 10 }, properties = { keyboardEventAutorepeat = 8 } },
+      event = {
+        types = { keyDown = 10, flagsChanged = 12, otherMouseDown = 25, otherMouseUp = 26 },
+        properties = { keyboardEventAutorepeat = 8, mouseEventButtonNumber = 3 },
+        rawFlagMasks = { alphaShift = 0x10000 },
+      },
+      isSecureInputEnabled = function() return false end,
     },
+    hid = { capslock = { get = function() return false end, set = function() end } },
+    distributednotifications = { new = function() return chain({}) end },
+    spaces = {
+      activeSpaceOnScreen = function() return nil end,
+      spaceType = function() return "user" end,
+      watcher = { new = function() return chain({}) end },
+    },
+    axuielement = { applicationElement = function() return nil end },
     pathwatcher = { new = function(path, fn)
       W.paths[path] = fn
       return chain({})
@@ -472,6 +490,8 @@ function S.load(opts)
     os = fakeOs,
     require = function(name) assert(name:match("^hs%."), "init.lua required " .. name) return {} end,
   }, { __index = _G })
+  -- The files init.lua loads beside it see the same globals, hs among them, as in Hammerspoon.
+  env.dofile = function(path) return assert(loadfile(path, "t", env))() end
   W.G = env
   local f = assert(io.open(S.init))
   local source = f:read("a")
