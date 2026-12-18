@@ -68,6 +68,17 @@ let
       ) "workspaceAuthors.personVariable must be a variable name";
       variable;
   menuBarApp = (localConfig.menuBarApp or true) != false;
+  # herdr's server runs in the login session (home/bin/herdr-server), and SSH never starts one.
+  # Only the account that manages the Mac's system (its primary user, the flake's `user` in the
+  # darwin switch) does so by default: another account here (the shared arcus one, a friend's,
+  # which apply homeConfigurations) may be reached only over SSH, with nobody logging in at its
+  # screen, and there herdr starts its server on demand, from SSH too, as it does on its own.
+  # `"herdrLoginSession"` true or false in the local config decides it for any account.
+  herdrLoginSession =
+    let
+      setting = localConfig.herdrLoginSession or null;
+    in
+    if setting == null then systemOwner else setting != false;
   # Noah's Pool's own menu bar item; false hides it (the app keeps running, and the Lilac Moon
   # bar's pool pill opens it). Per account, since other pool members keep theirs.
   poolStatusItem = (localConfig.poolStatusItem or true) != false;
@@ -312,6 +323,23 @@ in
       rm -rf "$tmp"
     fi
   '';
+
+  # home-manager reloads a launch agent whose plist changed (launchctl bootout, then bootstrap),
+  # and the bootout would stop the herdr-server job's server and every pane, the rebuild's own
+  # terminal too. So while that job runs, its new plist goes in place first, home-manager finds
+  # it unchanged and leaves the job alone, and launchd loads the new plist at the next login.
+  home.activation.herdrServerKept = lib.mkIf herdrLoginSession (
+    lib.hm.dag.entryBetween [ "setupLaunchAgents" ] [ "writeBoundary" ] ''
+      label=org.nix-community.home.herdr-server
+      new="$newGenPath/LaunchAgents/$label.plist"
+      installed="$HOME/Library/LaunchAgents/$label.plist"
+      if [ -f "$new" ] && [ -f "$installed" ] && ! cmp -s "$new" "$installed" &&
+        /bin/launchctl print "gui/$UID/$label" 2>/dev/null | grep -Eq '^[[:space:]]pid = [0-9]+$'; then
+        run install -Dm444 -T "$new" "$installed"
+        noteEcho "herdr-server changed. It applies at the next login, since reloading it now would stop the herdr server."
+      fi
+    ''
+  );
 
   # VS Code's theme (home/vscode/settings.json picks it). Its own updater keeps it current.
   home.activation.vscodeTheme = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
@@ -638,6 +666,26 @@ in
         };
       };
     }
+    # herdr's server, from login on, in the login session (Aqua), so its panes can use the login
+    # keychain, gh and Touch ID: a server herdr starts itself takes the session of whatever
+    # started it, and from SSH that leaves every pane without them. home/bin/herdr-server runs
+    # `herdr server` and waits for it, so a crash starts it again and `herdr server stop` stays
+    # stopped; with a server already running it starts none. A change to this job applies at the
+    # next login (home.activation.herdrServerKept); turning it off stops its server.
+    // lib.optionalAttrs herdrLoginSession {
+      herdr-server = {
+        enable = true;
+        config = {
+          ProgramArguments = [ "${config.home.homeDirectory}/.dotfiles/home/bin/herdr-server" ];
+          RunAtLoad = true;
+          KeepAlive.SuccessfulExit = false;
+          LimitLoadToSessionType = "Aqua";
+          ProcessType = "Interactive";
+          StandardOutPath = "${config.home.homeDirectory}/Library/Logs/herdr-server.log";
+          StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/herdr-server.log";
+        };
+      };
+    }
     # The menu bar and helper apps, opened hidden in the background at every login, so a new Mac
     # starts them without anyone adding Login Items by hand, and no settings or About window
     # appears. `open` leaves one already
@@ -881,6 +929,15 @@ in
         f=${config.home.homeDirectory}/.dotfiles/home/lib/workspace-author.zsh
         [[ -r $f ]] && source $f
         unset f
+      ''
+      + lib.optionalString herdrLoginSession ''
+        # An SSH client attaching to herdr here (the MacBook's or the phone's herdr, or
+        # `ssh -t <mac> herdr`) would start its server in the SSH session when none is running.
+        # herdr-server ensure starts the login agent's instead, or refuses and says why.
+        if [[ -n ''${SSH_CONNECTION-} && -z ''${HERDR_ENV-} &&
+          ''${ZSH_EXECUTION_STRING-} == (*" remote-client-bridge"*|herdr) && ''${ZSH_EXECUTION_STRING-} != *--session* ]]; then
+          ${config.home.homeDirectory}/.dotfiles/home/bin/herdr-server ensure || exit 1
+        fi
       '';
       initContent = ''
         bindkey '^f' autosuggest-accept
@@ -910,6 +967,31 @@ in
           fi
           if (( $+commands[claude-pool] )); then claude-pool "''${extra[@]}" "$@"; else claude "''${extra[@]}" "$@"; fi
         }
+      ''
+      + lib.optionalString herdrLoginSession ''
+
+        # Plain `herdr` with no server running starts the login agent's (herdr-server ensure),
+        # so the server runs in the login session even when this shell came in over SSH.
+        # Named sessions and subcommands go straight to herdr.
+        herdr() {
+          if (( ! $# )) && [[ -z ''${HERDR_ENV-} ]]; then
+            herdr-server ensure || return
+          fi
+          command herdr "$@"
+        }
+
+        # A herdr pane has its server's session for good, so this is read once per shell: outside
+        # the login session the keychain, gh and Touch ID fail, and the prompt says so. The login
+        # agent's panes are in Aqua, which takes one quick launchctl to see; any other is looked
+        # at closer (home/lib/herdr-session.zsh).
+        if [[ -n ''${HERDR_ENV-} && $(/bin/launchctl managername 2>/dev/null) != Aqua &&
+          -r ${config.home.homeDirectory}/.dotfiles/home/lib/herdr-session.zsh ]]; then
+          source ${config.home.homeDirectory}/.dotfiles/home/lib/herdr-session.zsh
+          if ! herdr_in_login_session $$; then
+            export HERDR_OUTSIDE_LOGIN="herdr outside the login session"
+            print -u2 -r -- "This pane's herdr server runs outside the login session, so the login keychain, gh and Touch ID fail here. Fix: herdr server stop (it ends every pane; herdr brings the layout back), then herdr in a new WezTerm window."
+          fi
+        fi
       '';
       shellAliases = {
         ".." = "cd ..";
@@ -927,7 +1009,12 @@ in
       enable = true;
       settings = {
         add_newline = false;
-        format = "$directory$git_branch$git_status$cmd_duration$line_break$character";
+        # The warning a herdr pane outside the login session sets (programs.zsh above).
+        format = "\${env_var.HERDR_OUTSIDE_LOGIN}$directory$git_branch$git_status$cmd_duration$line_break$character";
+        env_var.HERDR_OUTSIDE_LOGIN = {
+          format = "[$env_value]($style) ";
+          style = "bold red";
+        };
         character = {
           success_symbol = "[❯](purple)";
           error_symbol = "[❯](red)";
