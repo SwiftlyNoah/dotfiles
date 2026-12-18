@@ -54,6 +54,7 @@ case $(<'$W'/tailscale.mode) in
   junk) print "this is not json" ;;
   fail) exit 1 ;;
   slow) zmodload zsh/zselect; zselect -t 500; print -r -- "$(<'$W'/tailscale.json)" ;;
+  hang) zmodload zsh/zselect; { zselect -t 1500 } & zselect -t 1500 ;;
   *) print -r -- "$(<'$W'/tailscale.json)" ;;
 esac'
 cat_fake fake-keyscan '
@@ -71,15 +72,35 @@ print -r -- "? ($2) at $(<'$W'/router) on en1 ifscope [ethernet]"'
 cat_fake fake-sysctl '
 print -r -- "{ sec = $(<'$W'/waketime), usec = 431000 } Wed Dec 16 03:00:00 2026"
 print -r -- "{ sec = 1000, usec = 0 } Thu Jan  1 00:16:40 1970"'
+# claude-pool remote notify as the local notices of claude-pool refuse it (exit 2): a source,
+# key or thread out of their patterns, a missing or empty title, a title over 100 or a body over
+# 400 characters (cut there otherwise). Every refusal is also kept in $tmp/refused.log, which the
+# last check wants empty, so a key the real one would refuse fails the test.
 cat_fake fake-notify '
+refuse() { print -r -- "$*" >>'$tmp'/refused.log; print -u2 -r -- "claude-pool: $*"; exit 2; }
+key_re="^[a-z][a-z0-9:._-]{0,79}\$" word_re="^[a-z][a-z0-9-]{0,31}\$"
 case "$1 $2 $3" in
-  "remote devices --json") print -r -- "$(<'$W'/devices.json)" ;;
-  "remote local-notices status") print -r -- "$(<'$W'/local.json)" ;;
-  "remote notify --status") print -r -- "$(<'$W'/notify-status)" ;;
+  "remote devices --json") (( $# == 3 )) || exit 64; print -r -- "$(<'$W'/devices.json)" ;;
+  "remote local-notices status") [[ $* == "remote local-notices status --json" ]] || exit 64
+    print -r -- "$(<'$W'/local.json)" ;;
+  "remote notify --status") (( $# == 4 )) || exit 64
+    [[ $4 =~ $key_re ]] || refuse "--status of a key out of its pattern: $4"
+    print -r -- "$(<'$W'/notify-status)" ;;
   "remote notify --source")
+    typeset -A given
+    shift 2
+    while (( $# )); do
+      [[ $1 == --(source|key|thread|title|body) && $# -ge 2 && -z ${given[$1]+x} ]] || refuse "usage: $1"
+      given[$1]=$2; shift 2
+    done
+    [[ ${given[--source]} =~ $word_re ]] || refuse "source: ${given[--source]}"
+    [[ ${given[--key]-} =~ $key_re ]] || refuse "key: ${given[--key]-}"
+    [[ ${given[--thread]-notices} =~ $word_re ]] || refuse "thread: ${given[--thread]-}"
+    [[ -n ${given[--title]-} && ${#given[--title]} -le 100 && -n ${given[--body]+x} && ${#given[--body]} -le 400 ]] ||
+      refuse "title or body: ${given[--title]-}"
     code=$(<'$W'/notify-exit)
     (( code )) && { print -u2 "claude-pool: local notices are off on this Mac"; exit $code; }
-    print -r -- "${@[6]}|${@[10]}|${@[12]}" >>'$W'/pushes
+    print -r -- "${given[--key]}|${given[--title]}|${given[--body]}" >>'$W'/pushes
     print queued ;;
   *) exit 64 ;;
 esac'
@@ -87,28 +108,37 @@ esac'
 # ---- the world
 
 tailnet() { # Studio online (true or false), last seen (epoch, 0 for the zero time), then
-  # name=value: self (online), backend, id, ip, expiry (epoch), extra (more peers as JSON)
-  local online=$1 seen=$2 self=true backend=Running id=$STUDIO_ID ip=$TS_IP expiry=0 extra='{}' kv
+  # name=value: self (online), backend, id, ip, expiry (epoch), user (the Studio node's owner;
+  # this Mac's is 5001), sharee (true: shared in from another tailnet)
+  local online=$1 seen=$2 self=true backend=Running id=$STUDIO_ID ip=$TS_IP expiry=0 user=5001 sharee=false kv
   shift 2
   for kv; local $kv
   local seen_iso=0001-01-01T00:00:00Z expiry_iso=
   (( seen )) && { iso $seen; seen_iso=$REPLY; }
   (( expiry )) && { iso $expiry; expiry_iso=$REPLY; }
   jq -n --arg backend $backend --argjson self $self --arg id $id --arg ip $ip --argjson online $online \
-    --arg seen "$seen_iso" --arg expiry "$expiry_iso" --argjson extra $extra '
-    {BackendState: $backend, Self: {HostName: "laptop-test", Online: $self},
-     Peer: ({"nodekey:aa01": ({ID: $id, HostName: "studio-test", DNSName: "studio-test.example.ts.net.",
+    --arg seen "$seen_iso" --arg expiry "$expiry_iso" --argjson user $user --argjson sharee $sharee '
+    {BackendState: $backend, Self: {HostName: "laptop-test", Online: $self, UserID: 5001},
+     Peer: {"nodekey:aa01": ({ID: $id, HostName: "studio-test", DNSName: "studio-test.example.ts.net.",
        OS: "macOS", Online: $online, LastSeen: $seen, TailscaleIPs: [$ip, "fd7a:115c:a1e0::7"],
-       CurAddr: "192.168.77.7:41641"} + (if $expiry == "" then {} else {KeyExpiry: $expiry} end))} + $extra)}' \
+       CurAddr: "192.168.77.7:41641", UserID: $user}
+       + (if $sharee then {ShareeNode: true} else {} end)
+       + (if $expiry == "" then {} else {KeyExpiry: $expiry} end))}}' \
     >$W/tailscale.json
 }
-scan() { # address, what answers: normal, prelogin, banner (normal keys, the other banner), other or none
+scan() { # address, what answers: normal, prelogin, banner (normal keys, the other banner), other,
+  # none, subset (one normal key, the other banner), subset-same (one normal key, its banner) or
+  # overlap (one normal key and the before-unlock one, the other banner)
   local banner="SSH-2.0-OpenSSH_9.9" keys=("ssh-ed25519 $NORMAL_ED" "ecdsa-sha2-nistp256 $NORMAL_EC")
+  local pre_banner="SSH-2.0-OpenSSH_9.8 prelogin"
   case $2 in
     none) rm -f $W/scan/$1; return ;;
-    prelogin) banner="SSH-2.0-OpenSSH_9.8 prelogin" keys=("ssh-ed25519 $PRE_ED") ;;
-    banner) banner="SSH-2.0-OpenSSH_9.8 prelogin" ;;
+    prelogin) banner=$pre_banner keys=("ssh-ed25519 $PRE_ED") ;;
+    banner) banner=$pre_banner ;;
     other) keys=("ssh-ed25519 $STRANGER") ;;
+    subset) banner=$pre_banner keys=("ssh-ed25519 $NORMAL_ED") ;;
+    subset-same) keys=("ssh-ed25519 $NORMAL_ED") ;;
+    overlap) banner=$pre_banner keys=("ssh-ed25519 $NORMAL_ED" "ssh-rsa $PRE_ED") ;;
   esac
   local k out=
   for k in $keys; out+="# $1:22 $banner"$'\n'"$1 $k"$'\n'
@@ -192,9 +222,17 @@ prelogin banner
 check "the same keys and another banner: distinct banner" '[[ $(state enrolled.distinct) == banner ]]'
 prelogin normal
 check "the same keys and banner: distinct none" '[[ $(state enrolled.distinct) == none ]]'
+prelogin subset
+check "only some of the normal keys and another banner: distinct banner, not keys" \
+  '[[ $(state enrolled.distinct) == banner && $out == *"same host keys but another banner"* ]]'
+prelogin subset-same
+check "only some of the normal keys and the same banner: distinct none" \
+  '[[ $(state enrolled.distinct) == none && $out == *"looks the same as after it"* ]]'
+prelogin overlap
+check "a normal key and one only before unlock: distinct keys" '[[ $(state enrolled.distinct) == keys ]]'
 tailnet false $now; scan $LAN none; sw enroll --prelogin
 check "no answer before unlock: refused, the record unchanged" \
-  '(( st == 2 )) && [[ $err == *"may not join Wi-Fi"* && $(state enrolled.distinct) == none ]]'
+  '(( st == 2 )) && [[ $err == *"may not join Wi-Fi"* && $(state enrolled.distinct) == keys ]]'
 
 # ---- never enrolled
 
@@ -244,6 +282,21 @@ for enrolled in none unset; do
   at_check $(( t1 + 1800 ))
   check "distinct $enrolled: the neutral push at 30" \
     '[[ $(pushed) == "studio-watch:neutral:$t1|Studio is off Tailscale|Your Mac Studio still answers at home but has been off Tailscale since 3:16 am. It may be waiting at the FileVault screen, or Tailscale stopped on it." ]]'
+done
+
+# ---- keys both servers show
+# Each row: what the Studio showed before the unlock when enrolled, what its home address shows
+# in an outage, and the one push by 30 minutes. Keys both servers show never name either, so a
+# screen that shows only some of the normal keys never reads as the normal server.
+
+for enrolled seen kind in subset subset filevault subset-same subset-same neutral \
+  overlap overlap filevault overlap subset neutral overlap normal tailscale; do
+  fresh; prelogin $enrolled
+  t1=$(( T0 + 1000 ))
+  outage $t1 $seen
+  for m in 5 10 15 20 25 30; at_check $(( t1 + m * 60 ))
+  check "before unlock $enrolled, then $seen: the $kind push, and only that" \
+    '[[ $(pushed) == "studio-watch:$kind:$t1|"* && $(pushes; print $REPLY) == 1 ]]'
 done
 
 # ---- the FileVault screen seen once, then the normal server
@@ -336,6 +389,14 @@ for mode in junk fail slow; do
   pushes; check "tailscale $mode: a tailscale-cli problem, no push" \
     '(( REPLY == 0 )) && health ".ok == false and (.summary | startswith(\"tailscale-cli: \"))"'
 done
+# A tool that hangs and leaves a child holding its output: given up on at its limit all the
+# same, not when the child lets go (15 s here).
+fresh; print hang >$W/tailscale.mode
+integer began=$SECONDS
+at_check $(( T0 + 300 ))
+integer took=$(( SECONDS - began ))
+check "tailscale hangs with a child holding its output: given up after its limit (took ${took}s)" \
+  '(( took < 8 )) && health ".summary | test(\"tailscale-cli: .*timed out\")"'
 fresh; tailscale_path=; at_check $(( T0 + 300 ))
 check "no tailscale setting: a tailscale-cli problem" 'health ".ok == false and (.summary | test(\"tailscale-cli: .*not set\"))"'
 
@@ -351,6 +412,15 @@ tailnet true $T0 id=nImpostor01CNTRL ip=100.64.0.9; scan 100.64.0.9 other
 at_check $(( T0 + 300 ))
 check "a new node with the Studio's name but another key: not trusted, peer-missing" \
   '[[ $(state enrolled.id) == $STUDIO_ID ]] && health ".ok == false and (.summary | startswith(\"peer-missing\"))"'
+# Public host keys are anyone's to replay, so a node that shows them proves nothing: the node
+# must be signed in as this Mac's own Tailscale user, and not shared in from another tailnet.
+for who in user=7002 sharee=true; do
+  fresh
+  tailnet true $T0 id=nImpostor02CNTRL ip=100.64.0.9 $who; scan 100.64.0.9 normal
+  at_check $(( T0 + 300 ))
+  check "a node with the Studio's name and its replayed keys, but $who: not trusted, peer-missing" \
+    '[[ $(state enrolled.id) == $STUDIO_ID ]] && health ".ok == false and (.summary | test(\"^peer-missing: .*signed in as your Tailscale user\"))"'
+done
 fresh
 tailnet true $T0 id=nStudio0002CNTRL ip=100.64.0.9; scan 100.64.0.9 normal; network away
 : >$W/calls.log
@@ -360,11 +430,11 @@ check "away, the node gone: peer-missing, and no probe" \
   '(( REPLY == 0 )) && [[ $(state enrolled.id) == $STUDIO_ID ]] && health ".ok == false"'
 at_check $(( T0 + 86400 + 300 ))
 pushes; check "peer-missing a day later: one Studio watch needs a look push" \
-  '(( REPLY == 1 )) && [[ $(pushed) == "studio-watch:blind:peer-missing:2026-W51|Studio watch needs a look|The MacBook can'"'"'t watch your Mac Studio right now (the Studio is gone from Tailscale'"'"'s list of machines). Run studio-watch status on the MacBook." ]]'
+  '(( REPLY == 1 )) && [[ $(pushed) == "studio-watch:blind:peer-missing:2026-w51|Studio watch needs a look|The MacBook can'"'"'t watch your Mac Studio right now (the Studio is gone from Tailscale'"'"'s list of machines). Run studio-watch status on the MacBook." ]]'
 at_check $(( T0 + 86400 + 3600 )); at_check $(( T0 + 2 * 86400 ))
 pushes; check "and no second one that week" '(( REPLY == 1 ))'
 at_check $(( T0 + 5 * 86400 ))
-pushes; check "the next week, one more" '(( REPLY == 2 )) && [[ $(pushed) == *blind:peer-missing:2026-W52* ]]'
+pushes; check "the next week, one more" '(( REPLY == 2 )) && [[ $(pushed) == *blind:peer-missing:2026-w52* ]]'
 
 # ---- the push path
 
@@ -375,6 +445,12 @@ for t in 3600 3900 90000 90300; at_check $(( T0 + t ))
 problems
 check "notify failing and no reachable phone: both problems" '[[ $REPLY == "no-phone notify-failing" ]]'
 pushes; check "they never push about themselves" '(( REPLY == 0 )) && [[ $(<$W/calls.log) != *blind* ]]'
+$B/fake-notify remote notify --source studio-watch --key studio-watch:blind:x:2026-W51 --thread mac \
+  --title Title --body Body 2>/dev/null
+st=$?
+check "the fake claude-pool refuses a key the real one would" \
+  '(( st == 2 )) && [[ $(<$tmp/refused.log) == "key: studio-watch:blind:x:2026-W51" ]]'
+: >$tmp/refused.log
 print 0 >$W/notify-exit
 at_check $(( T0 + 90600 ))
 pushes; check "once notify works: the push it owed, once" \
@@ -387,6 +463,12 @@ check "no phone paired with push: no-phone" 'health ".summary | test(\"no-phone:
 print '{"on": false, "sources": []}' >$W/local.json
 at_check $(( T0 + 74 * 3600 ))
 check "local notices off: notify-failing" 'health ".summary | test(\"notify-failing: claude-pool.s local notices are off\")"'
+print '{"on": true, "ready": false, "sources": ["studio-watch"]}' >$W/local.json
+at_check $(( T0 + 98 * 3600 ))
+check "local notices on but not ready: notify-failing" 'health ".summary | test(\"notify-failing: .*not ready\")"'
+print '{"on": true, "ready": true, "sources": ["studio-watch"]}' >$W/local.json
+at_check $(( T0 + 122 * 3600 ))
+problems; check "on and ready: notify-failing cleared" '[[ $REPLY != *notify-failing* ]]'
 
 for bad in releases missing unexecutable; do
   fresh
@@ -424,6 +506,26 @@ fresh; sw drill on
 at 2027-01-03T19:05; now=$REPLY
 tailnet true $now; at_check $now; at_check $(( now + 600 ))
 check "drill: sent within 2 hours passes" '[[ $(state drill.result) == passed ]]'
+# Missed on the first Sunday (away): caught up later that month, but never where claude-pool
+# would hold it for the night (23:00 to 08:00), which would fail it at 2 hours.
+fresh; sw drill on
+at 2027-01-03T19:05; now=$REPLY; tailnet true $now; network away; at_check $now
+network home
+at 2027-01-04T23:30; now=$REPLY; tailnet true $now; at_check $now
+at 2027-01-05T07:55; now=$REPLY; at_check $now
+pushes; check "drill: a catch-up at 23:30 or 07:55 waits" \
+  '(( REPLY == 0 )) && [[ -z $(state drill.month) ]] && health ".ok"'
+print '{"status": "queued"}' >$W/notify-status
+at 2027-01-05T08:05; now=$REPLY; drill_at=$now; at_check $now
+check "drill: caught up from 08:00 the next day" '[[ $(pushed) == "studio-watch:drill:2027-01|"* ]]'
+# claude-pool may owe it later than asked (its hourly limit): the 2 hours start at its due.
+TZ=UTC0 strftime -s due '%Y-%m-%dT%H:%M:%SZ' $(( drill_at + 3 * 3600 ))
+print -r -- '{"key": "studio-watch:drill:2027-01", "status": "queued", "due": "'$due'"}' >$W/notify-status
+at_check $(( drill_at + 2 * 3600 + 600 )); at_check $(( drill_at + 4 * 3600 ))
+check "drill: queued 4 hours on but due an hour ago is still waiting" \
+  '[[ $(state drill.result) == waiting ]] && health ".ok"'
+at_check $(( drill_at + 5 * 3600 + 600 ))
+check "drill: 2 hours past its due fails" 'health ".summary | startswith(\"drill-failed: \")"'
 fresh
 at 2027-01-03T19:05; now=$REPLY; tailnet true $now; at_check $now
 sw status
@@ -440,6 +542,21 @@ check "a key that isn't enrolled at the Studio's home address: host-key-changed,
   'health ".summary | startswith(\"host-key-changed: \")" && [[ ! -s $W/pushes ]]'
 scan $LAN normal; at_check $(( T0 + 2 * 86400 ))
 check "the enrolled key again: cleared" 'health ".ok"'
+# Up on Tailscale, but nothing answers at its home address (the router moved it): a FileVault
+# wait would read as off the network, so that is a problem too, once it isn't a blip.
+fresh
+scan $LAN none; at_check $(( T0 + 86400 ))
+check "no answer at its home address once: maybe a blip, no problem yet" 'health ".ok"'
+at_check $(( T0 + 86400 + 1800 )); keyscans; scans_then=$REPLY
+at_check $(( T0 + 86400 + 3600 ))
+keyscans
+check "an hour later, still nothing: lan-silent, no Studio push" \
+  '(( scans_then == REPLY - 1 )) && health ".summary | startswith(\"lan-silent: \")" && [[ ! -s $W/pushes ]]'
+for h in 2 3 25 26; at_check $(( T0 + 86400 + h * 3600 ))
+check "a day of that: one Studio watch needs a look push" \
+  '[[ $(pushed) == "studio-watch:blind:lan-silent:2026-w51|Studio watch needs a look|The MacBook can'"'"'t watch your Mac Studio right now (the Studio doesn'"'"'t answer at its home address). Run studio-watch status on the MacBook." ]]'
+scan $LAN normal; at_check $(( T0 + 86400 + 27 * 3600 ))
+check "it answers again: cleared within the hour" 'health ".ok"'
 
 # ---- snooze
 
@@ -481,6 +598,7 @@ check "status shows enrollment, coverage, the push path and the sleep assumption
 fresh
 all_calls=(${(f)"$(<$tmp/all-calls.log)"})
 check "only fakes ran, in every world above" '(( $#all_calls > 100 )) && [[ -z ${(M)all_calls:#^fake-*} ]]'
+check "claude-pool refused nothing it was asked, in every world above" '[[ ! -s $tmp/refused.log ]]'
 after=$(test_sandbox_untouched)
 check "the real studio-watch, job health and local notice files are untouched" '[[ $after == $before ]]'
 (( fails == 0 ))

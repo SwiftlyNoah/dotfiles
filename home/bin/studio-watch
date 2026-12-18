@@ -22,7 +22,9 @@
 # - At home only (this network's router has the enrolled hardware address): ssh-keyscan of the
 #   Studio's home address, port 22. macOS 26 and later answer SSH before the unlock when Remote
 #   Login is on, and that server may show other host keys or another banner than the normal one
-#   (enroll --prelogin records which, as "distinct": keys, banner or none). It never logs in,
+#   (enroll --prelogin records which, as "distinct": keys, banner or none). Only a key or banner
+#   that one of them shows and the other doesn't names the server; an answer both could give
+#   gets the warning that says it may be waiting at the FileVault screen. It never logs in,
 #   never sends a user name or a password, and never runs ssh.
 #
 # It judges only while this Mac's own Tailscale runs and is online, and it has been awake 3
@@ -35,10 +37,11 @@
 # Everything that stops it from watching is a named problem, kept in its state, shown by status
 # and failing its job health (home/lib/job-health.zsh, label studio-watch), which mac-check reads
 # on this Mac; one that lasts a day is pushed once a week as "Studio watch needs a look". The
-# problems: not-enrolled, peer-missing, host-key-changed, tailscale-cli, notify-path,
-# notify-failing, no-phone and drill-failed (status says what each means). On the first Sunday
-# of a month, from 19:00 Eastern, with this Mac at home and the Studio online, it sends one
-# notice and checks that APNs took it within 2 hours: the one proof the path works end to end.
+# problems: not-enrolled, peer-missing, host-key-changed, lan-silent, tailscale-cli,
+# notify-path, notify-failing, no-phone and drill-failed (status says what each means). On the
+# first Sunday of a month, from 19:00 Eastern (or later that month, 08:00 to 21:00), with this
+# Mac at home and the Studio online, it sends one notice and checks that APNs took it within 2
+# hours: the one proof the path works end to end.
 #
 # Settings, in local/config.json (home/lib/local-config.zsh):
 #   "studioWatch": {"host": "<this Mac's LocalHostName>",
@@ -74,14 +77,15 @@ readonly AWAKE_BEFORE_JUDGING=180 STREAK_GAP=900 DAILY=82800
 readonly BLIND_AFTER=86400 DRILL_WAIT=7200 DRILL_POLL=172800
 readonly ip_re='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
 readonly id_re='^[A-Za-z0-9]{1,64}$'
-readonly -a PROBLEMS=(not-enrolled peer-missing host-key-changed tailscale-cli notify-path
-  notify-failing no-phone drill-failed)
+readonly -a PROBLEMS=(not-enrolled peer-missing host-key-changed lan-silent tailscale-cli
+  notify-path notify-failing no-phone drill-failed)
 # The problems pushed when they last a day; the other three mean the push itself is broken.
-readonly -a BLIND=(not-enrolled peer-missing host-key-changed tailscale-cli drill-failed)
+readonly -a BLIND=(not-enrolled peer-missing host-key-changed lan-silent tailscale-cli drill-failed)
 readonly -A WORDS=(
   not-enrolled "it was never enrolled"
   peer-missing "the Studio is gone from Tailscale's list of machines"
   host-key-changed "the Studio's SSH host key changed"
+  lan-silent "the Studio doesn't answer at its home address"
   tailscale-cli "the MacBook's tailscale command isn't working"
   drill-failed "this month's test notice didn't arrive"
 )
@@ -129,11 +133,12 @@ typeset -A S=(v 1)
 typeset -A found          # problem -> detail, seen by this run
 typeset -a looked         # problems this run looked for: those not found are cleared
 typeset -a scan_keys peer
-typeset scan_banner= home= note= backend= self_online=
+typeset scan_banner= home= note= backend= self_online= self_user=
 typeset -i notify_ok=0
 # Tailscale's peers, by position: node ID, host name, online, last seen and key expiry (epoch
-# seconds, 0 for none), first IPv4, OS, DNS name's first label, current address.
-typeset -a p_id p_host p_online p_seen p_expiry p_ip p_os p_dns p_cur
+# seconds, 0 for none), first IPv4, OS, DNS name's first label, current address, owner's user
+# ID, and whether it is shared in from another tailnet.
+typeset -a p_id p_host p_online p_seen p_expiry p_ip p_os p_dns p_cur p_user p_shared
 
 # ---- small helpers
 
@@ -158,21 +163,26 @@ span() { # seconds as 3d 4h, 5h 12m or 12m, in $REPLY
 }
 
 # Runs a command, killed after $1 seconds, with its output in $REPLY (stderr too when $2 is
-# 1, else dropped); returns its status, 124 when it ran out of time.
+# 1, else dropped); returns its status, 124 when it ran out of time. The output goes to a file
+# in the state folder, not a pipe: a child the command left running (claude-pool's launcher is
+# a script) would hold a pipe open past the limit, and this run with it, lock and all.
 limited() {
-  local -i limit=$(( $1 * 100 )) merge=$2
+  local -i limit=$(( $1 * 100 )) merge=$2 waited=0 rc=0 pid
+  local out=$dir/.out.$$
   shift 2
-  REPLY=$(
-    if (( merge )); then "$@" </dev/null 2>&1 &
-    else "$@" </dev/null 2>/dev/null &
-    fi
-    integer pid=$! waited=0
-    while kill -0 $pid 2>/dev/null; do
-      (( waited >= limit )) && { kill -KILL $pid 2>/dev/null; exit 124; }
-      zselect -t 2; waited+=2
-    done
-    wait $pid
-  )
+  if (( merge )); then "$@" </dev/null >$out 2>&1 &
+  else "$@" </dev/null >$out 2>/dev/null &
+  fi
+  pid=$!
+  while kill -0 $pid 2>/dev/null; do
+    if (( waited >= limit )); then kill -KILL $pid 2>/dev/null; rc=124; break; fi
+    zselect -t 2; waited+=2
+  done
+  (( rc )) || { wait $pid; rc=$?; }
+  REPLY=
+  [[ -f $out ]] && REPLY=$(<$out)
+  zf_rm -f $out
+  return rc
 }
 
 # An executable regular file at an absolute path, else why not in $REPLY. With $2 set, a path
@@ -241,24 +251,25 @@ read_tailscale() {
         end
       | if . > 0 then floor else 0 end;
     def text: tostring | gsub("[[:cntrl:]]"; " ");
+    def user: if type == "number" and . > 0 then tostring else "" end;
     if type == "object" and (.BackendState | type) == "string" then
-      ([.BackendState, (.Self.Online == true)] | map(text) | join("\u001f")),
+      ([.BackendState, (.Self.Online == true), (.Self.UserID | user)] | map(text) | join("\u001f")),
       ((.Peer // {} | if type == "object" then .[] else empty end)
         | [.ID // "", .HostName // "", (.Online == true), (.LastSeen | epoch), (.KeyExpiry | epoch),
            ([(.TailscaleIPs // [])[] | strings | select(test("^[0-9.]+$"))][0] // ""), .OS // "",
-           ((.DNSName // "") | split(".")[0] // ""), .CurAddr // ""]
+           ((.DNSName // "") | split(".")[0] // ""), .CurAddr // "", (.UserID | user), (.ShareeNode == true)]
         | map(text) | join("\u001f"))
     else error("not a status") end' <<<$REPLY 2>/dev/null) ||
     { REPLY="tailscale status printed something that isn't its status"; return 1; }
   local -a f all=("${(@f)lines}")
   f=("${(@ps:\x1f:)all[1]}")
-  backend=$f[1] self_online=$f[2]
-  p_id=() p_host=() p_online=() p_seen=() p_expiry=() p_ip=() p_os=() p_dns=() p_cur=()
+  backend=$f[1] self_online=$f[2] self_user=${f[3]-}
+  p_id=() p_host=() p_online=() p_seen=() p_expiry=() p_ip=() p_os=() p_dns=() p_cur=() p_user=() p_shared=()
   for line in $all[2,-1]; do
     f=("${(@ps:\x1f:)line}")
-    (( $#f == 9 )) || continue
+    (( $#f == 11 )) || continue
     p_id+=("$f[1]") p_host+=("$f[2]") p_online+=("$f[3]") p_seen+=("$f[4]") p_expiry+=("$f[5]")
-    p_ip+=("$f[6]") p_os+=("$f[7]") p_dns+=("$f[8]") p_cur+=("$f[9]")
+    p_ip+=("$f[6]") p_os+=("$f[7]") p_dns+=("$f[8]") p_cur+=("$f[9]") p_user+=("$f[10]") p_shared+=("$f[11]")
   done
 }
 
@@ -326,22 +337,28 @@ keys_within() {
   (( $#scan_keys && ! $#more ))
 }
 
-# What answers at the Studio's home address: prelogin, normal, silent or other (in $REPLY).
+# What answers at the Studio's home address, in $REPLY: prelogin or normal when only that server
+# shows what it showed, either when it could be both (only keys both show, or a banner neither
+# did), silent, or other (a key neither showed).
 probe_home() {
   keyscan ${S[enrolled.lan]}
   if (( ! $#scan_keys )) && [[ -z $scan_banner ]]; then REPLY=silent; return; fi
   REPLY=other
+  local -a normal=(${(f)${S[enrolled.keys]-}}) pre=(${(f)${S[prelogin.keys]-}})
   case ${S[enrolled.distinct]-} in
     keys)
-      if keys_within enrolled.keys; then REPLY=normal
-      elif keys_within prelogin.keys; then REPLY=prelogin
+      # By the keys only one of them shows: those both show say nothing.
+      local -a only_pre=(${pre:|normal}) only_normal=(${normal:|pre}) shows_pre shows_normal
+      shows_pre=(${scan_keys:*only_pre}) shows_normal=(${scan_keys:*only_normal})
+      if keys_within prelogin.keys && (( $#shows_pre )); then REPLY=prelogin
+      elif keys_within enrolled.keys && (( $#shows_normal )); then REPLY=normal
+      elif keys_within enrolled.keys || keys_within prelogin.keys; then REPLY=either
       fi ;;
     banner)
       if keys_within enrolled.keys; then
-        if [[ $scan_banner == "${S[prelogin.banner]-}" && $scan_banner != "${S[enrolled.banner]-}" ]]; then
-          REPLY=prelogin
-        else
-          REPLY=normal
+        if [[ $scan_banner == "${S[enrolled.banner]-}" ]]; then REPLY=normal
+        elif [[ $scan_banner == "${S[prelogin.banner]-}" ]]; then REPLY=prelogin
+        else REPLY=either
         fi
       fi ;;
     *) keys_within enrolled.keys && REPLY=normal ;;
@@ -425,23 +442,30 @@ message() {
 
 # ---- one check
 
-# The enrolled node, or one that took its place: the same host name, online, and showing the
-# enrolled host key over Tailscale (looked for at home only). Into $peer; 1 when neither is there.
+# The enrolled node, or one that took its place (looked for at home only): online, the same host
+# name, signed in as the same Tailscale user as this Mac and not shared in from another tailnet,
+# and showing the enrolled host keys over Tailscale. The user is what counts: host names are
+# chosen by a node's owner, and ssh-keyscan only shows public keys, which anyone can replay.
+# Into $peer; 1 when neither is there, with why a node of that name wasn't taken in $REPLY.
 find_studio() {
-  local id=${S[enrolled.id]} i
+  local id=${S[enrolled.id]} i why=
   peer_of $id && return 0
-  at_home || return 1
+  at_home || { REPLY=; return 1; }
   for (( i = 1; i <= $#p_id; i++ )); do
     [[ $p_online[i] == true && $p_id[i] != $id && ${(L)p_host[i]} == "${(L)S[enrolled.hostName]-}" ]] || continue
+    if [[ -z $self_user || $p_user[i] != $self_user || $p_shared[i] != false ]]; then
+      why="; a node with its name is online but isn't signed in as your Tailscale user"; continue
+    fi
     [[ $p_id[i] =~ $id_re && $p_ip[i] =~ $ip_re ]] || continue
     keyscan $p_ip[i]
-    keys_within enrolled.keys || continue
+    keys_within enrolled.keys || { why="; a node with its name is online but shows other host keys"; continue; }
     S[rebound.at]=$now S[rebound.from]=$id S[rebound.to]=$p_id[i] S[enrolled.id]=$p_id[i]
-    log "re-bound: the Studio came back as a new Tailscale node with its enrolled host key"
+    log "re-bound: the Studio came back as a new Tailscale node of yours with its enrolled host key"
     note="re-bound the Studio's new Tailscale node"
     peer_of $p_id[i]
     return 0
   done
+  REPLY=$why
   return 1
 }
 
@@ -454,7 +478,7 @@ watch_studio() {
   (( now - REPLY >= AWAKE_BEFORE_JUDGING )) || { observe "cannot judge: this Mac just woke"; return; }
 
   if ! find_studio; then
-    problem peer-missing "the enrolled Tailscale node is gone and no node with the Studio's name and host key took its place (run studio-watch enroll at home)"
+    problem peer-missing "the enrolled Tailscale node is gone and no node of yours with the Studio's name and host key took its place$REPLY (run studio-watch enroll at home)"
     observe "the Studio's Tailscale node is missing"
     return
   fi
@@ -477,15 +501,23 @@ studio_online() {
     end_outage
   fi
   observe "online"
-  # Once a day at home: its home address still shows the enrolled host key.
+  # Once a day at home: its home address still shows the enrolled host key. No answer there
+  # while it is up means a FileVault wait would read as "off the network": once may be a blip,
+  # so it looks again an hour later, and again each hour until it answers.
   num daily.hostKey
   if (( now - REPLY >= DAILY )) && at_home; then
     S[daily.hostKey]=$now
     keyscan ${S[enrolled.lan]}
     if (( $#scan_keys )); then
-      looked+=(host-key-changed)
+      looked+=(host-key-changed lan-silent)
+      S[daily.lanSilent]=
       keys_within enrolled.keys ||
         problem host-key-changed "the Studio's home address shows a host key that isn't enrolled (a reinstall or a new address: run studio-watch enroll)"
+    else
+      S[daily.hostKey]=$(( now - DAILY + 3600 ))
+      [[ -n ${S[daily.lanSilent]-} ]] &&
+        problem lan-silent "the Studio is up but its home address doesn't answer SSH (the router gave it another address, or Remote Login is off): reserve its address on the router, then run studio-watch enroll"
+      S[daily.lanSilent]=1
     fi
   fi
   drill_start
@@ -507,6 +539,7 @@ studio_offline() { # last seen, key expiry (epoch seconds, 0 for none)
   if [[ $probe == prelogin ]]; then kind=filevault
   elif (( expiry > 0 && expiry <= now )); then kind=expired
   elif [[ $probe == away ]]; then kind=away
+  elif [[ $probe == either ]]; then kind=neutral
   elif [[ $probe == normal ]]; then
     [[ ${S[enrolled.distinct]-} == (keys|banner) ]] && kind=tailscale || kind=neutral
   else kind=network
@@ -552,14 +585,16 @@ daily_push_path() {
   else
     problem no-phone "claude-pool remote devices --json didn't list the phones"
   fi
+  # On, listing studio-watch, and ready (false also with an asks provider or a spool it refuses).
   limited 30 0 $notify remote local-notices status --json
-  jq -e 'type == "object" and .on == true and ((.sources // []) | index("studio-watch")) != null' \
-    <<<$REPLY >/dev/null 2>&1 ||
-    problem notify-failing "claude-pool's local notices are off or don't list studio-watch (claude-pool remote local-notices on --sources studio-watch)"
+  jq -e 'type == "object" and .on == true and .ready != false
+    and ((.sources // []) | index("studio-watch")) != null' <<<$REPLY >/dev/null 2>&1 ||
+    problem notify-failing "claude-pool's local notices are off, not ready or don't list studio-watch (claude-pool remote local-notices status)"
 }
 
 # The month's drill is due from 19:00 Eastern on its first Sunday, at home with the Studio up;
-# missed then (away, or the Studio down), at the next check that is.
+# missed then (away, or the Studio down), at the next such check that month from 08:00. Never
+# from 21:00, so its 2 hours end before claude-pool holds notices for the night (23:00 to 08:00).
 drill_start() {
   (( notify_ok )) || return 0
   [[ -n ${S[drill.off]-} ]] && return 0
@@ -569,32 +604,44 @@ drill_start() {
   [[ ${S[drill.month]-} == $month ]] && return 0
   TZ=$ZONE strftime -s day '%e' $now; TZ=$ZONE strftime -s weekday '%w' $now
   TZ=$ZONE strftime -s hour '%H' $now
+  hour=$(( 10#$hour ))
   sunday=$(( day - weekday )) # the last Sunday on or before today
   (( sunday >= 1 )) || return 0
   sunday=$(( (sunday - 1) % 7 + 1 )) # the month's first
-  (( day > sunday || (day == sunday && 10#$hour >= 19) )) || return 0
+  (( hour < 21 && ((day == sunday && hour >= 19) || (day > sunday && hour >= 8)) )) || return 0
   at_home || return 0
   if push drill studio-watch:drill:$month "Studio watch is on" \
     "This is its monthly check that a warning would reach you."; then
     S[drill.month]=$month S[drill.sentAt]=$now S[drill.key]=studio-watch:drill:$month S[drill.result]=waiting
+    S[drill.due]=
   fi
 }
 
+# The drill's notice has 2 hours from when claude-pool owes it: when it was queued, or the later
+# "due" that --status gives when claude-pool held it (the night, or its hourly limit).
 drill_follow_up() {
   (( notify_ok )) || return 0
   local result=${S[drill.result]-} answer
-  integer sent_at=${S[drill.sentAt]:-0}
-  [[ $result == (waiting|failed) ]] && (( now - sent_at <= DRILL_POLL )) || return 0
+  integer from=${S[drill.sentAt]:-0} due
+  (( ${S[drill.due]:-0} > from )) && from=${S[drill.due]}
+  [[ $result == (waiting|failed) ]] && (( now - from <= DRILL_POLL )) || return 0
   limited 30 0 $notify remote notify --status ${S[drill.key]}
-  answer=$(jq -r 'if type == "string" then . elif type == "object" then (.status // "unknown") else "unknown" end' \
-    <<<$REPLY 2>/dev/null)
-  [[ $answer =~ '^[a-z]{1,16}$' ]] || answer=unknown
+  answer=$(jq -r 'def epoch: if type == "string" then (try fromdateiso8601 catch 0) else 0 end;
+    if type == "string" then [., 0] elif type == "object" then [.status // "unknown", (.due | epoch)]
+    else ["unknown", 0] end | "\(.[0]) \(.[1] | floor)"' <<<$REPLY 2>/dev/null)
+  if [[ $answer =~ '^([a-z]{1,16}) ([0-9]{1,12})$' ]]; then answer=$match[1] due=$match[2]
+  else answer=unknown due=0
+  fi
+  # A due later than the drill was sent moves its clock, never by more than a poll's span.
+  if (( due > from && due <= ${S[drill.sentAt]:-0} + DRILL_POLL )); then
+    from=$due S[drill.due]=$due
+  fi
   if [[ $answer == sent ]]; then
     [[ $result == waiting ]] || log "the drill's notice arrived late"
     log "drill passed"
     S[drill.result]=passed S[drill.passedAt]=$now
     looked+=(drill-failed)
-  elif (( now - sent_at > DRILL_WAIT )); then
+  elif (( now - from > DRILL_WAIT )); then
     [[ $result == failed ]] || log "drill failed: $answer after 2 hours"
     S[drill.result]=failed
     problem drill-failed "this month's test notice is $answer, not sent, 2 hours on (claude-pool remote status)"
@@ -606,7 +653,7 @@ blind_pushes() {
   (( notify_ok )) || return 0
   local name week key
   local -a sent=(${(f)${S[blindSent]-}})
-  TZ=$ZONE strftime -s week '%G-W%V' $now
+  TZ=$ZONE strftime -s week '%G-w%V' $now # lowercase: a notice key is [a-z0-9:._-]
   for name in $BLIND; do
     open_since $name && (( now - REPLY >= BLIND_AFTER )) || continue
     key=studio-watch:blind:$name:$week
@@ -712,8 +759,8 @@ enroll_studio() { # router, peer name, home address
   fi
   end_outage
   local name
-  for name in not-enrolled peer-missing host-key-changed; S[problem.$name.since]= S[problem.$name.detail]=
-  S[daily.hostKey]=$now
+  for name in not-enrolled peer-missing host-key-changed lan-silent; S[problem.$name.since]= S[problem.$name.detail]=
+  S[daily.hostKey]=$now S[daily.lanSilent]=
   print -r -- "Enrolled $host: Tailscale node $id, home address $lan, $#scan_keys host keys, ${scan_banner:-no banner}."
   [[ -n $changed ]] && print "Its host keys changed, so the earlier record of it before the unlock is gone."
   [[ -n ${S[enrolled.distinct]-} ]] ||
@@ -729,8 +776,12 @@ enroll_prelogin() { # router
   keyscan ${S[enrolled.lan]}
   (( $#scan_keys )) ||
     die "nothing answered SSH at the Studio's home address: before the unlock it may not join Wi-Fi, so at home the watcher will say it's off the network"
+  # Keys tell the screen apart only when one shows nowhere but before the unlock: fewer of the
+  # normal keys (one type timing out) look like the normal server.
   local distinct=none
-  if [[ ${(F)scan_keys} != "${S[enrolled.keys]-}" ]]; then distinct=keys
+  local -a normal=(${(f)S[enrolled.keys]}) only_pre
+  only_pre=(${scan_keys:|normal})
+  if (( $#only_pre )); then distinct=keys
   elif [[ $scan_banner != "${S[enrolled.banner]-}" ]]; then distinct=banner
   fi
   S[prelogin.keys]=${(F)scan_keys} S[prelogin.banner]=$scan_banner S[prelogin.at]=$now S[enrolled.distinct]=$distinct
@@ -790,7 +841,7 @@ cmd_status() {
       *) line="not recorded (studio-watch enroll --prelogin while it waits at the FileVault screen)" ;;
     esac
     print -r -- "Before unlock: $line"
-    [[ -n ${S[rebound.at]-} ]] && { wall $S[rebound.at]; print -r -- "Re-bound: to node $S[rebound.to], $REPLY"; }
+    [[ -n ${S[rebound.at]-} ]] && { wall $S[rebound.at]; print -r -- "Re-bound: from node ${S[rebound.from]-} to node $S[rebound.to], $REPLY"; }
   fi
   if [[ -n ${S[observation.at]-} ]]; then
     wall $S[observation.at]; print -r -- "Last check: $REPLY, $S[observation.state]"
