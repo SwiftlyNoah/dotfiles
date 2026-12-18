@@ -254,6 +254,8 @@ done
 # Dependencies.
 fill $H/dev/oldjs/node_modules/pkg/index.js 1100
 fill $H/dev/oldjs/ios/Pods/lib.a 1100
+# Finder rewrote a .DS_Store in the idle tree yesterday, which dates its folder too.
+: >$H/dev/oldjs/ios/.DS_Store && recent $H/dev/oldjs/ios/.DS_Store $H/dev/oldjs/ios
 fill $H/dev/oldpy/.venv/lib/site.py 1100
 fill $H/dev/activejs/node_modules/pkg/index.js 1100 && print app >$H/dev/activejs/app.js && recent $H/dev/activejs/app.js
 fill $H/dev/openjs/node_modules/pkg/index.js 1100
@@ -390,7 +392,7 @@ not_said "~/me's branches are not looked at" "keep-me  $H/me/mod"
 said_as "node_modules in an idle tree goes to --fix" fix "node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
 mb_of "deps    node_modules in a tree idle for 60 days  $H/dev/oldjs/node_modules"
 check "a finding has its size (1100 KB)" '(( mb >= 1.1 && mb < 2 ))'
-said "Pods in an idle tree" "Pods in a tree idle for 60 days  $H/dev/oldjs/ios/Pods"
+said "Pods in an idle tree, where Finder only wrote a .DS_Store" "Pods in a tree idle for 60 days  $H/dev/oldjs/ios/Pods"
 said "a virtual environment in an idle tree" "A Python environment in a tree idle for 60 days  $H/dev/oldpy/.venv"
 not_said "node_modules in an active tree" "activejs"
 said "node_modules a process has open stays" "node_modules in a tree idle for 60 days, but a process has it open  $H/dev/openjs/node_modules"

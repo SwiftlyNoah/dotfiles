@@ -107,8 +107,9 @@ kb_of() { # path: its size on disk in KB, in $REPLY
 count() { if (( $1 == 1 )); then REPLY="1 $2"; else REPLY="$1 $3"; fi; } # n, one, several
 older() { [[ $1 == <-> ]] && (( $1 < now - $2 * day )); } # epoch (anything else isn't older), days
 days_since() { REPLY=$(( (now - $1) / day )); }
-# Nothing under path changed in that many days. With a third argument, git metadata and
-# dependency folders don't count. A tree find can't read all of counts as changed. find
+# Nothing under path changed in that many days. With a third argument, only files count, and
+# not git metadata, dependency folders or Finder's .DS_Store files (Finder rewrites them on its
+# own, which also dates their folder). A tree find can't read all of counts as changed. find
 # compares with a file dated that many days back, made once a run.
 typeset -A refs_made
 untouched() { # path, days, [skip]
@@ -119,7 +120,7 @@ untouched() { # path, days, [skip]
   fi
   if [[ -n ${3:-} ]]; then
     found=$(find $1 \( -name .git -o -name node_modules -o -name Pods -o -name .venv -o -name venv \) -prune \
-      -o -newer $ref -print -quit 2>/dev/null) || return 1
+      -o ! -type d ! -name .DS_Store -newer $ref -print -quit 2>/dev/null) || return 1
   else
     found=$(find $1 -newer $ref -print -quit 2>/dev/null) || return 1
   fi
