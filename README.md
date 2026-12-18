@@ -335,7 +335,8 @@ GitHub Actions runs the same thing, plus a dry-run build of the whole Mac, on ev
 Two of the zsh tests drive code that could reach ssh, Tailscale, claude-pool or Apple events,
 so they put themselves under `sandbox-exec` first (`home/lib/test-sandbox.zsh`): `mac-check`'s
 and `studio-watch`'s. This Mac's nix builders refuse a sandbox inside the build, so in
-`nix flake check` those two print "skip ... runs only by hand" and pass. Run them by hand after
+`nix flake check` those two print "skip ... runs only by hand" and pass. Only a real build
+skips: in a `nix develop` shell or under another sandbox they fail. Run them by hand after
 changing `mac-check`, `studio-watch` or the sandbox:
 
 ```sh
@@ -683,7 +684,8 @@ every 5 minutes and tells my phone instead:
   and it has been awake 3 minutes, so a MacBook that just woke or lost its network says
   nothing. One push per kind per outage, at most 3, through `claude-pool remote notify`
   (claude-pool's local notices, held 23:00 to 08:00 Eastern), with a time and a cause, never a
-  host name or address. `studio-watch snooze 3d` before turning the Studio off on purpose.
+  host name or address. `studio-watch snooze 3d` before turning the Studio off on purpose (14
+  days at most; job health and mac-check say it is snoozed until it ends).
 - **Setting it up**, at home: `studio-watch enroll` with the Studio up records its Tailscale
   node, home address, host keys and banner, and the router. Then restart the Studio from the
   Apple menu (not `noah restart`, which skips the FileVault screen) and run
@@ -692,14 +694,18 @@ every 5 minutes and tells my phone instead:
   one server shows and the other doesn't counts. With none, or an answer both could give, the
   warning at home says the Studio may be waiting at the FileVault screen. claude-pool's local
   notices must be on: `claude-pool remote local-notices on --sources studio-watch`.
-- **A new Tailscale node.** If the Studio comes back as a new node (signed in again), it takes
-  that node at home only when it has the Studio's name, is signed in as my own Tailscale user
-  (not shared in) and shows the enrolled host keys; otherwise it says the node is missing until
-  I run `studio-watch enroll` again.
-- **When it can't watch.** Each way it goes blind (not enrolled, the Studio's node gone, its
-  host key changed, its home address silent while it is up, the tailscale command failing, the
-  push path broken, no phone with push, a failed drill) fails its job health and mac-check's
-  Studio watch line, and one that lasts a day sends "Studio watch needs a look" once a week. On
+- **A new Tailscale node.** If the Studio comes back as a new node (signed in again, or
+  reinstalled while its old node stays listed offline), it takes that node at home only when
+  it has the Studio's name, is signed in as my own Tailscale user (`enroll` picks only such a
+  node too) and shows the enrolled host keys; otherwise it says the node is missing, or keeps
+  watching the old one, until I run `studio-watch enroll` again.
+- **When it can't watch.** Each way it goes blind fails its job health and mac-check's Studio
+  watch line: not enrolled, the Studio's node gone, its host key changed, its home address
+  silent while it is up, the tailscale command failing, the MacBook's own Tailscale signed out,
+  stopped or offline for an hour (`cannot-judge`), a failed drill, and the push path broken or
+  no phone with push. All but the last two also send "Studio watch needs a look" once a week
+  when they last a day; those two can't push, so they show only in job health, mac-check and
+  `studio-watch status`. On
   the first Sunday of each month, from 19:00 (or, missed then, later that month between 08:00
   and 21:00), it sends one notice and checks that APNs took it within 2 hours, the one proof
   that a warning would reach me (`studio-watch drill off` stops it). `studio-watch status`
