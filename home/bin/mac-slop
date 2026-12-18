@@ -16,15 +16,15 @@
 #                    trees idle for 60 days
 #
 # --fix never acts in ~/coding/.swarm (and every ~/coding/.swarm* beside it), ~/coding/.worktrees,
-# ~/me, ~/medical, Appier's repos or the live checkouts scheduled jobs run from, nor on a branch
-# not fully merged, a tree with uncommitted changes, or a path a process has open or a launch
-# agent names. What is open comes from lsof, read again just before --fix acts, and what launch
-# agents name from plutil and jq: when any of them can't answer, --fix does nothing at all (no
-# file or folder, no branch, no cleaning tool) and says so beside each finding. Every run leaves its
-# result in job health (home/lib/job-health.zsh): how much it found and how many findings need
-# Noah. A run fails, in job health and with exit status 1, only when --fix fails, when --fix
-# can't tell what is open or what launch agents name, or when the report can't be written where
-# Noah reads it.
+# ~/me, ~/medical, ~/coding/courses, Appier's repos or the live checkouts scheduled jobs run from,
+# nor on a branch not fully merged, a tree with uncommitted changes, or a path a process has open
+# or a launch agent names. What is open comes from lsof, read again just before --fix acts, and
+# what launch agents name from plutil and jq: when any of them can't answer, --fix does nothing
+# at all (no file or folder, no branch, no cleaning tool) and says so beside each finding. Every
+# run leaves its result in job health (home/lib/job-health.zsh): how much it found and how many
+# findings need Noah. A run fails, in job health and with exit status 1, only when --fix fails,
+# when --fix can't tell what is open or what launch agents name, or when the report can't be
+# written where Noah reads it.
 #
 # Roots: everything under HOME, plus MAC_SLOP_CODE_ROOTS (where repos are, colon separated:
 # ~/coding:~/dev:~/github), MAC_SLOP_DOTFILES (~/.dotfiles), MAC_SLOP_REPORTS
@@ -76,10 +76,11 @@ readonly pool_prune=${MAC_SLOP_POOL_PRUNE:-$HOME/coding/claude-pool/scripts/prun
 readonly -a declaring=($dotfiles $dotfiles/local $HOME/coding/{noah-os,claude-pool,life-index}
   $HOME/coding/appier{,/admin,/site})
 # --fix never acts in these: other missions' and agents' work (every ~/coding/.swarm*, as
-# never_fix says, and ~/coding/.worktrees), private data, Appier, and the live checkouts that
-# scheduled jobs run from.
+# never_fix says, and ~/coding/.worktrees), private data (~/me, ~/medical, and the course work,
+# grades and students' data in ~/coding/courses), Appier, and the live checkouts that scheduled
+# jobs run from.
 readonly coding=${${:-$HOME/coding}:A}
-typeset -a no_fix=($coding/{.worktrees,appier,claude-pool,noah-os,noahbrauner,noah-apps,life-index}
+typeset -a no_fix=($coding/{.worktrees,appier,courses,claude-pool,noah-os,noahbrauner,noah-apps,life-index}
   $HOME/{me,medical} $HOME/.appier*(N) $dotfiles)
 readonly -a no_fix=(${no_fix:A})
 
@@ -1064,7 +1065,7 @@ footer { color: var(--muted); font-size: 13px; margin-top: 24px; }
       for note_ in $notes; { shown $note_; print -r -- "<li>$REPLY</li>"; }
       print -r -- '</ul></div></section>'
     fi
-    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm and every ~/coding/.swarm* beside it, ~/coding/.worktrees, ~/me, ~/medical, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names, and it does nothing at all (no file or folder, no branch, no cleaning tool) when it cannot read what is open (lsof) or what launch agents name (plutil and jq). Sizes are on disk, and uv&#39;s environments count only by their __pycache__ folders, since uv clones the rest from its archive; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
+    print -r -- '<footer><p>--fix acts only on what is marked --fix: caches over their cap (each cleaned by its own tool), Claude Code versions beyond the newest two, the temp folders of Claude jobs finished over 30 days ago, DerivedData not built in 14 days, unavailable simulators, expired once jobs, clean worktrees and local branches merged into main and idle for 14 days, and node_modules in trees idle for 60 days. It never acts in ~/coding/.swarm and every ~/coding/.swarm* beside it, ~/coding/.worktrees, ~/me, ~/medical, ~/coding/courses, Appier or the live checkouts, on a branch not fully merged, on uncommitted work, or on anything a process has open or a launch agent names, and it does nothing at all (no file or folder, no branch, no cleaning tool) when it cannot read what is open (lsof) or what launch agents name (plutil and jq). Sizes are on disk, and uv&#39;s environments count only by their __pycache__ folders, since uv clones the rest from its archive; a cache counts in full, though its tool frees only what nothing uses.</p></footer>'
     print -r -- '</main>
 </body>
 </html>'
