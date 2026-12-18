@@ -577,6 +577,19 @@ in
             args = [ "reap" ];
             at.Minute = 50;
           };
+          # Daily: the temporary holds in home/bin/hold's ledger, failing in job health while
+          # one is past its end, so it reaches my phone. It never lifts one or runs its undo.
+          # --job exits 0 while a hold is past due, so launchd's last exit doesn't report it too.
+          hold = {
+            args = [
+              "check"
+              "--job"
+            ];
+            at = {
+              Hour = 9;
+              Minute = 0;
+            };
+          };
           # Daily: free space and the size of the folders that grow, kept 120 days; failing
           # in job health when free space fell more than 50 GB in a day or is under 100 GB.
           mac-disk = {

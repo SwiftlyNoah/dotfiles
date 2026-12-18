@@ -184,6 +184,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-tidy` | clear what builds, browsers and agents left behind (below); `--dry-run` lists it |
 | `mac-backup` | encrypted backups of what lives only on this Mac (below): `init`, `run`, `drill`, and `restic <target> ...` for anything else, such as `snapshots` or `restore` |
 | `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
+| `hold` | a ledger of the things I hold back for a while, so none outlives its purpose: `hold add macos-updates --until 2w --why "waiting for 27.3" --undo "<command>"` (or `--until 2026-12-15`, `12h`, `3d`), `hold list` (past due first), `hold extend <name> --until 1w`, `hold done <name>`. Each hold is a JSON file in `~/.local/state/holds`. A daily check fails in job health while one is past due, so it reaches my phone; nothing ever runs an undo for me |
 | `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
 | `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
 | `mac-fix` | first aid when a device acts up, with no time to debug: `mac-fix camera` (a camera frozen on a call), `bluetooth` (off and on again), `bluetooth pair <name>` (connects a mouse or keyboard by name, pairing it again if it must, so no pointer is needed), `bar` (restarts SketchyBar through launchd unless Noah's Mac or Hammerspoon just did, then checks on both), `audio` and `browser` (`agent-browser-doctor --fix`); `mac-fix list`. Plain output and no questions, so it works by voice and from the phone over herdr. The camera, sound and Bluetooth daemons need root: it prints the `sudo` command instead of running it, and `--sudo` runs it (sudo asks for the password). `--dry-run` shows every command and runs none, and each action is a line in `~/Library/Logs/mac-fix.log` |
@@ -661,7 +662,7 @@ something fails. Notifications fail too when macOS has muted terminal-notifier, 
 job here alerts through it.
 
 Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-crashes`, `mac-update`, `mac-slop`,
-`repo-push`, `mac-backup`, `agent-browser-doctor`, `once`) also leaves its last result in
+`repo-push`, `mac-backup`, `agent-browser-doctor`, `once`, `hold`) also leaves its last result in
 `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`): whether it passed, a
 one-line summary, since when it has been failing, and how often it runs, so anything watching
 the Mac can tell a failing job, or one that stopped, without reading logs.
@@ -896,7 +897,7 @@ home/
   bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, mac-crashes, github-setup, claude-setup,
                           mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
                           agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, herdr-server,
-                          once, repo-push
+                          once, hold, repo-push
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
   lib/herdr-session.zsh   whether the herdr server runs in the login session
   lib/local-config.zsh    reads your own settings
