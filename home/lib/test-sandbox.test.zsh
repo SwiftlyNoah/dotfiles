@@ -42,7 +42,7 @@ test_sandbox \$0
 [[ \${1:-} == canary ]] && test_sandbox_canary
 print -r -- \"went on as \${TEST_SANDBOX_MODE:-nothing}\"" >$tmp/case.test.zsh
 
-run() { # variables for the case's environment, then -- and the case's arguments; sets $st, $said
+run() { # variables for the case's environment, a lone "--", the case's arguments; sets $st, $said
   local -a vars=(PATH=$PATH TMPDIR=$tmp)
   while [[ $1 != -- ]]; do vars+=($1); shift; done
   shift
