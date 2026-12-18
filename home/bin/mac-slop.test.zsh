@@ -593,15 +593,23 @@ check "with lsof and plutil answering, --fix acts again" \
 # no commit yet under ~/coding has nothing mac-backup could bundle, and mac-backup never looks
 # for repos in a folder it rebuilds (.cache) or in .worktrees. A source's exclude patterns
 # match a name at any depth below it, in any case, as mac-backup gives them to restic: restic's
-# own * ? and [...] are patterns there, and every other character, zsh's # ~ | ( and ^ too, is
-# a plain one.
+# own * and ? are patterns there, and every other character, zsh's # ~ | ( and ^ too, is a
+# plain one. An exclude holding a [ leaves out, for mac-slop, every repo in its source, so
+# each is reported even where restic would keep it: the ~/me/cls sources (~/me leaves them
+# out) each have one such exclude, and ~/me/cls0 one without a [, which keeps its repo.
 mkdir -p $D/local
 print -r -- '{"backup": {"sources": [{"path": "~/me", "exclude": ["arch*", "*.tmp", "#*#", "*~", "x~y", "a|b", "c(",
-  "[^m]oo", "lit\\*"]}, "odd"], "bundles": ["~/coding"]}}' >$D/local/config.json
+  "lit\\*", "cls?"]}, {"path": "~/me/cls0", "exclude": ["oo"]}, {"path": "~/me/cls1", "exclude": ["[^#]oo"]},
+  {"path": "~/me/cls2", "exclude": ["[#]x"]}, {"path": "~/me/cls3", "exclude": ["[^m]oo"]}, "odd"],
+  "bundles": ["~/coding"]}}' >$D/local/config.json
 git init -q -b main $H/coding/fresh/empty
 new_repo $H/me/Archive/old
-for r in 'proj~' 'x~y' 'a|b' 'c(' 'zoo' 'lit*'; new_repo $H/me/left/$r
-for r in 'x' 'moo' 'litz'; new_repo $H/me/kept/$r
+for r in 'proj~' 'x~y' 'a|b' 'c(' 'lit*'; new_repo $H/me/left/$r
+for r in 'x' 'moo' 'zoo' 'litz'; new_repo $H/me/kept/$r
+new_repo $H/me/cls0/'\oo'
+new_repo $H/me/cls1/'\oo'
+new_repo $H/me/cls2/'\x'
+for r in 'moo' 'zoo'; new_repo $H/me/cls3/$r
 new_repo $H/coding/tool/.cache/vendored
 new_repo $H/coding/.worktrees/clone
 backup_health() { # ok (true or false), age in hours to mac-slop's clock
@@ -615,8 +623,15 @@ check "the page says how mac-backup could keep it" '[[ $(<$page) == *"add its fo
 not_said "a repo with no remote in a backup source is not reported" "A repo with no remote  $H/me/mod"
 said "a repo in a folder a backup source excludes is still reported" "A repo with no remote  $H/me/Archive/old"
 said "repos a source's excludes match, read as restic reads them, are still reported" \
-  "6 repos with no remote: a|b, c(, lit*, proj~, x~y, zoo  $H/me/left"
+  "5 repos with no remote: a|b, c(, lit*, proj~, x~y  $H/me/left"
 not_said "repos a source's excludes don't match are not reported" "$H/me/kept"
+not_said "a repo named with a backslash that an exclude with no [ doesn't match is not reported" "$H/me/cls0"
+said "an exclude with a [ counts as leaving out every repo: [^#]oo and a repo named backslash oo" \
+  "A repo with no remote  $H/me/cls1/\\oo"
+said "an exclude with a [ counts as leaving out every repo: [#]x and a repo named backslash x" \
+  "A repo with no remote  $H/me/cls2/\\x"
+said "an exclude with a [ counts as leaving out every repo: [^m]oo with moo and zoo" \
+  "2 repos with no remote: moo, zoo  $H/me/cls3"
 not_said "repos with no remote under a backup bundle are not reported" "with no remote: appier, noah-os"
 said "a repo with no commit under a backup bundle is still reported" "A repo with no remote  $H/coding/fresh/empty"
 said "a repo in a folder mac-backup rebuilds is still reported" "A repo with no remote  $H/coding/tool/.cache/vendored"
