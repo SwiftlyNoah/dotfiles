@@ -1,19 +1,26 @@
 #!/bin/zsh
-# Checks mac-check's Automatic updates, Notifications and herdr server lines against stubbed
-# SoftwareUpdate preferences, terminal-notifier answers and audit sessions, and the result it
-# leaves in job health.
+# Checks mac-check's Automatic updates, Notifications, herdr server and Studio watch lines
+# against stubbed SoftwareUpdate preferences, terminal-notifier answers, audit sessions and
+# studio-watch job health, and the result it leaves in job health.
 # Run: zsh home/bin/mac-check.test.zsh
 # Every tool mac-check calls is a function here, which zsh runs before anything on PATH, so
-# no real check runs and a broken stub fails instead of reaching the real tool. Job health
-# goes to a temp folder, and the herdr server lines get a temp HOME, with or without the
-# herdr-server login agent.
+# no real check runs and a broken stub fails instead of reaching the real tool. It runs under
+# sandbox-exec too (home/lib/test-sandbox.zsh), which refuses terminal-notifier, osascript and
+# outbound connections. Job health and the settings (DOTFILES_LOCAL_CONFIG) are temp files,
+# and the herdr server lines get a temp HOME, with or without the herdr-server login agent.
 emulate -L zsh
+source ${0:A:h:h}/lib/test-sandbox.zsh
+test_sandbox $0 "$@"
+test_sandbox_canary
+zmodload -F zsh/datetime b:strftime p:EPOCHSECONDS
 mac_check=${0:A:h}/mac-check
 export JOB_HEALTH_DIR=$(mktemp -d)
+export DOTFILES_LOCAL_CONFIG=$JOB_HEALTH_DIR/config.json
+print '{"studioWatch": null}' >$DOTFILES_LOCAL_CONFIG
 trap 'rm -rf $JOB_HEALTH_DIR' EXIT
 integer fails=0
 tools=(defaults fdesetup pmset sysadminctl tmutil df git profiles scutil terminal-notifier herdr lsof ps python3
-  launchctl /usr/libexec/ApplicationFirewall/socketfilterfw)
+  launchctl sysctl /usr/libexec/ApplicationFirewall/socketfilterfw)
 
 same() { # want, got
   [[ $2 == $1 ]] && print "ok    $1" || { print "FAIL  want: $1\n      got:  $2"; fails+=1; }
@@ -89,6 +96,42 @@ notifications "FAIL  Notifications: terminal-notifier shows nothing on screen (a
   authorized disabled banners
 # An older terminal-notifier has no -diagnose: nothing to read, so it fails.
 notifications "FAIL  Notifications: off for terminal-notifier (authorization unknown), so no failure alerts anyone (turn on Allow notifications in $settings)"
+
+studio_watch() { # expected Studio watch line ("" for none), then this Mac's LocalHostName, and
+  # studio-watch's job health: ok (or "none" for no file), minutes since it ran, minutes awake
+  local want=$1 got
+  got=$(
+    local name=$2 ok=$3 ran=$4 awake_minutes=$5 stamp
+    print '{"studioWatch": {"host": "Test-Laptop", "notify": null, "tailscale": null}}' >$DOTFILES_LOCAL_CONFIG
+    if [[ $ok == none ]]; then
+      rm -f $JOB_HEALTH_DIR/studio-watch.json
+    else
+      strftime -s stamp '%Y-%m-%dT%H:%M:%S%z' $(( EPOCHSECONDS - ran * 60 ))
+      print -r -- "{\"v\":1,\"label\":\"studio-watch\",\"ok\":$ok,\"ran_at\":\"${stamp[1,-3]}:${stamp[-2,-1]}\",\"summary\":\"peer-missing: gone\",\"failing_since\":null,\"every_minutes\":5,\"log\":null}" \
+        >$JOB_HEALTH_DIR/studio-watch.json
+    fi
+    scutil() { [[ $* == "--get LocalHostName" ]] && print -r -- $name; }
+    sysctl() {
+      [[ $* == "-n kern.waketime kern.boottime" ]] || return 1
+      print -r -- "{ sec = $(( EPOCHSECONDS - awake_minutes * 60 )), usec = 0 } Wed Dec 16 03:00:00 2026"
+      print -r -- "{ sec = 1000, usec = 0 } Thu Jan  1 00:16:40 1970"
+    }
+    run_mac_check
+  )
+  got=${(M)${(f)got}:#(PASS|FAIL)  Studio watch:*}
+  same "${want:-no Studio watch line}" "${got:-no Studio watch line}"
+}
+
+studio_watch "" Other-Mac true 3 600
+studio_watch "PASS  Studio watch: ran 3 min ago: peer-missing: gone" test-laptop true 3 600
+studio_watch "FAIL  Studio watch: no job health (is the studio-watch job loaded? launchctl list | grep studio-watch)" \
+  Test-Laptop none 0 600
+studio_watch "FAIL  Studio watch: failing: peer-missing: gone (studio-watch status)" Test-Laptop false 3 600
+studio_watch "FAIL  Studio watch: last ran 120 min ago, so the job isn't running (launchctl list | grep studio-watch)" \
+  Test-Laptop true 120 600
+# Just after a wake the job hasn't had its turn yet: a stale file passes until 15 minutes on.
+studio_watch "PASS  Studio watch: ran 120 min ago: peer-missing: gone" Test-Laptop true 120 5
+print '{"studioWatch": null}' >$DOTFILES_LOCAL_CONFIG
 
 agent_home=$JOB_HEALTH_DIR/agent-home no_agent_home=$JOB_HEALTH_DIR/no-agent-home
 mkdir -p $agent_home/Library/LaunchAgents $no_agent_home/Library/LaunchAgents
