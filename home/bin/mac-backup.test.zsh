@@ -524,7 +524,8 @@ like "drill: an ssh target checks and restores" \
   "0 ok offsite: check ok \(data part <1-12>/12\), <->/<-> sampled files restore identical" "$st $ok $REPLY"
 
 # staleAfterDays: a Mac asleep or away is noted while its last backup is that recent, and
-# fails once it is older, or when there is none.
+# fails once it is older, or when there is none. A last backup's age reads in seconds, or in
+# minutes and seconds once the suite has run a minute past it on a busy Mac.
 touch $STUB_SERVE/asleep
 mb run
 health mac-backup

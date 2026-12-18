@@ -171,6 +171,9 @@
               # The bar parses and passes its tests with the Lua it runs (SbarLua's, 5.5).
               shellcheck -x home/.config/sketchybar/test/*.sh
               LUA=${pkgs.lua5_5}/bin/lua sh home/.config/sketchybar/test/run.sh
+              # Hammerspoon's init.lua passes its stub tests with the Lua it runs (5.4).
+              shellcheck home/.hammerspoon/test/run.sh
+              LUA=${pkgs.lua5_4}/bin/lua sh home/.hammerspoon/test/run.sh
               jq empty palette.json
               python3 palette.py --check
               # sshd's phone-keys command (configuration.nix, phoneKeys) against forged lines and hostile files.

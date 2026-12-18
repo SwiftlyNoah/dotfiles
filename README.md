@@ -318,9 +318,11 @@ nix fmt -- *.nix    # format the Nix files
 ```
 
 `nix flake check` runs gitleaks over the whole repo, shellcheck, nixfmt, deadnix and statix,
-syntax checks on the zsh scripts, JSON, TOML and Lua, and the zsh tests
-(`home/bin/*.test.zsh`, `home/lib/*.test.zsh`). GitHub Actions runs the same
-thing, plus a dry-run build of the whole Mac, on every push.
+syntax checks on the zsh scripts, JSON, TOML and Lua, the zsh tests
+(`home/bin/*.test.zsh`, `home/lib/*.test.zsh`), the guard hook's tests, and the Lua tests of
+the bar (`home/.config/sketchybar/test/run.sh`) and of Hammerspoon's config
+(`home/.hammerspoon/test/run.sh`, which loads all of `init.lua` against a stub of Hammerspoon).
+GitHub Actions runs the same thing, plus a dry-run build of the whole Mac, on every push.
 
 ## Staying up to date
 
@@ -886,7 +888,7 @@ home/
   .config/wezterm/        WezTerm
   .config/herdr/          herdr's config and chimes (its runtime files aren't tracked)
   .hammerspoon/           app hotkeys (⌘⇧ A Chrome, D Messages, X Xcode, C Claude, W WezTerm, + your profiles; ⌥ + your browsers' keys),
-                          and room-input.lua: the room from the mouse's side buttons and Caps Lock
+                          room-input.lua: the room from the mouse's side buttons and Caps Lock; test/run.sh tests init.lua
   bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, mac-crashes, github-setup, claude-setup,
                           mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
                           agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, herdr-server,
