@@ -235,6 +235,11 @@ in
   # keeps macOS's own menu bar and Dock.
   programs.sketchybar = {
     enable = lilacMoon;
+    # Patched so the bar goes from one whole picture to the next: no squeezed text as a pill
+    # changes width, no white frames, and a popup that appears whole (the patch says how).
+    package = pkgs.sketchybar.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [ ./patches/sketchybar-staged-frames.patch ];
+    });
     configType = "lua";
     sbarLuaPackage = pkgs.sbarlua;
     extraPackages = [
@@ -317,10 +322,13 @@ in
   '';
 
   # Apps kept out of the menu bar altogether (System Settings, Menu Bar, "Allow in the Menu
-  # Bar"): 1Password and ColorSlurp, reached by keyboard instead. Same Full Disk Access caveat as
-  # the order below, so a refusal is a warning.
+  # Bar"): 1Password and ColorSlurp, reached by keyboard instead, and Amphetamine and Maccy, which
+  # the bar shows in Lilac Moon (items/awake.lua, items/clipboard.lua). To bring one back, turn its
+  # switch on there and take it out of this list. Same Full Disk Access caveat as the order below,
+  # so a refusal is a warning.
   home.activation.menuBarHidden = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    run ${pkgs.python314}/bin/python3 ${./home/bin/menubar-hidden} com.1password.1password com.IdeaPunch.ColorSlurp ||
+    run ${pkgs.python314}/bin/python3 ${./home/bin/menubar-hidden} com.1password.1password com.IdeaPunch.ColorSlurp \
+      com.if.Amphetamine org.p0deje.Maccy ||
       warnEcho "Menu bar icons not hidden: this terminal has no Full Disk Access. Run ./rebuild.sh again once it has."
   '';
 
