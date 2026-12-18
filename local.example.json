@@ -23,6 +23,7 @@
   "roomHost": null,
   "portalHost": null,
   "clip": [],
+  "airPlayReceivers": [],
   "menuBarApp": true,
   "studioSensors": null,
   "poolStatusItem": true,

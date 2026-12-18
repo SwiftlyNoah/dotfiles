@@ -105,6 +105,7 @@ M.bar = os.getenv("BAR_NAME") or "sketchybar"
 M.test = os.getenv("BAR_TEST") == "1"
 local LOG = os.getenv("BAR_TEST_LOG") or "/dev/stderr"
 local HS = "/Applications/Hammerspoon.app/Contents/Frameworks/hs/hs"
+M.HS = HS
 
 -- A shell command with a side effect, for sbar.exec or a click_script.
 function M.cmd(command)
@@ -133,40 +134,41 @@ function M.until_heard(command, heard, wait)
   end)
 end
 
--- One hover for a pill made of several items: moving from one to the next mustn't close and
--- reopen the popup, so a leave waits a moment for another to claim the pointer. With pin, a
--- click keeps it open until a click outside the bar. on_open runs on every enter and click, to
--- refresh what the popup shows.
+-- One popup for a pill made of several items, opened on hover and handed from pill to pill as the
+-- system menu bar does (menus.lua). With pin, a click keeps it open; on_open runs as it opens, to
+-- refresh what it shows, and on_close as it closes.
 function M.hover(owner, items, opts)
-  opts = opts or {}
-  local refresh = opts.on_open or function() end
-  local inside, pinned = 0, false
-  local function show(on) owner:set({ popup = { drawing = on } }) end
-  local function enter()
-    inside = inside + 1
-    refresh()
-    show(true)
-  end
-  local function leave()
-    inside = math.max(0, inside - 1)
-    sbar.delay(0.12, function()
-      if inside == 0 and not pinned then show(false) end
+  require("menus").hover(owner, items, opts)
+end
+
+-- Rows in the format Noah's Mac writes (apps/noahs-mac, MenuExport.swift: menu.json, users.json,
+-- outputs.json), read with jq and handed to fn as a list of tables: kind, text, subtitle, checked,
+-- enabled, link, dots, hotkey, id, group, image (a picture's path). A file that's there but
+-- doesn't read gives nil and "X"; an empty or missing one, nil and "none".
+local ROW_FIELDS = [[.rows[] | [.kind, .text, (.subtitle // ""), (.checked | tostring), (.enabled | tostring),
+  (.link // ""), ((.dots // [])[0] // ""), ((.dots // [])[1] // ""), (.hotkey // ""), (.id // ""),
+  (.group // ""), (.image // "")] | @tsv]]
+
+local function blank(s) return s ~= "" and s or nil end
+
+function M.read_rows(path, fn)
+  local file = M.quote(path)
+  sbar.exec("jq -r " .. M.quote(ROW_FIELDS) .. " " .. file .. " 2>/dev/null || { [ -e " .. file .. " ] && echo X; }",
+    function(out)
+      local list = {}
+      for _, f in ipairs(M.rows(out)) do
+        if f[1] == "X" then return fn(nil, "X") end
+        local first, second = blank(f[7] or ""), blank(f[8] or "")
+        list[#list + 1] = {
+          kind = f[1], text = f[2] or "", subtitle = blank(f[3] or ""), checked = f[4] == "true",
+          enabled = f[5] ~= "false", link = blank(f[6] or ""), dots = first and { first, second } or nil,
+          hotkey = blank(f[9] or ""), id = blank(f[10] or ""), group = blank(f[11] or ""),
+          image = blank(f[12] or ""),
+        }
+      end
+      if #list == 0 then return fn(nil, "none") end
+      fn(list)
     end)
-  end
-  local function click()
-    pinned = not pinned
-    refresh()
-    show(pinned or inside > 0)
-  end
-  for _, item in ipairs(items) do
-    item:subscribe("mouse.entered", enter)
-    item:subscribe("mouse.exited", leave)
-    if opts.pin then item:subscribe("mouse.clicked", click) end
-  end
-  owner:subscribe("mouse.exited.global", function()
-    inside, pinned = 0, false
-    show(false)
-  end)
 end
 
 return M

@@ -28,6 +28,8 @@ local focus = sbar.add("item", "focus", L.pill_item({
   click_script = U.cmd("open 'x-apple.systempreferences:com.apple.Focus-Settings.extension'"),
 }))
 
+L.interactive(focus, { focus })
+
 focus:subscribe("noah_focus", function(env)
   if (env.ID or "") == "" then
     focus:set({ drawing = false })
