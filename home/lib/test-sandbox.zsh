@@ -5,9 +5,11 @@
 #
 #   source .../lib/test-sandbox.zsh
 #   test_sandbox $0 "$@"     at the top of the test: runs the file again under the profile
-#                            below and exits with its status; returns only once inside it
-#   test_sandbox_canary      fails the test unless the profile refuses a denied exec, an
-#                            outbound connection and a write under a denied folder
+#                            below and exits with its status; returns only once inside it, or
+#                            inside a nix build as its build user (below)
+#   test_sandbox_canary      fails the test unless what it runs under holds: the profile refuses
+#                            a denied exec, an outbound connection and a write under a denied
+#                            folder, or the nix build user can reach no person's session or files
 #   test_sandbox_untouched   prints a listing of the real files a test must never write, to
 #                            compare before and after
 #
@@ -16,12 +18,24 @@
 # events; outbound connections over IP (unix sockets stay open); and writes under the real
 # ~/.config/claude-pool, ~/.local/state/claude-pool, ~/.local/state/studio-watch and
 # ~/.local/state/job-health. When sandbox-exec cannot start (a sandbox that refuses another
-# inside it), the test fails rather than run without one. The one exception is a nix build, as
-# in `nix flake check`: this Mac's nix builders refuse any profile but an empty one, so there
-# the test is skipped, saying so, and runs only by hand on the Mac. A build is told by what only
-# a builder sets together: NIX_BUILD_TOP a folder, $out a store path, HOME the builder's
-# /homeless-shelter, and no IN_NIX_SHELL. `nix develop` and nix-shell also set NIX_BUILD_TOP
-# (and IN_NIX_SHELL), so a test run in a dev shell, inside another sandbox, still fails.
+# inside it), the test fails rather than run without one.
+#
+# The one place sandbox-exec can never start is a nix build on a Mac, as in `nix flake check`:
+# nix puts every build under its own minimal profile, and macOS refuses a second one inside it.
+# There the test still runs, in full, as what the build is: a nix build user (_nixbld1 and so
+# on), with no login session and no home of its own. test_sandbox_canary then proves that, and
+# fails the test when any of it is not so: not root, not the user at the Mac's screen, a member
+# of nixbld, launchd's System session (so no Apple event reaches anyone's apps, Messages and
+# Mail included), owning no folder in /Users, and shut out of every person's home folder (so
+# no one's claude-pool, its keys, or their state folders can be read, run or written). What the
+# build user can still run is ssh, ssh-keyscan and a Tailscale CLI outside /Users, so those
+# tests name every such tool by a path in their own temp folder and refuse any other
+# (studio-watch's STUDIO_WATCH_TEST, mac-check.test.zsh's function stubs), and check at the end
+# that only their fakes ran. A build is told by what only a builder sets together: NIX_BUILD_TOP
+# a folder, $out a store path, HOME the builder's /homeless-shelter, and no IN_NIX_SHELL; and
+# the canary, not those variables, is what lets the test go on, so setting them by hand gets
+# nothing past it. `nix develop` and nix-shell also set NIX_BUILD_TOP (and IN_NIX_SHELL), so a
+# test run in a dev shell, inside another sandbox, fails.
 
 typeset -g TEST_SANDBOX_PROFILE='(version 1)
 (allow default)
@@ -38,21 +52,25 @@ typeset -g TEST_SANDBOX_PROFILE='(version 1)
   (subpath (string-append (param "HOME") "/.local/state/studio-watch"))
   (subpath (string-append (param "HOME") "/.local/state/job-health")))'
 
+# Whether this is a nix build's builder (not a dev shell), by what only a builder sets together.
+test_sandbox_in_nix_build() {
+  [[ -d ${NIX_BUILD_TOP:-} && ${out:-} == /nix/store/?* && $HOME == /homeless-shelter && -z ${IN_NIX_SHELL+x} ]]
+}
+
 test_sandbox() { # the test file, its arguments
   emulate -L zsh
-  [[ ${TEST_SANDBOX_CANARY:-} == /* ]] && return 0
+  [[ ${TEST_SANDBOX_CANARY:-} == /* || ${TEST_SANDBOX_MODE:-} == build-user ]] && return 0
   local dir test_status
   dir=$(mktemp -d) || exit 1
   dir=${dir:A} # the sandbox matches resolved paths: /private/var, not /var
   print -r -- $TEST_SANDBOX_PROFILE >$dir/profile.sb
   mkdir $dir/canary
   if ! /usr/bin/sandbox-exec -D HOME=$HOME -D CANARY=$dir/canary -f $dir/profile.sb /usr/bin/true 2>/dev/null &&
-    [[ -d ${NIX_BUILD_TOP:-} && ${out:-} == /nix/store/?* && $HOME == /homeless-shelter && -z ${IN_NIX_SHELL+x} ]]; then
+    test_sandbox_in_nix_build; then
     rm -rf $dir
-    local file=${1:A}
-    [[ $file == */home/* ]] && file=home/${file#*/home/}
-    print -r -- "skip  ${1:t}: sandbox-exec can't start inside this nix build, so it runs only by hand: zsh $file"
-    exit 0
+    typeset -g TEST_SANDBOX_MODE=build-user
+    print -r -- "note  ${1:t} runs as this nix build's user: macOS refuses sandbox-exec inside a nix build"
+    return 0
   fi
   TEST_SANDBOX_CANARY=$dir/canary TEST_SANDBOX_HOME=$HOME /usr/bin/sandbox-exec \
     -D HOME=$HOME -D CANARY=$dir/canary -f $dir/profile.sb ${commands[zsh]:-/bin/zsh} -f $1 "${@[2,-1]}"
@@ -64,6 +82,7 @@ test_sandbox() { # the test file, its arguments
 
 test_sandbox_canary() {
   emulate -L zsh
+  [[ ${TEST_SANDBOX_MODE:-} == build-user ]] && { test_sandbox_build_user; return; }
   local refused=() out
   out=$(/usr/bin/ssh -V 2>&1)
   [[ $out != *OpenSSH* ]] && refused+=(exec)
@@ -87,6 +106,34 @@ test_sandbox_canary() {
     return 0
   fi
   print "FAIL  the sandbox refused only: ${refused:-nothing}; stopping before anything real runs"
+  exit 1
+}
+
+# Inside a nix build: this process is a build user that can reach no person's session or files.
+# Each fact is checked by asking the system, never taken from the environment.
+test_sandbox_build_user() {
+  emulate -L zsh
+  zmodload -F zsh/stat b:zstat
+  zmodload zsh/parameter
+  local -a wrong console owner
+  local manager home
+  zstat -A console +uid /dev/console 2>/dev/null || console=(unknown)
+  (( UID != 0 )) || wrong+=("it is root")
+  [[ $console[1] == <-> && $console[1] != $UID ]] || wrong+=("it is the user at the screen, or that can't be told")
+  (( ${+usergroups[nixbld]} )) || wrong+=("it is not in the nixbld group")
+  manager=$(/bin/launchctl managername 2>/dev/null)
+  [[ $manager == System ]] || wrong+=("its launchd session is ${manager:-unknown}, not System")
+  for home in /Users/*(N/); do
+    zstat -A owner +uid -- $home 2>/dev/null || { wrong+=("$home can't be read"); continue; }
+    if (( owner[1] == UID )); then wrong+=("it owns $home")
+    elif (( owner[1] >= 500 )) && [[ -r $home || -w $home || -x $home ]]; then wrong+=("$home is open to it")
+    fi
+  done
+  if (( ! $#wrong )); then
+    print "ok    a nix build user: not root or the user at the screen, no login session, and every person's home folder is closed to it"
+    return 0
+  fi
+  print -r -- "FAIL  not a nix build user that can reach no one: ${(j:; :)wrong}; stopping before anything runs"
   exit 1
 }
 

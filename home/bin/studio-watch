@@ -29,9 +29,11 @@
 #   never sends a user name or a password, and never runs ssh.
 #
 # It judges only while this Mac's own Tailscale runs and is online, and it has been awake 3
-# minutes; each push needs the same finding on two judged checks in a row and the Studio gone
-# 10 minutes (the FileVault screen seen at home) or 30 (anything else). One push per kind per
-# outage, at most 3, through `claude-pool remote notify --source studio-watch` (claude-pool's
+# minutes; each push needs two judged checks in a row that saw the Studio offline, at most 15
+# minutes apart, and the Studio gone 10 minutes (the FileVault screen seen at home both times)
+# or 30 (anything else). When the two saw different things, it pushes only what both support,
+# down to "went offline", so no pattern of answers at home holds a push back. One push per kind
+# per outage, at most 3, through `claude-pool remote notify --source studio-watch` (claude-pool's
 # local notices: held 23:00 to 08:00 Eastern, one per key per 7 days). The texts say "your Mac
 # Studio", a time and a cause, nothing else.
 #
@@ -141,7 +143,7 @@ typeset -A found_since    # problem -> when it began, for one that opens late (e
 typeset -a looked         # problems this run looked for: those not found are cleared
 typeset -a scan_keys peer
 typeset scan_banner= home= note= backend= self_online= self_user=
-typeset -i notify_ok=0 offline_judged=0
+typeset -i notify_ok=0
 # Tailscale's peers, by position: node ID, host name, online, last seen and key expiry (epoch
 # seconds, 0 for none), first IPv4, OS, DNS name's first label, current address, owner's user
 # ID, and whether it is a sharee's node (Tailscale's ShareeNode: a node of another user this
@@ -483,6 +485,16 @@ message() {
   esac
 }
 
+# What two findings in a row both support, in $REPLY: the finding when they agree; the neutral
+# "may be waiting at the FileVault screen, or Tailscale stopped" when the Studio answered at home
+# with an enrolled server both times; else "went offline", which names no cause.
+pair_kind() {
+  if [[ $1 == $2 ]]; then REPLY=$1
+  elif [[ $1 == (filevault|tailscale|neutral) && $2 == (filevault|tailscale|neutral) ]]; then REPLY=neutral
+  else REPLY=away
+  fi
+}
+
 # ---- one check
 
 # The enrolled node while it is online. Otherwise, at home only, a node that took its place: a
@@ -519,16 +531,33 @@ find_studio() {
 }
 
 # A check that can't judge. When this Mac's own Tailscale is what stops it (signed out, as when
-# its node key expires, stopped, or offline) for an hour, that is the cannot-judge problem,
-# counted from the first such check, so a watcher that can't see is never green. A Mac that just
-# woke is not that: it judges 3 minutes on.
+# its node key expires, stopped, or offline) for an hour awake, that is the cannot-judge problem,
+# so a watcher that can't see is never green. The hour is a spell of such checks, each at most
+# STREAK_GAP after the one before: a longer gap is a sleep (or runs the job missed), and a spell
+# never spans one, so the MacBook's own sleep never counts. A Mac that just woke neither starts
+# nor ends a spell: it judges 3 minutes on.
 cannot_judge() { # why, and 1 when it counts toward cannot-judge
   observe "cannot judge: $1"
   (( $2 )) || return 0
-  [[ -n ${S[blind.since]-} ]] || S[blind.since]=$now
+  num blind.lastAt
+  (( REPLY && now - REPLY <= STREAK_GAP )) && [[ -n ${S[blind.since]-} ]] || S[blind.since]=$now
+  S[blind.lastAt]=$now
   (( now - S[blind.since] >= CANNOT_JUDGE_AFTER )) || return 0
   span $(( now - S[blind.since] ))
   problem cannot-judge "no check could judge for $REPLY: $1 (tailscale status here; sign it in or reconnect)" $S[blind.since]
+}
+
+# A check that judged. It ends a spell of checks that couldn't, and clears cannot-judge, only
+# with the judged check before it at most STREAK_GAP ago: a watcher that can make a pair of
+# findings can push. One judged check among many that can't (or the first after a sleep) does
+# neither, so a Mac that judges only now and then still shows cannot-judge.
+judged() {
+  num judged.at
+  if (( REPLY && now - REPLY <= STREAK_GAP )); then
+    S[blind.since]= S[blind.lastAt]=
+    looked+=(cannot-judge)
+  fi
+  S[judged.at]=$now
 }
 
 watch_studio() {
@@ -539,8 +568,7 @@ watch_studio() {
   (( now - REPLY >= AWAKE_BEFORE_JUDGING )) || { cannot_judge "this Mac just woke" 0; return; }
   [[ $backend == Running ]] || { cannot_judge "this Mac's Tailscale is $backend" 1; return; }
   [[ $self_online == true ]] || { cannot_judge "this Mac is offline" 1; return; }
-  S[blind.since]=
-  looked+=(cannot-judge)
+  judged
 
   if ! find_studio; then
     problem peer-missing "the enrolled Tailscale node is gone and no node of yours with the Studio's name and host key took its place$REPLY (run studio-watch enroll at home)"
@@ -589,9 +617,8 @@ studio_online() {
 }
 
 studio_offline() { # last seen, key expiry (epoch seconds, 0 for none)
-  local -i last_seen=$1 expiry=$2 start count=1 threshold
+  local -i last_seen=$1 expiry=$2 start threshold
   local probe=away kind
-  offline_judged=1
   start=${S[outage.start]:-0}
   # A new outage, or one that began after the Studio came back between two checks.
   if (( ! start || (last_seen > start + 60 && last_seen <= now) )); then
@@ -612,12 +639,19 @@ studio_offline() { # last seen, key expiry (epoch seconds, 0 for none)
   fi
   [[ $probe == other ]] && log "unexpected: the Studio's home address answers with neither enrolled signature"
   observe "offline: ${${probe:#away}:+at home, }$probe"
-  num outage.streakAt
-  [[ ${S[outage.streakKind]-} == $kind ]] && (( now - REPLY <= STREAK_GAP )) &&
-    count=$(( ${S[outage.streakCount]:-0} + 1 ))
-  S[outage.streakKind]=$kind S[outage.streakCount]=$count S[outage.streakAt]=$now
+  # A push needs this finding and the one before it: two judged checks that saw the Studio
+  # offline, at most STREAK_GAP apart (so never across a sleep), with none between that saw it
+  # online (that ends the outage). Checks between that couldn't judge neither make nor break
+  # the pair. Two findings that differ (a home address that answers every other time, a router
+  # that comes and goes) push only what both support, so no pattern of answers holds a push back.
+  num outage.lastAt
+  local -i last_at=$REPLY
+  local last_kind=${S[outage.lastKind]-}
+  S[outage.lastAt]=$now S[outage.lastKind]=$kind
+  (( last_at && now - last_at <= STREAK_GAP )) || return 0
+  pair_kind $last_kind $kind; kind=$REPLY
   [[ $kind == filevault ]] && threshold=$FILEVAULT_AFTER || threshold=$GONE_AFTER
-  (( count >= 2 && now - start >= threshold )) || return 0
+  (( now - start >= threshold )) || return 0
   local -a sent=(${(f)${S[outage.sent]-}})
   (( ${sent[(Ie)$kind]} || $#sent >= 3 )) && return 0
   if snoozed; then
@@ -716,6 +750,8 @@ drill_follow_up() {
 }
 
 # A problem open a day, other than those that mean the push is broken: one push a week.
+# cannot-judge only from a check that is itself in an hour's spell of not judging, never from
+# the first checks after a wake, whose Tailscale may simply not be back yet.
 blind_pushes() {
   (( notify_ok )) || return 0
   local name week key
@@ -723,6 +759,7 @@ blind_pushes() {
   TZ=$ZONE strftime -s week '%G-w%V' $now # lowercase: a notice key is [a-z0-9:._-]
   for name in $BLIND; do
     open_since $name && (( now - REPLY >= BLIND_AFTER )) || continue
+    [[ $name == cannot-judge ]] && (( ! ${+found[cannot-judge]} )) && continue
     key=studio-watch:blind:$name:$week
     (( ${sent[(Ie)$key]} )) && continue
     if push blind:$name $key "Studio watch needs a look" \
@@ -752,8 +789,6 @@ cmd_check() {
   else
     watch_studio
   fi
-  # Two findings make a pair only with no other check between them.
-  (( offline_judged )) || S[outage.streakKind]= S[outage.streakCount]= S[outage.streakAt]=
   daily_push_path
   drill_follow_up
   blind_pushes
@@ -801,10 +836,27 @@ enroll_studio() { # router, peer name, home address
       [[ $p_os[i] == macOS && ${(L)p_host[i]} == *studio* ]] && picked+=($i)
     fi
   done
+  # A reinstall leaves the old node listed, offline, under the same name: of two or more, the one
+  # online is the Studio.
+  if (( $#picked > 1 )); then
+    local -a up=()
+    for i in $picked; [[ $p_online[i] == true ]] && up+=($i)
+    (( $#up == 1 )) && picked=($up)
+  fi
   if (( $#picked != 1 )); then
-    local -a macs
-    for (( i = 1; i <= $#p_id; i++ )); own_node $i && [[ $p_online[i] == true && $p_os[i] == macOS ]] && macs+=($p_host[i])
-    die "found $#picked Tailscale machines of yours for ${2:-a Mac named like studio}; name it with --peer (your online Macs: ${(j:, :)macs:-none})"
+    # Each by the first label of its Tailscale DNS name, which no other node has, unlike a host
+    # name: the one --peer takes for sure.
+    local -a named=() macs=()
+    local state
+    for i in $picked; do
+      [[ $p_online[i] == true ]] && state=online || state=offline
+      named+=("$p_dns[i] ($state)")
+    done
+    for (( i = 1; i <= $#p_id; i++ )); own_node $i && [[ $p_online[i] == true && $p_os[i] == macOS ]] && macs+=($p_dns[i])
+    if (( $#named )); then
+      die "found $#picked Tailscale machines of yours for ${2:-a Mac named like studio}: ${(j:, :)named}; name one with --peer <name>"
+    fi
+    die "found no Tailscale machine of yours for ${2:-a Mac named like studio}; name it with --peer <name> (your online Macs: ${(j:, :)macs:-none})"
   fi
   i=$picked[1]
   local id=$p_id[i] host=$p_host[i]

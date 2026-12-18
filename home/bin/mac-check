@@ -20,11 +20,19 @@ readonly MAX_LOCK_MINUTES=5
 readonly MAX_BACKUP_AGE_DAYS=3
 readonly MAX_DISK_PERCENT=85
 readonly STUDIO_WATCH_STALE=3600 STUDIO_WATCH_AWAKE=900 # seconds
+readonly STUDIO_WATCH_LABEL=org.nix-community.home.studio-watch
 
-# studio-watch's job health, as one line in $REPLY; 1 when the check fails.
+# studio-watch's job and its job health, as one line in $REPLY; 1 when the check fails. Its
+# job is asked of launchd first: mac-check often runs right after a wake (at 21:00 the MacBook
+# is often asleep), before studio-watch has had its turn, so its job health alone can't tell a
+# job that stopped from one about to run. A job that isn't loaded, or whose last run exited
+# with an error, fails whatever the time; a file more than an hour old fails once this Mac has
+# been awake 15 minutes.
 studio_watch_state() {
-  local health=${JOB_HEALTH_DIR:-$HOME/.local/state/job-health}/studio-watch.json fields ran awake=0 line
-  [[ -r $health ]] || { REPLY="no job health (is the studio-watch job loaded? launchctl list | grep studio-watch)"; return 1; }
+  local health=${JOB_HEALTH_DIR:-$HOME/.local/state/job-health}/studio-watch.json fields ran awake=0 line job
+  job=$(launchctl print gui/$UID/$STUDIO_WATCH_LABEL 2>/dev/null) ||
+    { REPLY="its job isn't loaded in launchd (rebuild the dotfiles here, or launchctl list | grep studio-watch)"; return 1; }
+  [[ -r $health ]] || { REPLY="no job health (has the studio-watch job run? ~/Library/Logs/studio-watch.log)"; return 1; }
   fields=$(jq -r 'if (.ok | type) == "boolean" and (.ran_at | type) == "string"
     then "\(.ok)\u001f\(.ran_at)\u001f\(.summary // "" | gsub("[[:cntrl:]]"; " "))" else empty end' $health 2>/dev/null)
   local -a f=("${(@ps:\x1f:)fields}")
@@ -39,6 +47,11 @@ studio_watch_state() {
   done
   local -i age=$(( EPOCHSECONDS - ran ))
   [[ $f[1] == true ]] || { REPLY="failing: $f[3] (studio-watch status)"; return 1; }
+  # A run that never got to write job health (its program gone, say) leaves only this behind.
+  if [[ $job =~ $'(^|\n)[[:space:]]*last exit code = ([0-9]+)' ]] && (( match[2] )); then
+    REPLY="its job last exited $match[2], so its job health is from an earlier run (~/Library/Logs/studio-watch.log)"
+    return 1
+  fi
   if (( age > STUDIO_WATCH_STALE && EPOCHSECONDS - awake >= STUDIO_WATCH_AWAKE )); then
     REPLY="last ran $(( age / 60 )) min ago, so the job isn't running (launchctl list | grep studio-watch)"
     return 1
@@ -140,9 +153,10 @@ if whence herdr >/dev/null && [[ -f $HOME/Library/LaunchAgents/$HERDR_SERVER_LAB
 fi
 
 # Studio watch (home/bin/studio-watch), only on the Mac that studioWatch.host in local/config.json
-# names: its job health is there, ok, and from the last hour once this Mac has been awake 15
-# minutes, so a job that isn't loaded or never runs fails here too. This banner reaches me even
-# when the watch's own push path is what broke.
+# names: its job is loaded and its last run didn't exit with an error, and its job health is
+# there, ok, and from the last hour once this Mac has been awake 15 minutes, so a job that
+# isn't loaded or never runs fails here too, even when mac-check runs just after a wake. This
+# banner reaches me even when the watch's own push path is what broke.
 watch_host=$(local_config '.studioWatch.host' 2>/dev/null)
 if [[ -n $watch_host && ${(L)watch_host} == "${(L)$(scutil --get LocalHostName 2>/dev/null)}" ]]; then
   studio_watch_state

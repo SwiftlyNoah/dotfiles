@@ -4,7 +4,8 @@
 # snooze, and the files it keeps. Run: zsh home/bin/studio-watch.test.zsh
 # It runs under sandbox-exec (home/lib/test-sandbox.zsh), which refuses ssh, ssh-keyscan,
 # Tailscale, claude-pool, osascript and outbound connections, and proves it before anything
-# runs. studio-watch runs as its own zsh -f in test mode (STUDIO_WATCH_TEST=1), so it refuses to
+# runs; inside a nix build, which refuses sandbox-exec, it runs as the build user, which its
+# canary proves can reach no one's session or files. studio-watch runs as its own zsh -f in test mode (STUDIO_WATCH_TEST=1), so it refuses to
 # start unless every tool it would run is one of the fakes below, in this test's temp folder.
 # The fakes read a made-up world (node IDs in 100.64.0.0/10, keys made up here, a router on
 # 192.168.77.0/24) and log their arguments; the clock is STUDIO_WATCH_NOW.
@@ -111,8 +112,9 @@ tailnet() { # Studio online (true or false), last seen (epoch, 0 for the zero ti
   # name=value: self (online), backend, id, ip, expiry (epoch), user (the Studio node's owner;
   # this Mac's is 5001), sharee (true: a node of a user this tailnet shared a node with), also
   # (the ID of a second node with the Studio's name, offline since the same time, as an old
-  # node left listed after a reinstall)
+  # node left listed after a reinstall; also_online=true puts it online too)
   local online=$1 seen=$2 self=true backend=Running id=$STUDIO_ID ip=$TS_IP expiry=0 user=5001 sharee=false also= kv
+  local also_online=false
   shift 2
   for kv; local $kv
   local seen_iso=0001-01-01T00:00:00Z expiry_iso=
@@ -120,7 +122,7 @@ tailnet() { # Studio online (true or false), last seen (epoch, 0 for the zero ti
   (( expiry )) && { iso $expiry; expiry_iso=$REPLY; }
   jq -n --arg backend $backend --argjson self $self --arg id $id --arg ip $ip --argjson online $online \
     --arg seen "$seen_iso" --arg expiry "$expiry_iso" --argjson user $user --argjson sharee $sharee \
-    --arg also "$also" '
+    --arg also "$also" --argjson also_online $also_online '
     {BackendState: $backend, Self: {HostName: "laptop-test", Online: $self, UserID: 5001},
      Peer: ({"nodekey:aa01": ({ID: $id, HostName: "studio-test", DNSName: "studio-test.example.ts.net.",
        OS: "macOS", Online: $online, LastSeen: $seen, TailscaleIPs: [$ip, "fd7a:115c:a1e0::7"],
@@ -128,7 +130,7 @@ tailnet() { # Studio online (true or false), last seen (epoch, 0 for the zero ti
        + (if $sharee then {ShareeNode: true} else {} end)
        + (if $expiry == "" then {} else {KeyExpiry: $expiry} end))}
        + (if $also == "" then {} else {"nodekey:aa02": {ID: $also, HostName: "studio-test",
-         DNSName: "studio-test-1.example.ts.net.", OS: "macOS", Online: false, LastSeen: $seen,
+         DNSName: "studio-test-1.example.ts.net.", OS: "macOS", Online: $also_online, LastSeen: $seen,
          TailscaleIPs: ["100.64.0.8"], UserID: 5001}} end))}' \
     >$W/tailscale.json
 }
@@ -223,9 +225,29 @@ check "enroll refuses a Studio that is offline" '(( st == 2 )) && [[ $err == *"o
 for who in user=7002 sharee=true; do
   tailnet true $now $who; sw enroll
   check "enroll refuses a node with the Studio's name and keys but $who" \
-    '(( st == 2 )) && [[ $err == *"found 0 Tailscale machines of yours"* && $(state enrolled.id) == $STUDIO_ID ]]'
+    '(( st == 2 )) && [[ $err == *"found no Tailscale machine of yours"* && $(state enrolled.id) == $STUDIO_ID ]]'
 done
+# Reinstalled: a new node online with the Studio's name, the old one still listed offline under
+# the same name. The online one is the Studio, found alone or by the name both share.
+for how in "" "--peer studio-test"; do
+  rm -rf $S
+  tailnet true $now id=nStudio0002CNTRL ip=100.64.0.9 also=$STUDIO_ID; scan 100.64.0.9 normal
+  sw enroll ${=how}
+  check "enroll ${how:-alone} beside the old node left offline: takes the one online" \
+    '(( st == 0 )) && [[ $(state enrolled.id) == nStudio0002CNTRL ]]'
+done
+# Two online with one name: it names each by its DNS label, which --peer then takes.
+tailnet true $now also=nStudio0003CNTRL also_online=true; scan 100.64.0.8 normal
+sw enroll
+check "enroll with two online nodes of one name: refused, naming each by its DNS label" \
+  '(( st == 2 )) && [[ $err == *"found 2 Tailscale machines of yours for a Mac named like studio: studio-test (online), studio-test-1 (online); name one with --peer <name>"* ]]'
+sw enroll --peer studio-test-1 --lan $LAN
+check "enroll --peer with a DNS label the hint gave: enrolled" \
+  '(( st == 0 )) && [[ $(state enrolled.id) == nStudio0003CNTRL ]]'
+rm -rf $S
 tailnet true $now
+sw enroll
+(( st == 0 )) || fail "enroll again after the two-node rows" "$out $err"
 tailnet true $now; sw enroll --prelogin
 check "enroll --prelogin refuses while the Studio is online" '(( st == 2 )) && [[ $err == *"online on Tailscale"* ]]'
 prelogin prelogin
@@ -359,6 +381,28 @@ at_check $(( t1 + 2100 )); at_check $(( t1 + 2400 ))
 pushes; check "then home, at the FileVault screen: the precise push too" \
   '(( REPLY == 2 )) && [[ ${${(f)"$(pushed)"}[2]} == studio-watch:filevault:$t1\|* ]]'
 
+# ---- findings that change from check to check
+# Two findings in a row that differ push only what both support, so a home address that answers
+# every other time (a flaky Wi-Fi before the unlock, or someone dropping the probe), a stranger's
+# answer every other time, or a router that comes and goes can't hold the warning back while
+# the Studio is gone for hours. Each row: what the Studio showed before the unlock when
+# enrolled, what the odd and the even checks see, and the one push that comes at 30 minutes.
+for enrolled odd even kind in normal none normal away prelogin prelogin none away \
+  prelogin prelogin other away prelogin prelogin normal neutral prelogin normal away away \
+  normal normal away away; do
+  fresh; prelogin $enrolled
+  t1=$(( T0 + 1000 ))
+  for (( m = 5; m <= 120; m += 5 )); do
+    if (( m / 5 % 2 )); then outage $t1 $odd; else outage $t1 $even; fi
+    at_check $(( t1 + m * 60 ))
+    (( m == 25 )) && { pushes; pushes_at_25=$REPLY; }
+    (( m == 30 )) && { pushes; pushes_at_30=$REPLY; }
+  done
+  pushes
+  check "before unlock $enrolled, then $odd and $even by turns for 2 hours: one $kind push, at 30 minutes" \
+    '(( pushes_at_25 == 0 && pushes_at_30 == 1 && REPLY == 1 )) && [[ $(pushed) == "studio-watch:$kind:$t1|"* ]]'
+done
+
 # ---- a Tailscale key that expired
 
 fresh
@@ -389,39 +433,79 @@ tailnet false $T0 backend=Stopped
 for m in 55 60; at_check $(( T0 + m * 60 ))
 pushes; check "this Mac's Tailscale stopped: cannot judge, no push" '(( REPLY == 0 )) && health ".ok"'
 # This Mac's own Tailscale signed out (its node key expired) or offline for good: no check can
-# judge. That is a problem of its own after an hour, pushed a day after it began, so the
-# watcher is never blind with every signal green.
+# judge. An hour of that awake is a problem of its own, pushed once it has been open a day and a
+# check is again an hour into such a spell, so the watcher is never blind with every signal
+# green, and a sleep never counts as time it couldn't judge.
+spell() { # from $1, a check every 5 minutes for $2 minutes, this Mac awake since 10 minutes before
+  local -i t
+  woke $(( $1 - 600 ))
+  for (( t = $1; t <= $1 + $2 * 60; t += 300 )) at_check $t
+}
 for why in backend=NeedsLogin self=false; do
   fresh
   tailnet false $T0 $why; network home; scan $LAN none
-  at_check $(( T0 + 300 )); at_check $(( T0 + 1800 ))
-  check "$why for 25 minutes: no problem yet" 'health ".ok"'
+  spell $(( T0 + 300 )) 55
+  check "$why for 55 minutes: no problem yet" 'health ".ok"'
   at_check $(( T0 + 3900 ))
   check "$why for an hour: cannot-judge, no Studio push" \
+    'health ".summary | startswith(\"cannot-judge: no check could judge for 1h 0m\")" && [[ ! -s $W/pushes ]]'
+  spell $(( T0 + 86400 + 600 )) 55
+  check "$why a day on, after a sleep, 55 minutes into a new spell: still open, no push yet" \
     'health ".summary | startswith(\"cannot-judge: \")" && [[ ! -s $W/pushes ]]'
-  for d in 1 2 3 4; at_check $(( T0 + d * 86400 + 600 ))
-  check "$why a day after it began: one Studio watch needs a look push" \
+  at_check $(( T0 + 86400 + 600 + 3600 ))
+  check "$why a day on, an hour into a new spell: one Studio watch needs a look push" \
     '[[ $(pushed) == "studio-watch:blind:cannot-judge:2026-w51|Studio watch needs a look|The MacBook can'"'"'t watch your Mac Studio right now (the MacBook'"'"'s own Tailscale is signed out, stopped or offline). Run studio-watch status on the MacBook." ]]'
-  for d in 5 6 40; at_check $(( T0 + d * 86400 + 600 ))
+  for d in 5 6 40; spell $(( T0 + d * 86400 + 600 )) 60
   pushes; check "$why for weeks: one push a week, job health failing all along" \
     '(( REPLY == 3 )) && health ".ok == false"'
-  tailnet false $T0; at_check $(( T0 + 40 * 86400 + 900 ))
-  problems; check "$why, then a judged check: cleared" '[[ $REPLY != *cannot-judge* ]]'
+  tailnet false $T0; at_check $(( T0 + 40 * 86400 + 4500 ))
+  problems; check "$why, then one judged check: not cleared yet" '[[ $REPLY == *cannot-judge* ]]'
+  at_check $(( T0 + 40 * 86400 + 4800 ))
+  problems; check "$why, then two judged checks in a row: cleared" '[[ $REPLY != *cannot-judge* ]]'
 done
 fresh
 tailnet false $T0 backend=NeedsLogin
 for h in 1 2 5 30 50; { woke $(( T0 + h * 3600 - 60 )); at_check $(( T0 + h * 3600 )); }
 check "checks only ever a minute after a wake, Tailscale not back yet: no cannot-judge" \
   'health ".ok" && [[ ! -s $W/pushes ]]'
-# A check that can't judge between two that do breaks the pair.
+# One check that couldn't judge, then a day asleep, then a wake where Tailscale takes minutes to
+# come back (a captive portal): the sleep is no time spent blind.
+fresh
+tailnet false $T0 self=false; network home; scan $LAN none
+at_check $(( T0 + 300 ))
+woke $(( T0 + 86400 ))
+at_check $(( T0 + 86400 + 60 )); at_check $(( T0 + 86400 + 300 ))
+check "one check that can't judge, a day asleep, 5 minutes awake still offline: no cannot-judge, no push" \
+  'health ".ok" && [[ ! -s $W/pushes && $(problems; print $REPLY) != *cannot-judge* ]]'
+# The same with two hours of the tailscale command failing in place of the sleep.
+fresh
+tailnet false $T0 self=false; network home; scan $LAN none
+at_check $(( T0 + 300 ))
+print fail >$W/tailscale.mode
+for (( t = T0 + 600; t <= T0 + 7200; t += 300 )) at_check $t
+print ok >$W/tailscale.mode
+at_check $(( T0 + 7500 ))
+problems; check "one check that can't judge, two hours of tailscale failing, then another: no cannot-judge" \
+  '[[ $REPLY != *cannot-judge* && ! -s $W/pushes ]]'
+# A check that can't judge between two judged findings neither makes nor breaks their pair.
 fresh
 t1=$(( T0 + 1000 ))
 outage $t1 none; at_check $(( t1 + 1500 ))
 tailnet false $t1 self=false; at_check $(( t1 + 1800 ))
 tailnet false $t1; at_check $(( t1 + 2100 ))
-pushes; check "a check that can't judge between two that do: no pair, no push" '(( REPLY == 0 ))'
-at_check $(( t1 + 2400 ))
-pushes; check "the next judged check makes the pair" '(( REPLY == 1 ))'
+pushes; check "a check that can't judge between two judged findings 10 minutes apart: they pair, the push goes" \
+  '(( REPLY == 1 )) && [[ $(pushed) == studio-watch:network:$t1\|* ]]'
+# Judged only every 20 minutes, three checks that can't judge between each: no two findings close
+# enough to pair, so no Studio push, but a watcher that seldom judges is blind: cannot-judge.
+fresh
+t1=$(( T0 + 1000 ))
+outage $t1 none
+for (( i = 1; i <= 16; i++ )); do
+  if (( i % 4 )); then tailnet false $t1 self=false; else tailnet false $t1; fi
+  at_check $(( t1 + 600 + i * 300 ))
+done
+check "judged only every 20 minutes: no pair and no Studio push, but cannot-judge after an hour" \
+  '[[ ! -s $W/pushes ]] && health ".summary | startswith(\"cannot-judge: \")"'
 # A judged check, then this Mac asleep 8 hours: the old finding doesn't make a pair.
 fresh
 tailnet false $T0; network home; scan $LAN none

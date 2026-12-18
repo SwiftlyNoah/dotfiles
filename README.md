@@ -334,10 +334,11 @@ GitHub Actions runs the same thing, plus a dry-run build of the whole Mac, on ev
 
 Two of the zsh tests drive code that could reach ssh, Tailscale, claude-pool or Apple events,
 so they put themselves under `sandbox-exec` first (`home/lib/test-sandbox.zsh`): `mac-check`'s
-and `studio-watch`'s. This Mac's nix builders refuse a sandbox inside the build, so in
-`nix flake check` those two print "skip ... runs only by hand" and pass. Only a real build
-skips: in a `nix develop` shell or under another sandbox they fail. Run them by hand after
-changing `mac-check`, `studio-watch` or the sandbox:
+and `studio-watch`'s. macOS refuses a sandbox inside the one nix puts every build under, so in
+`nix flake check` they run in full as the nix build user instead, once their canary has proved
+that user is not root or the person at the screen, has no login session, and is shut out of
+every home folder in `/Users`; if any of that fails, so does the check. Nothing is skipped. In a
+`nix develop` shell or under another sandbox they fail. By hand, they run sandboxed:
 
 ```sh
 zsh home/bin/mac-check.test.zsh
@@ -680,9 +681,12 @@ every 5 minutes and tells my phone instead:
   user name or password.
 - **What it says.** Gone 10 minutes with the before-unlock server seen twice at home: "Studio
   waits at FileVault". Gone 30 minutes otherwise: off Tailscale, off the network, or, away from
-  home, gone without a known cause. It judges only while the MacBook's own Tailscale is online
-  and it has been awake 3 minutes, so a MacBook that just woke or lost its network says
-  nothing. One push per kind per outage, at most 3, through `claude-pool remote notify`
+  home, gone without a known cause. Each needs two checks in a row, at most 15 minutes apart,
+  that saw the Studio offline; when they saw different things (a home address that answers
+  only every other time, a router that comes and goes), the push says only what both support,
+  down to "went offline", so no pattern of answers holds it back. It judges only while the
+  MacBook's own Tailscale is online and it has been awake 3 minutes, so a MacBook that just
+  woke or lost its network says nothing about the Studio. One push per kind per outage, at most 3, through `claude-pool remote notify`
   (claude-pool's local notices, held 23:00 to 08:00 Eastern), with a time and a cause, never a
   host name or address. `studio-watch snooze 3d` before turning the Studio off on purpose (14
   days at most; job health and mac-check say it is snoozed until it ends).
@@ -698,11 +702,15 @@ every 5 minutes and tells my phone instead:
   reinstalled while its old node stays listed offline), it takes that node at home only when
   it has the Studio's name, is signed in as my own Tailscale user (`enroll` picks only such a
   node too) and shows the enrolled host keys; otherwise it says the node is missing, or keeps
-  watching the old one, until I run `studio-watch enroll` again.
+  watching the old one, until I run `studio-watch enroll` again. With the old node still listed
+  under the same name, `enroll` takes the one that is online; when it can't tell, it names each
+  by its Tailscale DNS name, for `--peer`.
 - **When it can't watch.** Each way it goes blind fails its job health and mac-check's Studio
   watch line: not enrolled, the Studio's node gone, its host key changed, its home address
   silent while it is up, the tailscale command failing, the MacBook's own Tailscale signed out,
-  stopped or offline for an hour (`cannot-judge`), a failed drill, and the push path broken or
+  stopped or offline for an hour awake, or judging too seldom to pair two checks
+  (`cannot-judge`; a sleep never counts, and it pushes only from a check an hour into such a
+  spell), a failed drill, and the push path broken or
   no phone with push. All but the last two also send "Studio watch needs a look" once a week
   when they last a day; those two can't push, so they show only in job health, mac-check and
   `studio-watch status`. On
@@ -739,8 +747,9 @@ mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 11/11 pass
 The last line is made to be pasted as evidence. It runs every night, and stays quiet unless
 something fails. Notifications fail too when macOS has muted terminal-notifier, since every
 job here alerts through it. On the Mac that watches the Studio, a twelfth line, Studio watch,
-fails when studio-watch's job health is missing, failing, or more than an hour old once the
-Mac has been awake 15 minutes.
+fails when studio-watch's job isn't loaded or its last run exited with an error (checked even
+right after a wake, when mac-check runs if the Mac slept through 21:00), or its job health is
+missing, failing, or more than an hour old once the Mac has been awake 15 minutes.
 
 Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-crashes`, `mac-update`, `mac-slop`,
 `repo-push`, `mac-backup`, `agent-browser-doctor`, `once`, `hold`, `studio-watch`) also leaves its last result in
@@ -983,7 +992,7 @@ home/
   lib/herdr-session.zsh   whether the herdr server runs in the login session
   lib/local-config.zsh    reads your own settings
   lib/job-health.zsh      each scheduled job's last result, in ~/.local/state/job-health
-  lib/test-sandbox.zsh    runs a test under sandbox-exec, so a forgotten stub can't reach ssh, Tailscale or Apple events
+  lib/test-sandbox.zsh    runs a test under sandbox-exec (in a nix build, as a build user it proves reaches no one), so a forgotten stub can't reach ssh, Tailscale or Apple events
   lib/workspace-author.zsh commits as the person a shared account's workspace names
   lib/agent-browser-mcp/  the browser server's npm pin
 docs/                     forwards the old GitHub Pages link to noahbrauner.com/lilac-moon
