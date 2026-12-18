@@ -184,7 +184,10 @@
         # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh),
         # and the guard hook's (home/.claude/hooks/guard.test.mjs); node also lets once.test.zsh
         # run its guard cross checks. Each stubs the tools it calls (repo-push's pushes go to bare
-        # repos it makes) and writes only to temp folders.
+        # repos it makes) and writes only to temp folders. The two that put themselves under
+        # sandbox-exec (mac-check.test.zsh and studio-watch.test.zsh, home/lib/test-sandbox.zsh)
+        # print "skip" here when this Mac's nix builders refuse their profile, as they do today:
+        # they run by hand (zsh home/bin/<file>) on the Mac.
         # zsh -f, since nix-darwin's /etc/zshenv would otherwise reset PATH to the Mac's, without node.
         tests =
           pkgs.runCommand "tests"

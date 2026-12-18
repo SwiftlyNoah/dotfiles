@@ -332,6 +332,17 @@ the bar (`home/.config/sketchybar/test/run.sh`) and of Hammerspoon's config
 (`home/.hammerspoon/test/run.sh`, which loads all of `init.lua` against a stub of Hammerspoon).
 GitHub Actions runs the same thing, plus a dry-run build of the whole Mac, on every push.
 
+Two of the zsh tests drive code that could reach ssh, Tailscale, claude-pool or Apple events,
+so they put themselves under `sandbox-exec` first (`home/lib/test-sandbox.zsh`): `mac-check`'s
+and `studio-watch`'s. This Mac's nix builders refuse a sandbox inside the build, so in
+`nix flake check` those two print "skip ... runs only by hand" and pass. Run them by hand after
+changing `mac-check`, `studio-watch` or the sandbox:
+
+```sh
+zsh home/bin/mac-check.test.zsh
+zsh home/bin/studio-watch.test.zsh
+```
+
 ## Staying up to date
 
 There are attacks on old software every day, so everything here runs the latest version,
@@ -677,15 +688,22 @@ every 5 minutes and tells my phone instead:
   node, home address, host keys and banner, and the router. Then restart the Studio from the
   Apple menu (not `noah restart`, which skips the FileVault screen) and run
   `studio-watch enroll --prelogin` while it waits there, which records whether the server before
-  the unlock can be told apart (`distinct`: keys, banner or none). With none, the warning at
-  home says the Studio may be waiting at the FileVault screen. claude-pool's local notices must
-  be on: `claude-pool remote local-notices on --sources studio-watch`.
+  the unlock can be told apart (`distinct`: keys, banner or none): only a host key or banner
+  one server shows and the other doesn't counts. With none, or an answer both could give, the
+  warning at home says the Studio may be waiting at the FileVault screen. claude-pool's local
+  notices must be on: `claude-pool remote local-notices on --sources studio-watch`.
+- **A new Tailscale node.** If the Studio comes back as a new node (signed in again), it takes
+  that node at home only when it has the Studio's name, is signed in as my own Tailscale user
+  (not shared in) and shows the enrolled host keys; otherwise it says the node is missing until
+  I run `studio-watch enroll` again.
 - **When it can't watch.** Each way it goes blind (not enrolled, the Studio's node gone, its
-  host key changed, the tailscale command failing, the push path broken, no phone with push, a
-  failed drill) fails its job health and mac-check's Studio watch line, and one that lasts a day
-  sends "Studio watch needs a look" once a week. On the first Sunday of each month, from 19:00,
-  it sends one notice and checks that APNs took it, the one proof that a warning would reach
-  me (`studio-watch drill off` stops it). `studio-watch status` shows all of it.
+  host key changed, its home address silent while it is up, the tailscale command failing, the
+  push path broken, no phone with push, a failed drill) fails its job health and mac-check's
+  Studio watch line, and one that lasts a day sends "Studio watch needs a look" once a week. On
+  the first Sunday of each month, from 19:00 (or, missed then, later that month between 08:00
+  and 21:00), it sends one notice and checks that APNs took it within 2 hours, the one proof
+  that a warning would reach me (`studio-watch drill off` stops it). `studio-watch status`
+  shows all of it.
 - **What it can't do.** Nothing is sent while the MacBook sleeps; a warning still due comes
   about 13 minutes after it wakes, with the true start time. It assumes the Studio never sleeps
   (`pmset sleep 0`).
