@@ -1,4 +1,5 @@
-# The shared browsers, sourced by home/bin/agent-browser-chrome and agent-browser-mcp.
+# The shared browsers, sourced by home/bin/agent-browser, agent-browser-chrome and
+# agent-browser-mcp.
 #
 # Each is its own Chrome, with its own profile and debugging port, so what one is signed in
 # to never reaches agents driving the other. They are listed under "browsers" in your local
@@ -146,13 +147,58 @@ agent_browser_downloading() {
   [[ -n $pid ]] && lsof -p $pid -Fn 2>/dev/null | grep -q '\.crdownload$'
 }
 
+# Whether its DevTools port answers.
+agent_browser_up() {
+  curl -fsS --max-time 1 "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1
+}
+
 # Waits up to $1 seconds for its DevTools port to answer.
 agent_browser_wait_up() {
   local -i tries=$(( $1 * 5 ))
   while (( tries-- > 0 )); do
-    curl -fsS --max-time 1 "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1 && return 0
+    agent_browser_up && return 0
     sleep 0.2
   done
+  return 1
+}
+
+# Sessions often start together (a pool switch restarts every one of them), and noah-os's
+# `noah signin` may start a browser beside them. This lock makes them take turns, so only one
+# starts a Chrome or installs the browser server. The kernel drops it if the process dies, so it
+# can never go stale. Held by the whole process until agent_browser_unlock.
+agent_browser_lock() {
+  zmodload zsh/system
+  local dir="$HOME/.local/share/agent-browser"
+  mkdir -p "$dir"
+  touch "$dir/.lock"
+  typeset -gi AGENT_BROWSER_LOCK_FD
+  zsystem flock -t 120 -f AGENT_BROWSER_LOCK_FD "$dir/.lock"
+}
+agent_browser_unlock() {
+  zsystem flock -u $AGENT_BROWSER_LOCK_FD
+}
+
+# Starts its Chrome unless its DevTools port already answers, and waits up to 20 seconds for it
+# to: through its launchd agent when that is loaded (now, rather than after launchd's restart
+# delay), else, before the first rebuild that adds the agent, through Launch Services, so it
+# outlives the caller. Returns 0 once it answers, 1 if it doesn't, and 75 while it is held closed
+# for a logout or a Chrome update (home/bin/agent-browser-chrome starts it after). The caller
+# holds agent_browser_lock.
+agent_browser_ensure() {
+  agent_browser_up && return 0
+  if agent_browser_logout_pending || agent_browser_hold_pending; then
+    print -u2 -- "agent-browser: the $ID Chrome is held closed for a logout or a Chrome update; not starting it now"
+    return 75
+  fi
+  if launchctl print "gui/$UID/$LABEL" >/dev/null 2>&1; then
+    launchctl kickstart "gui/$UID/$LABEL" || return 1
+  else
+    agent_browser_prepare
+    agent_browser_args
+    open -gna "Google Chrome" --args "${reply[@]}" || return 1
+  fi
+  agent_browser_wait_up 20 && return 0
+  print -u2 -- "agent-browser: the $ID Chrome did not start on port $PORT"
   return 1
 }
 

@@ -11,13 +11,10 @@
 #   agent-browser-mcp [id]   (an id overrides the folder)
 emulate -L zsh
 setopt err_exit no_unset pipe_fail
-zmodload zsh/system
 source "${0:A:h:h}/lib/agent-browser.zsh"
 
 instance=${1:-$(agent_browser_for $PWD)}
 agent_browser_instance $instance
-
-up() { curl -fsS --max-time 1 "http://127.0.0.1:$PORT/json/version" >/dev/null 2>&1; }
 
 # The version lives in ../lib/agent-browser-mcp/package-lock.json. It is installed once per
 # lockfile into its own folder, shared by both browsers, and run directly: `npx` asks the
@@ -28,18 +25,14 @@ readonly SHARED="$HOME/.local/share/agent-browser"
 readonly MCP_DIR="$SHARED/mcp-$(shasum -a 256 "$PIN/package-lock.json" | cut -c1-12)"
 readonly MCP_BIN="$MCP_DIR/node_modules/.bin/chrome-devtools-mcp"
 
-# Sessions often start together (a pool switch restarts every one of them). The lock makes
-# them take turns, so only one starts a Chrome or installs the server. The kernel drops it
-# if this process dies, so it can never go stale.
-mkdir -p "$SHARED"
-touch "$SHARED/.lock"
-zsystem flock -t 120 -f lock_fd "$SHARED/.lock"
+# Sessions take turns starting a Chrome and installing the server (agent_browser_lock).
+agent_browser_lock
 
 # Chrome updates itself on disk while it runs, and the running copy then can't start a
 # renderer for any new tab (every new page hangs, old tabs keep working). So when the
 # version on disk has moved on, restart it (the profile, its sign-ins, its tabs and who
 # owns each survive). One that is downloading is left for a later session to restart.
-if up; then
+if agent_browser_up; then
   running=$(curl -fsS --max-time 1 "http://127.0.0.1:$PORT/json/version" |
     sed -nE 's/.*"Browser": *"[^/]*\/([^"]+)".*/\1/p')
   on_disk=$(defaults read "/Applications/Google Chrome.app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || true)
@@ -49,20 +42,8 @@ if up; then
   fi
 fi
 
-if ! up; then
-  if launchctl print "gui/$UID/$LABEL" >/dev/null 2>&1; then
-    # Start it now rather than after launchd's restart delay.
-    launchctl kickstart "gui/$UID/$LABEL"
-  else
-    # Before the first rebuild that adds the launchd agent. Started through Launch
-    # Services, so it outlives the session that started it.
-    agent_browser_prepare
-    agent_browser_args
-    open -gna "Google Chrome" --args "${reply[@]}"
-  fi
-  for _ in {1..100}; do up && break; sleep 0.2; done
-  up || { print -u2 -- "agent-browser: the $instance Chrome did not start on port $PORT"; exit 1; }
-fi
+# The same start as `agent-browser ensure <id>` (home/bin/agent-browser).
+agent_browser_ensure
 
 if [[ ! -x $MCP_BIN ]]; then
   rm -rf "$MCP_DIR"
@@ -84,7 +65,7 @@ if ! grep -qF "$WINDOWED" "$MCP_CONTEXT"; then
     print -u2 -- "agent-browser: chrome-devtools-mcp changed; pages open as background tabs, where 1Password can't sign in"
 fi
 
-zsystem flock -u $lock_fd
+agent_browser_unlock
 
 # Through background.mjs, so agents' pages never come in front of my apps. No usage
 # statistics, and no page URLs sent to Google's field-data service.
