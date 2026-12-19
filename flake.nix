@@ -184,7 +184,11 @@
         # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh),
         # and the guard hook's (home/.claude/hooks/guard.test.mjs); node also lets once.test.zsh
         # run its guard cross checks. Each stubs the tools it calls (repo-push's pushes go to bare
-        # repos it makes) and writes only to temp folders.
+        # repos it makes) and writes only to temp folders. The two that put themselves under
+        # sandbox-exec by hand (mac-check.test.zsh and studio-watch.test.zsh) can't here, since
+        # macOS refuses a sandbox inside nix's own: they run in full as the build user, once
+        # their canary proves it reaches no person's session or files (home/lib/test-sandbox.zsh,
+        # checked by home/lib/test-sandbox.test.zsh). None is ever skipped.
         # zsh -f, since nix-darwin's /etc/zshenv would otherwise reset PATH to the Mac's, without node.
         tests =
           pkgs.runCommand "tests"
@@ -368,6 +372,39 @@
             ) == [ "backup.targets: two targets this Mac serves have the same name (in any case)" ]
           ) "two served targets whose names differ only in case are refused";
           pkgs.runCommand "backup-serve" { } "touch $out";
+
+        # studio-watch's job (home.nix): only on the Mac `studioWatch.host` names (a made-up one here),
+        # at minutes 0, 5, ... 55 as 12 calendar entries, while every other calendar job keeps its one.
+        studio-watch =
+          let
+            agents =
+              host:
+              (mkMac {
+                inherit user system host;
+                settings = localConfig // {
+                  studioWatch = {
+                    host = "Laptop";
+                    notify = "/Users/test/.local/bin/claude-pool";
+                    tailscale = "/usr/local/bin/tailscale";
+                  };
+                };
+              }).config.home-manager.users.${user}.launchd.agents;
+            laptop = agents "laptop";
+            studio = agents "Studio";
+            calendar = agent: agent.config.StartCalendarInterval or null;
+            others = lib.filterAttrs (name: agent: name != "studio-watch" && calendar agent != null) laptop;
+          in
+          assert lib.assertMsg (
+            laptop ? "studio-watch" && !(studio ? "studio-watch")
+          ) "only studioWatch.host gets studio-watch";
+          assert lib.assertMsg (
+            map (entry: entry.Minute) (calendar laptop."studio-watch") == lib.genList (step: step * 5) 12
+          ) "studio-watch runs at minutes 0, 5, ... 55";
+          assert lib.assertMsg (
+            others != { }
+            && builtins.all (agent: builtins.length (calendar agent) == 1) (builtins.attrValues others)
+          ) "every other calendar job keeps one entry";
+          pkgs.runCommand "studio-watch" { } "touch $out";
 
         # herdr's login agent and SSH guard (home.nix, herdrLoginSession): on by default for the
         # account that manages the Mac's system only, since another account may be reached only

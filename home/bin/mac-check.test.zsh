@@ -1,19 +1,27 @@
 #!/bin/zsh
-# Checks mac-check's Automatic updates, Notifications and herdr server lines against stubbed
-# SoftwareUpdate preferences, terminal-notifier answers and audit sessions, and the result it
-# leaves in job health.
+# Checks mac-check's Automatic updates, Notifications, herdr server and Studio watch lines
+# against stubbed SoftwareUpdate preferences, terminal-notifier answers, audit sessions and
+# studio-watch job health, and the result it leaves in job health.
 # Run: zsh home/bin/mac-check.test.zsh
 # Every tool mac-check calls is a function here, which zsh runs before anything on PATH, so
-# no real check runs and a broken stub fails instead of reaching the real tool. Job health
-# goes to a temp folder, and the herdr server lines get a temp HOME, with or without the
-# herdr-server login agent.
+# no real check runs and a broken stub fails instead of reaching the real tool. It runs under
+# sandbox-exec too (home/lib/test-sandbox.zsh), which refuses terminal-notifier, osascript and
+# outbound connections, or, inside a nix build, as a build user that its canary proves can reach
+# no one's session or files. Job health and the settings (DOTFILES_LOCAL_CONFIG) are temp files,
+# and the herdr server lines get a temp HOME, with or without the herdr-server login agent.
 emulate -L zsh
+source ${0:A:h:h}/lib/test-sandbox.zsh
+test_sandbox $0 "$@"
+test_sandbox_canary
+zmodload -F zsh/datetime b:strftime p:EPOCHSECONDS
 mac_check=${0:A:h}/mac-check
 export JOB_HEALTH_DIR=$(mktemp -d)
+export DOTFILES_LOCAL_CONFIG=$JOB_HEALTH_DIR/config.json
+print '{"studioWatch": null}' >$DOTFILES_LOCAL_CONFIG
 trap 'rm -rf $JOB_HEALTH_DIR' EXIT
 integer fails=0
 tools=(defaults fdesetup pmset sysadminctl tmutil df git profiles scutil terminal-notifier herdr lsof ps python3
-  launchctl /usr/libexec/ApplicationFirewall/socketfilterfw)
+  launchctl sysctl /usr/libexec/ApplicationFirewall/socketfilterfw)
 
 same() { # want, got
   [[ $2 == $1 ]] && print "ok    $1" || { print "FAIL  want: $1\n      got:  $2"; fails+=1; }
@@ -89,6 +97,64 @@ notifications "FAIL  Notifications: terminal-notifier shows nothing on screen (a
   authorized disabled banners
 # An older terminal-notifier has no -diagnose: nothing to read, so it fails.
 notifications "FAIL  Notifications: off for terminal-notifier (authorization unknown), so no failure alerts anyone (turn on Allow notifications in $settings)"
+
+studio_watch() { # expected Studio watch line ("" for none), then this Mac's LocalHostName, and
+  # studio-watch's job health: ok (or "none" for no file), minutes since it ran, minutes awake;
+  # then its job in launchd: its last exit code ("never" for none yet, "unloaded" for no job)
+  local want=$1 got
+  got=$(
+    local name=$2 ok=$3 ran=$4 awake_minutes=$5 exit_code=${6:-0} stamp summary
+    print '{"studioWatch": {"host": "Test-Laptop", "notify": null, "tailscale": null}}' >$DOTFILES_LOCAL_CONFIG
+    if [[ $ok == none ]]; then
+      rm -f $JOB_HEALTH_DIR/studio-watch.json
+    else
+      # What studio-watch writes: "ok" (or a note) when it passes, its first problem when not.
+      [[ $ok == true ]] && summary=ok || summary="peer-missing: the enrolled Tailscale node is gone"
+      strftime -s stamp '%Y-%m-%dT%H:%M:%S%z' $(( EPOCHSECONDS - ran * 60 ))
+      print -r -- "{\"v\":1,\"label\":\"studio-watch\",\"ok\":$ok,\"ran_at\":\"${stamp[1,-3]}:${stamp[-2,-1]}\",\"summary\":\"$summary\",\"failing_since\":null,\"every_minutes\":5,\"log\":null}" \
+        >$JOB_HEALTH_DIR/studio-watch.json
+    fi
+    launchctl() {
+      [[ $1 == print && $2 == gui/$UID/org.nix-community.home.studio-watch && $exit_code != unloaded ]] || return 113
+      print -r -- "gui/$UID/org.nix-community.home.studio-watch = {"
+      print -r -- $'\tstate = not running'
+      [[ $exit_code == never ]] && print -r -- $'\tlast exit code = (never exited)' ||
+        print -r -- $'\tlast exit code = '$exit_code
+      print -r -- "}"
+    }
+    scutil() { [[ $* == "--get LocalHostName" ]] && print -r -- $name; }
+    sysctl() {
+      [[ $* == "-n kern.waketime kern.boottime" ]] || return 1
+      print -r -- "{ sec = $(( EPOCHSECONDS - awake_minutes * 60 )), usec = 0 } Wed Dec 16 03:00:00 2026"
+      print -r -- "{ sec = 1000, usec = 0 } Thu Jan  1 00:16:40 1970"
+    }
+    run_mac_check
+  )
+  got=${(M)${(f)got}:#(PASS|FAIL)  Studio watch:*}
+  same "${want:-no Studio watch line}" "${got:-no Studio watch line}"
+}
+
+studio_watch "" Other-Mac true 3 600
+studio_watch "PASS  Studio watch: ran 3 min ago: ok" test-laptop true 3 600
+studio_watch "PASS  Studio watch: ran 3 min ago: ok" Test-Laptop true 3 600 never
+studio_watch "FAIL  Studio watch: no job health (has the studio-watch job run? ~/Library/Logs/studio-watch.log)" \
+  Test-Laptop none 0 600
+studio_watch "FAIL  Studio watch: failing: peer-missing: the enrolled Tailscale node is gone (studio-watch status)" \
+  Test-Laptop false 3 600
+studio_watch "FAIL  Studio watch: last ran 120 min ago, so the job isn't running (launchctl list | grep studio-watch)" \
+  Test-Laptop true 120 600
+# Just after a wake the job hasn't had its turn yet: a stale file passes until 15 minutes on,
+# as long as launchd still has the job and its last run didn't fail.
+studio_watch "PASS  Studio watch: ran 120 min ago: ok" Test-Laptop true 120 5
+# mac-check runs at 21:00 or, with the MacBook asleep then, at wake: a job that is gone or broken
+# fails it then too, or it would pass for as long as the MacBook sleeps through 21:00.
+studio_watch "FAIL  Studio watch: its job isn't loaded in launchd (rebuild the dotfiles here, or launchctl list | grep studio-watch)" \
+  Test-Laptop true 120 5 unloaded
+studio_watch "FAIL  Studio watch: its job isn't loaded in launchd (rebuild the dotfiles here, or launchctl list | grep studio-watch)" \
+  Test-Laptop true 3 600 unloaded
+studio_watch "FAIL  Studio watch: its job last exited 127, so its job health is from an earlier run (~/Library/Logs/studio-watch.log)" \
+  Test-Laptop true 120 5 127
+print '{"studioWatch": null}' >$DOTFILES_LOCAL_CONFIG
 
 agent_home=$JOB_HEALTH_DIR/agent-home no_agent_home=$JOB_HEALTH_DIR/no-agent-home
 mkdir -p $agent_home/Library/LaunchAgents $no_agent_home/Library/LaunchAgents

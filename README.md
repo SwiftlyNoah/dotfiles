@@ -190,6 +190,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `mac-fix` | first aid when a device acts up, with no time to debug: `mac-fix camera` (a camera frozen on a call), `bluetooth` (off and on again), `bluetooth pair <name>` (connects a mouse or keyboard by name, pairing it again if it must, so no pointer is needed), `bar` (restarts SketchyBar through launchd unless Noah's Mac or Hammerspoon just did, then checks on both), `audio` and `browser` (`agent-browser-doctor --fix`); `mac-fix list`. Plain output and no questions, so it works by voice and from the phone over herdr. The camera, sound and Bluetooth daemons need root: it prints the `sudo` command instead of running it, and `--sudo` runs it (sudo asks for the password). `--dry-run` shows every command and runs none, and each action is a line in `~/Library/Logs/mac-fix.log` |
 | `clip` | copy text (the arguments, or stdin) to the clipboard here and on my other Macs (`clip` in my settings) over ssh, so it is on whichever Mac I'm at and my iPhone takes it from there through Universal Clipboard; `--here` or `--mbp` for one Mac, and `clip --check` says which Macs it reaches without touching any clipboard |
 | `mac-crashes` | the crash reports on this Mac, counted by kind (my Mac apps, the simulators', everything else) and process name (below) |
+| `studio-watch` | on the MacBook, whether the Mac Studio is gone, above all waiting at the FileVault screen after a restart (below): `status`, `enroll`, `enroll --prelogin`, `snooze 3d` (or `off`), `drill off` (or `on`) |
 | `vpn` | open Cisco Secure Client's window to connect, restarting the app if it froze (it can after a login launch, with no window or menu bar icon); `vpn status`, `vpn disconnect`. `vpn connected` gives the same answer as an exit code (0 connected, 1 not, 3 can't tell) in about 15 ms, from one `ifconfig` instead of the Cisco command line, for the menu bar. You sign in yourself |
 | `q1-light` | my Keychron Q1 Ultra's backlight, over USB: three Lilac Moon modes in my own deep purple (`q1-light set chill`, `press`, `ripple`), three slow classic RGB ones (`rainbow`, `rings`, `pinwheel`) and `off`, `next` and `prev`, `brightness 0-100`, and `status` (`--json` for programs, such as the room's lighting in noah-os). `q1-light bind` makes the keyboard's lighting keys (Fn+Q, Fn+A) send F19 and F20, which Hammerspoon turns into `next` and `prev`, so they step through only these modes. `restore` goes back to the lighting and keys it had before |
 
@@ -304,7 +305,8 @@ fine way to start.
   `clip` copies to (`clip`: each a `name`, which is its flag, such as `mbp`, its LocalHostName
   `host` and its `ssh` host; empty for this Mac alone), and
   the account the sensor log runs as (`studioSensors`: `{ "user": "<account>" }`; `null` for
-  no log), and whether the fan job runs (`fanControl`). In an
+  no log), the Mac that watches the Studio and how it pushes (`studioWatch`, below; `null` for
+  none), and whether the fan job runs (`fanControl`). In an
   account people share, `workspaceAuthors` names each person (`people`: their name, keyed by
   the word their workspaces start with, to `name` and `email`) and the variable their SSH key
   sets (`personVariable`). On the Mac's system account, `sharedAccounts` lists other accounts
@@ -329,6 +331,20 @@ syntax checks on the zsh scripts, JSON, TOML and Lua, the zsh tests
 the bar (`home/.config/sketchybar/test/run.sh`) and of Hammerspoon's config
 (`home/.hammerspoon/test/run.sh`, which loads all of `init.lua` against a stub of Hammerspoon).
 GitHub Actions runs the same thing, plus a dry-run build of the whole Mac, on every push.
+
+Two of the zsh tests drive code that could reach ssh, Tailscale, claude-pool or Apple events,
+so they put themselves under `sandbox-exec` first (`home/lib/test-sandbox.zsh`): `mac-check`'s
+and `studio-watch`'s. macOS refuses a sandbox inside the one nix puts every build under, so in
+`nix flake check` they run in full as the nix build user instead, once their canary has proved
+that user is not root or the person at the screen, has no login session, and is shut out of
+every person's Library, claude-pool and state folders in `/Users`; if any of that fails, so does
+the check. Nothing is skipped. In a
+`nix develop` shell or under another sandbox they fail. By hand, they run sandboxed:
+
+```sh
+zsh home/bin/mac-check.test.zsh
+zsh home/bin/studio-watch.test.zsh
+```
 
 ## Staying up to date
 
@@ -643,6 +659,70 @@ sudo dscl . -delete /Groups/_macbackup
 sudo rm -rf /var/mac-backup
 ```
 
+## Watching the Studio
+
+When the Mac Studio restarts by itself (a panic, a power cut, a macOS update), it stops at the
+FileVault screen, and nothing of mine runs on it until I type my password at its keyboard, so
+it can't tell me. On the Mac `studioWatch.host` names (the MacBook), `studio-watch check` runs
+every 5 minutes and tells my phone instead:
+
+```json
+"studioWatch": {
+  "host": "Noahs-MacBook-Pro-3",
+  "notify": "/Users/noahbrauner/.local/bin/claude-pool",
+  "tailscale": "/usr/local/bin/tailscale"
+}
+```
+
+- **What it sees.** Tailscale's own view (`tailscale status --json`) says whether the Studio's
+  node is online and when it was last seen, from anywhere. At home only (this network's router
+  has the hardware address it enrolled), `ssh-keyscan` of the Studio's home address shows its
+  SSH server: macOS 26 and later answer SSH before the unlock when Remote Login is on, and
+  that server may show other host keys or another banner. It never logs in and never sends a
+  user name or password.
+- **What it says.** Gone 10 minutes with the before-unlock server seen twice at home: "Studio
+  waits at FileVault". Gone 30 minutes otherwise: off Tailscale, off the network, or, away from
+  home, gone without a known cause. Each needs two checks in a row, at most 15 minutes apart,
+  that saw the Studio offline; when they saw different things (a home address that answers
+  only every other time, a router that comes and goes), the push says only what both support,
+  down to "went offline", so no pattern of answers holds it back. It judges only while the
+  MacBook's own Tailscale is online and it has been awake 3 minutes, so a MacBook that just
+  woke or lost its network says nothing about the Studio. One push per kind per outage, at most 3, through `claude-pool remote notify`
+  (claude-pool's local notices, held 23:00 to 08:00 Eastern), with a time and a cause, never a
+  host name or address. `studio-watch snooze 3d` before turning the Studio off on purpose (14
+  days at most; job health and mac-check say it is snoozed until it ends).
+- **Setting it up**, at home: `studio-watch enroll` with the Studio up records its Tailscale
+  node, home address, host keys and banner, and the router. Then restart the Studio from the
+  Apple menu (not `noah restart`, which skips the FileVault screen) and run
+  `studio-watch enroll --prelogin` while it waits there, which records whether the server before
+  the unlock can be told apart (`distinct`: keys, banner or none): only a host key or banner
+  one server shows and the other doesn't counts. With none, or an answer both could give, the
+  warning at home says the Studio may be waiting at the FileVault screen. claude-pool's local
+  notices must be on: `claude-pool remote local-notices on --sources studio-watch`.
+- **A new Tailscale node.** If the Studio comes back as a new node (signed in again, or
+  reinstalled while its old node stays listed offline), it takes that node at home only when
+  it has the Studio's name, is signed in as my own Tailscale user (`enroll` picks only such a
+  node too) and shows the enrolled host keys; otherwise it says the node is missing, or keeps
+  watching the old one, until I run `studio-watch enroll` again. With the old node still listed
+  under the same name, `enroll` takes the one that is online; when it can't tell, it names each
+  by its Tailscale DNS name, for `--peer`.
+- **When it can't watch.** Each way it goes blind fails its job health and mac-check's Studio
+  watch line: not enrolled, the Studio's node gone, its host key changed, its home address
+  silent while it is up, the tailscale command failing, the MacBook's own Tailscale signed out,
+  stopped or offline for an hour awake, or judging too seldom to pair two checks
+  (`cannot-judge`; a sleep never counts, and it pushes only from a check an hour into such a
+  spell), a failed drill, and the push path broken or
+  no phone with push. All but the last two also send "Studio watch needs a look" once a week
+  when they last a day; those two can't push, so they show only in job health, mac-check and
+  `studio-watch status`. On
+  the first Sunday of each month, from 19:00 (or, missed then, later that month between 08:00
+  and 21:00), it sends one notice and checks that APNs took it within 2 hours, the one proof
+  that a warning would reach me (`studio-watch drill off` stops it). `studio-watch status`
+  shows all of it.
+- **What it can't do.** Nothing is sent while the MacBook sleeps; a warning still due comes
+  about 13 minutes after it wakes, with the true start time. It assumes the Studio never sleeps
+  (`pmset sleep 0`).
+
 ## Security
 
 My Mac does company work, so it gets the device rules a security review expects from any
@@ -667,10 +747,13 @@ mac-check 2026-10-26 21:00 on Noah's MacBook Pro: 11/11 pass
 
 The last line is made to be pasted as evidence. It runs every night, and stays quiet unless
 something fails. Notifications fail too when macOS has muted terminal-notifier, since every
-job here alerts through it.
+job here alerts through it. On the Mac that watches the Studio, a twelfth line, Studio watch,
+fails when studio-watch's job isn't loaded or its last run exited with an error (checked even
+right after a wake, when mac-check runs if the Mac slept through 21:00), or its job health is
+missing, failing, or more than an hour old once the Mac has been awake 15 minutes.
 
 Every scheduled job (`mac-check`, `mac-tidy`, `mac-disk`, `mac-crashes`, `mac-update`, `mac-slop`,
-`repo-push`, `mac-backup`, `agent-browser-doctor`, `once`, `hold`) also leaves its last result in
+`repo-push`, `mac-backup`, `agent-browser-doctor`, `once`, `hold`, `studio-watch`) also leaves its last result in
 `~/.local/state/job-health/<job>.json` (`home/lib/job-health.zsh`): whether it passed, a
 one-line summary, since when it has been failing, and how often it runs, so anything watching
 the Mac can tell a failing job, or one that stopped, without reading logs.
@@ -905,11 +988,12 @@ home/
   bin/                    mac-check, mac-update, mac-tidy, mac-slop, mac-disk, mac-crashes, github-setup, claude-setup,
                           mac-system-owner, agent-browser-mcp, agent-browser-chrome, agent-browser-pause,
                           agent-browser-doctor, work-bootstrap, vpn, herdr-workspace, herdr-server,
-                          once, hold, repo-push
+                          once, hold, repo-push, studio-watch
   lib/agent-browser.zsh   the shared browsers: ports, profiles, how Chrome starts
   lib/herdr-session.zsh   whether the herdr server runs in the login session
   lib/local-config.zsh    reads your own settings
   lib/job-health.zsh      each scheduled job's last result, in ~/.local/state/job-health
+  lib/test-sandbox.zsh    runs a test under sandbox-exec (in a nix build, as a build user it proves reaches no one), so a forgotten stub can't reach ssh, Tailscale or Apple events
   lib/workspace-author.zsh commits as the person a shared account's workspace names
   lib/agent-browser-mcp/  the browser server's npm pin
 docs/                     forwards the old GitHub Pages link to noahbrauner.com/lilac-moon

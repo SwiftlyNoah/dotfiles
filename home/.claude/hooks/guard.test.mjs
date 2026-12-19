@@ -293,13 +293,21 @@ test("a source that is a device, a FIFO or over 1 MB is not read, so the hook ne
     assert.equal(decision(command), "pass", command);
 });
 
+// Timed against the same two writes of plain text as large, so a busy Mac (the nix build's nice
+// 10, other builds) slows both alike. Read in linear time, the openers take about 6 times as
+// long as the plain text here; a search without its bound took over 300 times as long.
 test("thousands of unclosed StartCalendarInterval openers are read in linear time", () => {
   const content = "<key>StartCalendarInterval</key><dict>".repeat(20_000);
-  const start = performance.now();
-  assert.equal(write(join(AGENTS, "com.example.job.plist"), content), "pass");
-  assert.equal(write(join(AGENTS, "com.example.job.plist"), `${content}<key>Day</key>`), "deny");
-  const ms = performance.now() - start;
-  assert.ok(ms < 4000, `took ${Math.round(ms)} ms`);
+  const plain = "x".repeat(content.length);
+  const timed = (text, expected) => {
+    const start = performance.now();
+    assert.equal(write(join(AGENTS, "com.example.job.plist"), text), "pass");
+    assert.equal(write(join(AGENTS, "com.example.job.plist"), `${text}<key>Day</key>`), expected);
+    return performance.now() - start;
+  };
+  const base = timed(plain, "pass");
+  const ms = timed(content, "deny");
+  assert.ok(ms < 30 * base, `took ${Math.round(ms)} ms, plain text as large ${Math.round(base)} ms`);
 });
 
 test("a refusal of a dated plist says to use once", () => {
