@@ -198,6 +198,13 @@ let
           /usr/sbin/dseditgroup -o edit -a ${backupUser} -t user com.apple.access_ssh
         fi
       '';
+
+  # noah-os's sign-in vault (`noah signin`) runs as signinUser, a hidden service account, so the
+  # 1Password service account token it holds is out of reach of my own account and every agent
+  # in it. Its daemon, token and folders are placed by noah-os's installer
+  # (signin-helper/install.sh), not here: they belong to the code that uses them, and /var/run is
+  # emptied at every boot, which a rebuild would not notice.
+  signinUser = "_nbsignin";
 in
 {
   # Determinate already manages the Nix daemon, so nix-darwin shouldn't.
@@ -245,6 +252,24 @@ in
         description = "mac-backup served repositories";
       };
     })
+    # signinUser (above): hidden, with no shell, no home and a group of its own. uid and gid 412,
+    # next to backupUser's.
+    {
+      knownUsers = [ signinUser ];
+      knownGroups = [ signinUser ];
+      users.${signinUser} = {
+        uid = 412;
+        gid = 412;
+        description = "Noah sign-in vault";
+        home = "/var/empty";
+        shell = "/usr/bin/false";
+        isHidden = true;
+      };
+      groups.${signinUser} = {
+        gid = 412;
+        description = "Noah sign-in vault";
+      };
+    }
   ];
 
   system = {

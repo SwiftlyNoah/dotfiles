@@ -1,0 +1,20 @@
+#!/bin/zsh
+# A shared browser (home/lib/agent-browser.zsh) for scripts outside a Claude session, such as
+# noah-os's `noah signin`, which needs a browser's Chrome up before it signs a site in.
+#
+#   agent-browser ensure <id>   starts that browser's Chrome unless its DevTools port already
+#                               answers, the same way agent-browser-mcp does, and waits up to 20
+#                               seconds for it. Exits 0 once it answers, 1 if it doesn't, 75
+#                               while it is held closed (a logout, a Chrome update: try later)
+#                               and 2 for a wrong id or usage.
+emulate -L zsh
+setopt no_unset pipe_fail
+source "${0:A:h:h}/lib/agent-browser.zsh"
+
+if [[ $# != 2 || $1 != ensure ]]; then
+  print -u2 -- "usage: agent-browser ensure <id>"
+  exit 2
+fi
+agent_browser_instance $2 || exit 2
+agent_browser_lock || exit 1
+agent_browser_ensure
