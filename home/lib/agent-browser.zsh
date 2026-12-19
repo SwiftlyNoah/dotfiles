@@ -44,9 +44,12 @@ agent_browser_ids() {
 }
 
 # Sets ID, PORT, STATE, PROFILE, LABEL (the launchd agent that keeps its Chrome running), NAME
-# (its launcher app) and CONFIG (its optional settings).
+# (its launcher app) and CONFIG (its optional settings). An id is letters, digits, _ and -, so
+# it can't change the jq filter it goes into or the paths made from it.
 agent_browser_instance() {
-  local browser=$(local_config ".browsers[] | select(.id == \"$1\") | \"\\(.port) \\(.name)\"")
+  local browser
+  [[ $1 == [[:alnum:]_]* && $1 != *[^[:alnum:]_-]* ]] &&
+    browser=$(local_config ".browsers[] | select(.id == \"$1\") | \"\\(.port) \\(.name)\"")
   if [[ -z $browser ]]; then
     print -u2 -- "agent-browser: no browser named '$1' (${(j:, :)${(f)"$(agent_browser_ids)"}})"
     return 1
@@ -169,10 +172,13 @@ agent_browser_wait_up() {
 agent_browser_lock() {
   zmodload zsh/system
   local dir="$HOME/.local/share/agent-browser"
-  mkdir -p "$dir"
-  touch "$dir/.lock"
+  local -i st=0
+  mkdir -p "$dir" && touch "$dir/.lock" || return 1
   typeset -gi AGENT_BROWSER_LOCK_FD
-  zsystem flock -t 120 -f AGENT_BROWSER_LOCK_FD "$dir/.lock"
+  zsystem flock -t 120 -f AGENT_BROWSER_LOCK_FD "$dir/.lock" || st=$?
+  # 2 is the timeout; other failures carry zsystem's own message.
+  (( st == 2 )) && print -u2 -- "agent-browser: another start held the browsers' lock for 120 seconds; try again"
+  return $(( st != 0 ))
 }
 agent_browser_unlock() {
   zsystem flock -u $AGENT_BROWSER_LOCK_FD

@@ -3,8 +3,9 @@
 # Chrome, which run the same code (agent_browser_ensure, home/lib/agent-browser.zsh): nothing
 # starts while the DevTools port answers; a loaded launchd agent is kickstarted, else Chrome is
 # opened through Launch Services on the browser's own profile and port; a Chrome that never
-# answers fails after 20 seconds; one held closed returns 75 at once; a wrong id or usage is 2;
-# and callers take turns on the shared lock.
+# answers fails after 20 seconds, and a start that fails at once; one held closed returns 75 at
+# once; a wrong or malformed id or usage is 2; callers take turns on the shared lock; and a token
+# in the caller's environment goes nowhere.
 # Run: zsh home/bin/agent-browser.test.zsh
 # Every tool that could reach Chrome, launchd or Launch Services (curl, launchctl, open, tmutil,
 # defaults, npm, node) is a function here, which zsh runs before anything on PATH, and PATH holds
@@ -32,6 +33,7 @@ print '{"browsers": [{"id": "main", "name": "Agent Browser", "port": 9333},
 profile=$home/.local/share/agent-browser-harvard/profile
 label=gui/$UID/org.nix-community.home.agent-browser-chrome-harvard
 marks=$home/.local/state/agent-browser
+canary=CANARY-not-a-secret-4f2a
 
 integer fails=0 st sleeps
 pass() { print -r -- "ok    $1"; }
@@ -46,6 +48,7 @@ check() { # what, zsh condition
 # wait in $W/sleeps.
 stubs() {
   PATH=$B HOME=$home DOTFILES_LOCAL_CONFIG=$tmp/config.json
+  export OP_SERVICE_ACCOUNT_TOKEN=$canary
   called() { print -r -- "$*" >>$W/calls; print -r -- "$*" >>$tmp/all; }
   chrome() { [[ -e $W/stays-down ]] || print 9334 >$W/up; }
   curl() {
@@ -57,11 +60,11 @@ stubs() {
     called launchctl "$@"
     case $1 in
       print) [[ -e $W/loaded ]] ;;
-      kickstart) chrome ;;
+      kickstart) [[ ! -e $W/start-fails ]] && chrome ;;
       *) return 64 ;;
     esac
   }
-  open() { called open "$@"; chrome; }
+  open() { called open "$@"; [[ ! -e $W/start-fails ]] && chrome; }
   tmutil() { called tmutil "$@"; }
   defaults() { print 140.0.7339.81; }
   shasum() { print "0123456789abcdef  -"; }
@@ -100,7 +103,6 @@ run() {
 run running -- agent-browser ensure harvard
 check "a Chrome already up: exits 0 and starts nothing" \
   '(( st == 0 )) && [[ $log == "curl -fsS --max-time 1 http://127.0.0.1:9334/json/version" && -z $out$err ]]'
-check "the lock is the one agent-browser-mcp takes" '[[ -f $home/.local/share/agent-browser/.lock ]]'
 
 run loaded -- agent-browser ensure harvard
 check "down with its launchd agent loaded: kickstarts that agent, not open" \
@@ -118,6 +120,12 @@ check "and readies the profile first: private, out of Time Machine, last exit cl
 run loaded stays-down -- agent-browser ensure harvard
 check "a Chrome that never answers: exits 1 after 20 seconds of waiting, and says so" \
   '(( st == 1 && sleeps == 100 )) && [[ $err == "agent-browser: the harvard Chrome did not start on port 9334" ]]'
+run loaded start-fails -- agent-browser ensure harvard
+check "a kickstart that fails: exits 1 at once, without waiting" \
+  '(( st == 1 && sleeps == 0 && ${${(f)log}[(I)launchctl kickstart $label]} ))'
+run start-fails -- agent-browser ensure harvard
+check "an open that fails: exits 1 at once, without waiting" \
+  '(( st == 1 && sleeps == 0 && ${${(f)log}[(I)$want]} ))'
 
 for mark in held logging-out; do
   run loaded $mark -- agent-browser ensure harvard
@@ -130,12 +138,17 @@ check "up while held: exits 0, since a Chrome that answers needs no start" '(( s
 run -- agent-browser ensure nope
 check "a browser not in the settings: exits 2, naming the ones there are" \
   '(( st == 2 )) && [[ $err == "agent-browser: no browser named '\''nope'\'' (main, harvard)" && -z $log ]]'
+# An id that would rewrite the jq filter into a match for harvard, on paths of its own.
+run -- agent-browser ensure 'x/../../tmp/evil" or .id == "harvard'
+check "an id that isn't letters, digits, _ and -: exits 2 and starts nothing" \
+  '(( st == 2 )) && [[ $err == "agent-browser: no browser named "* && -z $log ]]'
 for args in "" "start harvard" "ensure" "ensure harvard extra"; do
   run -- agent-browser ${=args}
   check "usage '$args': exits 2" '(( st == 2 )) && [[ $err == "usage: agent-browser ensure <id>" && -z $log ]]'
 done
 
-# Callers take turns: one that finds the lock held waits for it, then goes on.
+# Callers take turns: one that finds the lock held waits for it, then goes on. It is the file
+# agent-browser-mcp locks too, through the same agent_browser_lock.
 run running -- agent-browser # only the world: usage stops it before the lock
 mkdir -p $home/.local/share/agent-browser
 : >>$home/.local/share/agent-browser/.lock
@@ -170,6 +183,9 @@ check "agent-browser-mcp: a Chrome that never answers stops it before the server
 st=0 err= log=$(<$tmp/all)
 check "no call reached pgrep, lsof, osascript, osacompile or shortcuts" \
   '[[ -n $log && $log != *(pgrep|lsof|osascript|osacompile|shortcuts)* ]]'
+# Every run had a token in its environment, as a caller holding one might: none of it leaks into
+# what was called, printed or written.
+check "the canary token reached no call, output or file" '! grep -rqF $canary $tmp'
 if [[ ${TEST_SANDBOX_MODE:-} != build-user ]]; then
   for tool in /usr/bin/open /usr/bin/osascript; do
     err=$($tool 2>&1)
