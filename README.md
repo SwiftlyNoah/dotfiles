@@ -186,7 +186,7 @@ File paths that agents print (`lib/api/requestAPI.ts:142`) open in VS Code at th
 | `once` | run a command once at a set time: `once 2026-12-25T07:58 [--window 30m] [--label name] -- <command>`; `once list`, `once cancel <label>`. launchd has no year or month, so a plist pinned to a Day fires every month and one pinned to a Month every year: once's job checks the full date, runs within the window, then removes itself, and the hourly `once reap` reports any that failed or never ran |
 | `hold` | a ledger of the things I hold back for a while, so none outlives its purpose: `hold add macos-updates --until 2w --why "waiting for 27.3" --undo "<command>"` (or `--until 2026-12-15`, `12h`, `3d`), `hold list` (past due first), `hold extend <name> --until 1w`, `hold done <name>`. Each hold is a JSON file in `~/.local/state/holds`. A daily check fails in job health while one is past due, so it reaches my phone; nothing ever runs an undo for me |
 | `mac-slop` | a report of new kinds of slop on this Mac (below); `--fix` cleans its safe tier |
-| `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now |
+| `mac-disk` | free space and the biggest folders over the last week, with what grew most (below); `--sample` measures now, thinning local snapshots first when under 300 GB are free |
 | `mac-fix` | first aid when a device acts up, with no time to debug: `mac-fix camera` (a camera frozen on a call), `bluetooth` (off and on again), `bluetooth pair <name>` (connects a mouse or keyboard by name, pairing it again if it must, so no pointer is needed), `bar` (restarts SketchyBar through launchd unless Noah's Mac or Hammerspoon just did, then checks on both), `audio` and `browser` (`agent-browser-doctor --fix`); `mac-fix list`. Plain output and no questions, so it works by voice and from the phone over herdr. The camera, sound and Bluetooth daemons need root: it prints the `sudo` command instead of running it, and `--sudo` runs it (sudo asks for the password). `--dry-run` shows every command and runs none, and each action is a line in `~/Library/Logs/mac-fix.log` |
 | `clip` | copy text (the arguments, or stdin) to the clipboard here and on my other Macs (`clip` in my settings) over ssh, so it is on whichever Mac I'm at and my iPhone takes it from there through Universal Clipboard; `--here` or `--mbp` for one Mac, and `clip --check` says which Macs it reaches without touching any clipboard |
 | `mac-crashes` | the crash reports on this Mac, counted by kind (my Mac apps, the simulators', everything else) and process name (below) |
@@ -443,10 +443,17 @@ the run fails in job health and exits 1, as it does when a fix fails.
 A daily job, `mac-disk --sample`, records where the rest goes: the free space on `/`, the size
 of `~/.claude/projects`, each folder in `~/coding` and `~/.local/state`, the caches, `~/me`
 (its total only) and the Trash, and the count of local Time Machine snapshots, one line a day
-in `~/.local/state/mac-disk`, kept 120 days. It fails in job health when free space fell more
-than 50 GB in a day or is under 100 GB, naming the folders that grew most. `mac-disk` shows
-the week; when free space fell by more than the folders grew, the rest went somewhere it
-doesn't measure (another account, `/nix/store`, an app's container):
+in `~/.local/state/mac-disk`, kept 120 days. When it finds less than 300 GB free
+(`MAC_DISK_THIN_GB`), it first thins the local snapshots, once, with
+`sudo -n /usr/bin/tmutil thinlocalsnapshots / 300000000000 4` (the `AGENT_SPACE` sudoers rule
+allows it without a password, and `-n` makes sudo refuse rather than ask), cut off after
+`MAC_DISK_TIMEOUT` seconds like each folder's `du`, then measures free space and the snapshots
+again. The day's line keeps both sides in `thin`; its summary says what thinning freed, or why
+it failed (sudo refused, tmutil failed or timed out), which job health names without failing
+the run for it. It fails in job health when free space (after any thinning, and it says so)
+fell more than 50 GB in a day or is under 100 GB, naming the folders that grew most. `mac-disk`
+shows the week and never thins; when free space fell by more than the folders grew, the rest
+went somewhere it doesn't measure (another account, `/nix/store`, an app's container):
 
 ```text
 $ mac-disk
