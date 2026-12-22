@@ -446,9 +446,11 @@ of `~/.claude/projects`, each folder in `~/coding` and `~/.local/state`, the cac
 in `~/.local/state/mac-disk`, kept 120 days. When it finds less than 300 GB free
 (`MAC_DISK_THIN_GB`), it first thins the local snapshots, once, with
 `sudo -n /usr/bin/tmutil thinlocalsnapshots / 300000000000 4` (the `AGENT_SPACE` sudoers rule
-allows it without a password, and `-n` makes sudo refuse rather than ask), cut off after
-`MAC_DISK_TIMEOUT` seconds like each folder's `du`, then measures free space and the snapshots
-again. The day's line keeps both sides in `thin`; its summary says what thinning freed, or why
+allows it without a password, and `-n` makes sudo refuse rather than ask), then measures free
+space and the snapshots again. It waits for the thin at most `MAC_DISK_TIMEOUT` seconds plus
+10: `timeout` sends TERM, then KILL, which ends `timeout` itself even when it can't reach
+tmutil (root), and the thin writes to a file rather than a pipe, so nothing else holds the job
+open; such a thin counts as timed out, and tmutil may finish it after the job. The day's line keeps both sides in `thin`; its summary says what thinning freed, or why
 it failed (sudo refused, tmutil failed or timed out), which job health names without failing
 the run for it. It fails in job health when free space (after any thinning, and it says so)
 fell more than 50 GB in a day or is under 100 GB, naming the folders that grew most. `mac-disk`

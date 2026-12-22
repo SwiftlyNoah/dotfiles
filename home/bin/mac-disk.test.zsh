@@ -14,7 +14,8 @@ zmodload -F zsh/datetime b:strftime p:EPOCHSECONDS
 mac_disk=${0:A:h}/mac-disk
 zsh=${commands[zsh]}
 tmp=$(mktemp -d)
-trap 'rm -rf $tmp' EXIT
+escaped= # the pid of the escape stub's child while it may run, stopped on the way out
+trap '[[ -n $escaped ]] && kill -KILL $escaped 2>/dev/null; rm -rf $tmp' EXIT
 integer fails=0 rc
 readonly G=1048576 # kilobytes in a GB
 
@@ -60,7 +61,10 @@ integer i
 repeat $n print "com.apple.TimeMachine.2026-01-01-0$(( ++i ))0000.local"'
 # sudo: records its argv and never runs it. With the one command mac-disk may run, it acts as
 # the thin STUB_THIN says: ok frees STUB_THIN_FREES_KB and leaves STUB_THIN_LEAVES snapshots;
-# refuse is sudo -n without a rule, fail is tmutil failing, hang never ends.
+# refuse is sudo -n without a rule, fail is tmutil failing, hang never ends. escape acts out a
+# tmutil running as root, which no signal of timeout's reaches: sudo ignores TERM, and its child
+# holds the thin's output from a session of its own, ignoring TERM, for 25 s, its pid in
+# $STUB_STATE/escaped.pid.
 stub sudo '
 print -r -- ${(qq)@} >>$STUB_SUDO_LOG
 print $$ >$STUB_STATE/sudo.pid
@@ -69,6 +73,11 @@ case $STUB_THIN in
   refuse) print -u2 "sudo: a password is required"; exit 1 ;;
   fail) print -u2 "Error: thinning failed"; exit 70 ;;
   hang) zmodload zsh/zselect; zselect -t 6000; exit 0 ;;
+  escape)
+    trap "" TERM
+    $STUB_PERL -MPOSIX -e "setsid() or die; \$SIG{TERM} = q(IGNORE); open my \$f, q(>), shift or die;
+      print \$f \$\$; close \$f; \$| = 1; print qq(Thinning...\n); sleep 25" $STUB_STATE/escaped.pid &
+    zmodload zsh/zselect; zselect -t 6000; exit 0 ;;
 esac
 print $(( STUB_FREE_KB + STUB_THIN_FREES_KB )) >$STUB_STATE/free_kb
 [[ -n $STUB_THIN_LEAVES ]] && print $STUB_THIN_LEAVES >$STUB_STATE/snapshots
@@ -76,7 +85,8 @@ print "Thinned local snapshots:"
 print "2026-01-01-010000"'
 export PATH=$bin HOME=$tmp/home JOB_HEALTH_DIR=$tmp/health STUB_LOG=$tmp/du.log MAC_DISK_TIMEOUT=1 \
   STUB_SNAPSHOTS=3 __NIX_DARWIN_SET_ENVIRONMENT_DONE=1 STUB_STATE=$tmp/stub STUB_SUDO_LOG=$tmp/sudo.log \
-  STUB_TMUTIL_LOG=$tmp/tmutil.log STUB_THIN=ok STUB_THIN_FREES_KB=0 STUB_THIN_LEAVES=
+  STUB_TMUTIL_LOG=$tmp/tmutil.log STUB_THIN=ok STUB_THIN_FREES_KB=0 STUB_THIN_LEAVES= \
+  STUB_PERL=${commands[perl]:?perl is not installed}
 mkdir -p $STUB_STATE
 health=$JOB_HEALTH_DIR/mac-disk.json
 [[ $($zsh -f -c 'print -r -- $PATH') == $bin ]] || { print "FAIL  zsh's startup files change PATH"; exit 1; }
@@ -325,6 +335,24 @@ check "and named as timed out" jq -e '.thin.note == "timed out after 1 s" and .t
 check "in job health too" jq -e '.ok and (.summary | startswith("250 GB free, thinning failed: timed out after 1 s"))' $health
 gone() { [[ -s $1 ]] && ! kill -0 $(<$1) 2>/dev/null; } # a pid file whose process has ended
 check "and the stub sudo it started is gone" gone $STUB_STATE/sudo.pid
+
+# A thin that neither TERM nor KILL reaches, as tmutil under sudo runs as root, and that holds
+# its output open: mac-disk goes on once timeout's KILL ends timeout itself, at
+# MAC_DISK_TIMEOUT + 10 s, and leaves no output file behind.
+fresh 250
+started=$EPOCHSECONDS
+STUB_THIN=escape run --sample
+integer took=$(( EPOCHSECONDS - started ))
+[[ -s $STUB_STATE/escaped.pid ]] && escaped=$(<$STUB_STATE/escaped.pid)
+check "a thin out of timeout's reach holds the run MAC_DISK_TIMEOUT + 10 s, no longer" \
+  test $rc -eq 0 -a $took -ge 10 -a $took -lt 20
+check "and is named as timed out" jq -e '.thin.note == "timed out after 1 s" and .thin.exit == 137
+  and .thin.free_kb_after == .thin.free_kb_before' $MAC_DISK_DIR/$today.json
+check "with what it said so far in the log" said "  Thinning..."
+check "while what held its output still runs" kill -0 ${escaped:-0}
+check "and no output file is left" test -z "$(print -r -- $MAC_DISK_DIR/.*(N))"
+[[ -n ${escaped:-} ]] && kill -KILL $escaped 2>/dev/null
+escaped=
 
 # The threshold is MAC_DISK_THIN_GB; anything but a positive integer means 300.
 fresh 500
