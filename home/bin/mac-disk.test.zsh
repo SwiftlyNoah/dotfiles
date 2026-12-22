@@ -63,8 +63,9 @@ repeat $n print "com.apple.TimeMachine.2026-01-01-0$(( ++i ))0000.local"'
 # the thin STUB_THIN says: ok frees STUB_THIN_FREES_KB and leaves STUB_THIN_LEAVES snapshots;
 # refuse is sudo -n without a rule, fail is tmutil failing, hang never ends. escape acts out a
 # tmutil running as root, which no signal of timeout's reaches: sudo ignores TERM, and its child
-# holds the thin's output from a session of its own, ignoring TERM, for 25 s, its pid in
-# $STUB_STATE/escaped.pid.
+# holds the thin's output from a process group of its own, ignoring TERM, for 25 s, its pid in
+# $STUB_STATE/escaped.pid. bash starts that child, since a bash with set -m gives a background
+# job its own process group even without a terminal, where zsh refuses to set monitor.
 stub sudo '
 print -r -- ${(qq)@} >>$STUB_SUDO_LOG
 print $$ >$STUB_STATE/sudo.pid
@@ -75,8 +76,9 @@ case $STUB_THIN in
   hang) zmodload zsh/zselect; zselect -t 6000; exit 0 ;;
   escape)
     trap "" TERM
-    $STUB_PERL -MPOSIX -e "setsid() or die; \$SIG{TERM} = q(IGNORE); open my \$f, q(>), shift or die;
-      print \$f \$\$; close \$f; \$| = 1; print qq(Thinning...\n); sleep 25" $STUB_STATE/escaped.pid &
+    print "Thinning..."
+    $STUB_BASH -c "set -m; \"\$0\" -f -c \"zmodload zsh/zselect; zselect -t 2500\" & echo \$! >\"\$1\"" \
+      $STUB_ZSH $STUB_STATE/escaped.pid
     zmodload zsh/zselect; zselect -t 6000; exit 0 ;;
 esac
 print $(( STUB_FREE_KB + STUB_THIN_FREES_KB )) >$STUB_STATE/free_kb
@@ -86,7 +88,7 @@ print "2026-01-01-010000"'
 export PATH=$bin HOME=$tmp/home JOB_HEALTH_DIR=$tmp/health STUB_LOG=$tmp/du.log MAC_DISK_TIMEOUT=1 \
   STUB_SNAPSHOTS=3 __NIX_DARWIN_SET_ENVIRONMENT_DONE=1 STUB_STATE=$tmp/stub STUB_SUDO_LOG=$tmp/sudo.log \
   STUB_TMUTIL_LOG=$tmp/tmutil.log STUB_THIN=ok STUB_THIN_FREES_KB=0 STUB_THIN_LEAVES= \
-  STUB_PERL=${commands[perl]:?perl is not installed}
+  STUB_BASH=${commands[bash]:?bash is not installed} STUB_ZSH=$zsh
 mkdir -p $STUB_STATE
 health=$JOB_HEALTH_DIR/mac-disk.json
 [[ $($zsh -f -c 'print -r -- $PATH') == $bin ]] || { print "FAIL  zsh's startup files change PATH"; exit 1; }
