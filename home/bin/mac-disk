@@ -35,9 +35,10 @@
 #   "thin":{"ran":true,"below_gb":300,"exit":0,"free_kb_before":262144000,
 #    "free_kb_after":304087040,"snapshots_before":4,"snapshots_after":1}
 #
-# with "note":"sudo -n refused: a password is required" (or "timed out after 300 s", or what
+# with "note":"sudo -n refused (a password is required)" (or "timed out after 300 s", or what
 # tmutil said) when exit is not 0, and free_kb_after or snapshots_after null when they couldn't
-# be measured again.
+# be measured again. A thin is cut off with TERM after MAC_DISK_TIMEOUT seconds, and KILL 10 s
+# later.
 #
 # The folders: ~/.claude/projects, each folder in ~/coding (hidden ones included) and in
 # ~/.local/state, ~/Library/Caches, ~/Library/Developer, ~/.cache, ~/me (its total only) and
