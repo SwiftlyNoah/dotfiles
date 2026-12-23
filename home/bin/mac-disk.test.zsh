@@ -1,18 +1,21 @@
 #!/bin/zsh
 # Checks mac-disk on a synthetic home folder: what a sample records, the alert on a sudden drop
-# or low free space, how long samples are kept, and the table of the week.
+# or low free space, thinning local snapshots when free space is low, how long samples are
+# kept, and the table of the week.
 # Run: zsh home/bin/mac-disk.test.zsh
-# du, df and tmutil are stub programs, and PATH holds only their folder and links to the real
-# tools mac-disk also runs (timeout, which starts du, jq, and mktemp, mv, mkdir, chmod and rm for
-# job health), so a broken stub fails instead of reaching the real tool. HOME, MAC_DISK_DIR and
-# JOB_HEALTH_DIR are temp folders.
+# du, df, tmutil and sudo are stub programs, and PATH holds only their folder and links to the
+# real tools mac-disk also runs (timeout, which starts du and sudo, jq, and mktemp, mv, mkdir,
+# chmod and rm for job health), so a broken stub fails instead of reaching the real tool. The
+# stub sudo records its argv and never runs it, so no test thins a real snapshot. HOME,
+# MAC_DISK_DIR and JOB_HEALTH_DIR are temp folders.
 emulate -L zsh
 setopt extended_glob
 zmodload -F zsh/datetime b:strftime p:EPOCHSECONDS
 mac_disk=${0:A:h}/mac-disk
 zsh=${commands[zsh]}
 tmp=$(mktemp -d)
-trap 'rm -rf $tmp' EXIT
+escaped= # the pid of the escape stub's child while it may run, stopped on the way out
+trap '[[ -n $escaped ]] && kill -KILL $escaped 2>/dev/null; rm -rf $tmp' EXIT
 integer fails=0 rc
 readonly G=1048576 # kilobytes in a GB
 
@@ -40,17 +43,53 @@ if [[ -e $3/.hang ]]; then zmodload zsh/zselect; zselect -t 6000; exit 0; fi
 if [[ -e $3/.denied ]]; then print -u2 "du: $3: Operation not permitted"; exit 1; fi
 print -r -- "$(<$3/.kb)	$3"
 [[ ! -e $3/.partial ]]'
+# df -k /: STUB_FREE_KB free, or what a thin left in $STUB_STATE/free_kb.
 stub df '
-[[ $* == "-k /" && -n ${STUB_FREE_KB:-} ]] || exit 1
+free=${STUB_FREE_KB:-}
+[[ -r $STUB_STATE/free_kb ]] && free=$(<$STUB_STATE/free_kb)
+[[ $* == "-k /" && -n $free ]] || exit 1
 print "Filesystem 1024-blocks Used Available Capacity iused ifree %iused Mounted on"
-print "/dev/disk3s1s1 1948455240 12000000 $STUB_FREE_KB 3% 486811 4294094883 0% /"'
+print "/dev/disk3s1s1 1948455240 12000000 $free 3% 486811 4294094883 0% /"'
+# tmutil listlocalsnapshots /: STUB_SNAPSHOTS snapshots, or what a thin left. It thins nothing.
 stub tmutil '
+print -r -- ${(qq)@} >>$STUB_TMUTIL_LOG
 [[ $* == "listlocalsnapshots /" && $STUB_SNAPSHOTS != fail ]] || exit 1
+n=$STUB_SNAPSHOTS
+[[ -r $STUB_STATE/snapshots ]] && n=$(<$STUB_STATE/snapshots)
 print "Snapshots for disk /:"
 integer i
-repeat $STUB_SNAPSHOTS print "com.apple.TimeMachine.2026-01-01-0$(( ++i ))0000.local"'
+repeat $n print "com.apple.TimeMachine.2026-01-01-0$(( ++i ))0000.local"'
+# sudo: records its argv and never runs it. With the one command mac-disk may run, it acts as
+# the thin STUB_THIN says: ok frees STUB_THIN_FREES_KB and leaves STUB_THIN_LEAVES snapshots;
+# refuse is sudo -n without a rule, fail is tmutil failing, hang never ends. escape acts out a
+# tmutil running as root, which no signal of timeout's reaches: sudo ignores TERM, and its child
+# holds the thin's output from a process group of its own, ignoring TERM, for 25 s, its pid in
+# $STUB_STATE/escaped.pid. bash starts that child, since a bash with set -m gives a background
+# job its own process group even without a terminal, where zsh refuses to set monitor.
+stub sudo '
+print -r -- ${(qq)@} >>$STUB_SUDO_LOG
+print $$ >$STUB_STATE/sudo.pid
+[[ $* == "-n /usr/bin/tmutil thinlocalsnapshots / 300000000000 4" ]] || exit 64
+case $STUB_THIN in
+  refuse) print -u2 "sudo: a password is required"; exit 1 ;;
+  fail) print -u2 "Error: thinning failed"; exit 70 ;;
+  hang) zmodload zsh/zselect; zselect -t 6000; exit 0 ;;
+  escape)
+    trap "" TERM
+    print "Thinning..."
+    $STUB_BASH -c "set -m; \"\$0\" -f -c \"zmodload zsh/zselect; zselect -t 2500\" & echo \$! >\"\$1\"" \
+      $STUB_ZSH $STUB_STATE/escaped.pid
+    zmodload zsh/zselect; zselect -t 6000; exit 0 ;;
+esac
+print $(( STUB_FREE_KB + STUB_THIN_FREES_KB )) >$STUB_STATE/free_kb
+[[ -n $STUB_THIN_LEAVES ]] && print $STUB_THIN_LEAVES >$STUB_STATE/snapshots
+print "Thinned local snapshots:"
+print "2026-01-01-010000"'
 export PATH=$bin HOME=$tmp/home JOB_HEALTH_DIR=$tmp/health STUB_LOG=$tmp/du.log MAC_DISK_TIMEOUT=1 \
-  STUB_SNAPSHOTS=3 __NIX_DARWIN_SET_ENVIRONMENT_DONE=1
+  STUB_SNAPSHOTS=3 __NIX_DARWIN_SET_ENVIRONMENT_DONE=1 STUB_STATE=$tmp/stub STUB_SUDO_LOG=$tmp/sudo.log \
+  STUB_TMUTIL_LOG=$tmp/tmutil.log STUB_THIN=ok STUB_THIN_FREES_KB=0 STUB_THIN_LEAVES= \
+  STUB_BASH=${commands[bash]:?bash is not installed} STUB_ZSH=$zsh
+mkdir -p $STUB_STATE
 health=$JOB_HEALTH_DIR/mac-disk.json
 [[ $($zsh -f -c 'print -r -- $PATH') == $bin ]] || { print "FAIL  zsh's startup files change PATH"; exit 1; }
 
@@ -81,9 +120,9 @@ run() { # mac-disk's arguments
   $zsh -f $mac_disk "$@" >$tmp/stdout 2>$tmp/stderr
   rc=$?
 }
-said() { # a line the last run printed, the time in its first line left out
+said() { # a line the last run printed, the time in its summary line left out
   local -a lines=("${(@f)$(<$tmp/stdout)}")
-  lines[1]=${lines[1]/ [0-9][0-9]:[0-9][0-9]:/:}
+  lines=("${(@)lines/#(#b)(mac-disk <->-<->-<->) <->:<->:/$match[1]:}")
   (( ${lines[(Ie)$1]} ))
 }
 day() { # days ago: that date in $REPLY
@@ -99,7 +138,7 @@ seed() { # days ago, free GB, sizes in GB as JSON, [notes as JSON]: an earlier s
 }
 fresh() { # a new MAC_DISK_DIR and job health, and the free space df reports in GB
   export MAC_DISK_DIR=$(mktemp -d $tmp/state.XXXXXX) STUB_FREE_KB=$(( $1 * G ))
-  rm -f $health $STUB_LOG
+  rm -f $health $STUB_LOG $STUB_SUDO_LOG $STUB_TMUTIL_LOG $STUB_STATE/*(N)
 }
 strftime -s today %Y-%m-%d $EPOCHSECONDS
 day 1; yesterday=$REPLY
@@ -160,20 +199,21 @@ run --sample
 check "160 GB over three days is over it" jq -e --arg day ${REPLY[6,-1]} \
   '.summary | startswith("free space fell 160 GB since \($day), to 500 GB")' $health
 
-# Under 100 GB free fails on its own.
+# Under 100 GB free fails on its own, judged after thinning (which frees nothing here).
 fresh 90
 run --sample
-check "under 100 GB free fails" jq -e '.ok == false and .summary == "only 90 GB free"' $health
+check "under 100 GB free fails" jq -e '.ok == false and .summary == "only 90 GB free after thinning freed 0 GB"' $health
 check "and exits 1" test $rc -eq 1
 fresh 90
 seed 1 95 '{"~/coding/app": 1}'
 run --sample
-check "under 100 GB free names the growers" jq -e '.summary | startswith("only 90 GB free; grew most: ~/coding/.worktrees +50 GB")' $health
+check "under 100 GB free names the growers" jq -e '.summary |
+  startswith("only 90 GB free after thinning freed 0 GB; grew most: ~/coding/.worktrees +50 GB")' $health
 fresh 90
 seed 1 95 '{"~/.claude/projects": 20, "~/coding/app": 1, "~/coding/.worktrees": 50, "~/.local/state/tool": 0,
   "~/Library/Caches": 3, "~/me": 5, "~/.Trash": 0}'
 run --sample
-check "growth under 0.1 GB is not named" jq -e '.summary == "only 90 GB free"' $health
+check "growth under 0.1 GB is not named" jq -e '.summary == "only 90 GB free after thinning freed 0 GB"' $health
 
 # 120 days are kept, today's included; a second sample today replaces the first; other files stay.
 fresh 500
@@ -205,6 +245,137 @@ unset MAC_DISK_DIR
 run --sample
 check "the default folder is ~/.local/state/mac-disk" test -s $HOME/.local/state/mac-disk/$today.json
 rm -rf $HOME/.local/state/mac-disk
+
+# Thinning. Nothing here reaches the real sudo or tmutil: both names find the stubs, no link
+# on PATH leads to either, mac-disk names no path to sudo, and the only absolute tmutil it
+# names is the argument it hands sudo, which the stub records and never runs.
+check "sudo and tmutil on the stub PATH are the stubs" \
+  test "$($zsh -f -c 'whence -p sudo tmutil')" = "$bin/sudo"$'\n'"$bin/tmutil"
+check "the stubs are files, not links" test -f $bin/sudo -a ! -L $bin/sudo -a -f $bin/tmutil -a ! -L $bin/tmutil
+linked=($bin/*(N@:A:t))
+check "no link on the stub PATH leads to a sudo or a tmutil" test ${linked[(I)(sudo|tmutil)]} -eq 0
+code=(${${(f)"$(<$mac_disk)"}:#[[:space:]]#\#*}) # mac-disk without its comments
+check "mac-disk names no path to sudo" test ${#${(M)code:#*/sudo*}} -eq 0
+absolute=(${(M)code:#*/tmutil*})
+check "mac-disk hands /usr/bin/tmutil only to sudo -n, as the thin's arguments" test $#absolute -gt 0 -a \
+  ${#${absolute:#*sudo -n /usr/bin/tmutil thinlocalsnapshots / 300000000000 4*}} -eq 0
+thin_argv="'-n' '/usr/bin/tmutil' 'thinlocalsnapshots' '/' '300000000000' '4'"
+only_listed() { # tmutil only counted snapshots, never thinned them itself
+  local -a calls=("${(@f)$(<$STUB_TMUTIL_LOG)}")
+  (( $#calls )) && [[ -z ${calls:#"'listlocalsnapshots' '/'"} ]]
+}
+
+# At or above 300 GB free, no thin.
+fresh 300
+run --sample
+check "300 GB free does not thin" test $rc -eq 0 -a ! -e $STUB_SUDO_LOG
+check "and the sample has no thin" jq -e 'has("thin") | not' $MAC_DISK_DIR/$today.json
+check "and tmutil only counted snapshots" only_listed
+
+# Under it, one thin with the exact command, then free space and snapshots measured again.
+fresh 250
+STUB_SNAPSHOTS=4 STUB_THIN_FREES_KB=$(( 40 * G )) STUB_THIN_LEAVES=1 run --sample
+check "250 GB free thins and exits 0" test $rc -eq 0
+check "with sudo -n /usr/bin/tmutil thinlocalsnapshots / 300000000000 4, once" \
+  test "$(<$STUB_SUDO_LOG)" = $thin_argv
+check "tmutil itself only counted snapshots" only_listed
+check "the sample records the thin, before and after" jq -e --argjson g $G '.thin == {ran: true,
+  below_gb: 300, exit: 0, free_kb_before: (250 * $g), free_kb_after: (290 * $g), snapshots_before: 4,
+  snapshots_after: 1}' $MAC_DISK_DIR/$today.json
+check "free_kb and snapshots are after the thin, the other fields as before" jq -e --argjson g $G '
+  .v == 1 and .free_kb == 290 * $g and .snapshots == 1 and .sizes_kb["~/coding/app"] == $g
+  and .notes == {"~/.cache": "unreadable", "~/Library/Caches": "partly unreadable"}' $MAC_DISK_DIR/$today.json
+check "job health passes, saying what thinning freed" jq -e '.ok and .summary ==
+  "290 GB free after thinning freed 40 GB (4 to 1 local snapshots), 2 not measured in full"' $health
+check "the first line says what thinning freed" \
+  said "mac-disk $today: 290 GB free after thinning freed 40 GB (4 to 1 local snapshots), 2 not measured in full"
+check "the log has the command" \
+  said "mac-disk: under 300 GB free, running sudo -n /usr/bin/tmutil thinlocalsnapshots / 300000000000 4"
+check "and what it said" said "  Thinned local snapshots:"
+check "the table says what thinning freed" \
+  said "under 300 GB free on $today, thinning freed 40 GB (4 to 1 local snapshots)"
+
+# The drop alert judges the free space after thinning: 60 GB down, 40 GB back, passes.
+fresh 240
+seed 1 300 '{"~/coding/app": 1}'
+STUB_THIN_FREES_KB=$(( 40 * G )) run --sample
+check "a drop the thin made up for passes" jq -e '.ok and (.summary |
+  startswith("280 GB free after thinning freed 40 GB (3 to 3 local snapshots), -20 GB since "))' $health
+fresh 240
+seed 1 400 '{"~/coding/app": 1}'
+STUB_THIN_FREES_KB=$(( 10 * G )) run --sample
+check "a drop it didn't fails, saying it is after thinning" jq -e --arg day ${yesterday[6,-1]} '.ok == false and
+  (.summary | startswith("free space fell 150 GB since \($day), to 250 GB after thinning freed 10 GB; grew most: "))' $health
+
+# A thin that fails is logged and named in job health, and fails the run only with the alerts.
+fresh 250
+STUB_THIN=refuse run --sample
+check "a refused sudo -n exits 0" test $rc -eq 0 -a "$(<$STUB_SUDO_LOG)" = $thin_argv
+check "and the sample says why" jq -e --argjson g $G '.thin == {ran: true, below_gb: 300, exit: 1,
+  free_kb_before: (250 * $g), free_kb_after: (250 * $g), snapshots_before: 3, snapshots_after: 3,
+  note: "sudo -n refused (a password is required)"} and .free_kb == 250 * $g' $MAC_DISK_DIR/$today.json
+check "job health names it and passes" jq -e '.ok and .summary ==
+  "250 GB free, thinning failed: sudo -n refused (a password is required), 2 not measured in full"' $health
+check "the table names it" \
+  said "under 300 GB free on $today, thinning failed: sudo -n refused (a password is required)"
+fresh 90
+STUB_THIN=refuse run --sample
+check "under 100 GB free, the failure names the refused thin" jq -e '.ok == false and .summary ==
+  "only 90 GB free; thinning failed: sudo -n refused (a password is required)"' $health
+fresh 250
+STUB_THIN=fail run --sample
+check "a failing tmutil is named with what it said" jq -e '.ok and .summary ==
+  "250 GB free, thinning failed: tmutil thinlocalsnapshots exited 70 (Error: thinning failed), 2 not measured in full"' $health
+
+# A thin that hangs is cut off after MAC_DISK_TIMEOUT seconds.
+fresh 250
+started=$EPOCHSECONDS
+STUB_THIN=hang run --sample
+check "a hanging thin is cut off" test $rc -eq 0 -a $(( EPOCHSECONDS - started )) -lt 20
+check "and named as timed out" jq -e '.thin.note == "timed out after 1 s" and .thin.exit == 124
+  and .thin.free_kb_after == .thin.free_kb_before' $MAC_DISK_DIR/$today.json
+check "in job health too" jq -e '.ok and (.summary | startswith("250 GB free, thinning failed: timed out after 1 s"))' $health
+gone() { [[ -s $1 ]] && ! kill -0 $(<$1) 2>/dev/null; } # a pid file whose process has ended
+check "and the stub sudo it started is gone" gone $STUB_STATE/sudo.pid
+
+# A thin that neither TERM nor KILL reaches, as tmutil under sudo runs as root, and that holds
+# its output open: mac-disk goes on once timeout's KILL ends timeout itself, at
+# MAC_DISK_TIMEOUT + 10 s, and leaves no output file behind.
+fresh 250
+started=$EPOCHSECONDS
+STUB_THIN=escape run --sample
+integer took=$(( EPOCHSECONDS - started ))
+[[ -s $STUB_STATE/escaped.pid ]] && escaped=$(<$STUB_STATE/escaped.pid)
+check "a thin out of timeout's reach holds the run MAC_DISK_TIMEOUT + 10 s, no longer" \
+  test $rc -eq 0 -a $took -ge 10 -a $took -lt 20
+check "and is named as timed out" jq -e '.thin.note == "timed out after 1 s" and .thin.exit == 137
+  and .thin.free_kb_after == .thin.free_kb_before' $MAC_DISK_DIR/$today.json
+check "with what it said so far in the log" said "  Thinning..."
+check "while what held its output still runs" kill -0 ${escaped:-0}
+check "and no output file is left" test -z "$(print -r -- $MAC_DISK_DIR/.*(N))"
+[[ -n ${escaped:-} ]] && kill -KILL $escaped 2>/dev/null
+escaped=
+
+# The threshold is MAC_DISK_THIN_GB; anything but a positive integer means 300.
+fresh 500
+MAC_DISK_THIN_GB=600 run --sample
+check "MAC_DISK_THIN_GB=600 thins at 500 GB" jq -e '.thin.below_gb == 600' $MAC_DISK_DIR/$today.json
+check "with the same command" test "$(<$STUB_SUDO_LOG)" = $thin_argv
+fresh 250
+MAC_DISK_THIN_GB=200 run --sample
+check "MAC_DISK_THIN_GB=200 doesn't at 250 GB" test ! -e $STUB_SUDO_LOG
+for bad in abc 0 -5 1.5 ' 300'; do
+  fresh 250
+  MAC_DISK_THIN_GB=$bad run --sample
+  check "MAC_DISK_THIN_GB='$bad' means 300, with a note" test "$(jq .thin.below_gb $MAC_DISK_DIR/$today.json)" = 300 \
+    -a "$(<$tmp/stderr)" = "mac-disk: MAC_DISK_THIN_GB=$bad is not a positive integer, so thinning starts under 300 GB"
+done
+
+# mac-disk without --sample shows the table and never thins, however low free space is.
+fresh 50
+seed 1 60 '{}'
+run
+check "the table alone never thins" test $rc -eq 0 -a ! -e $STUB_SUDO_LOG -a ! -e $STUB_TMUTIL_LOG
 
 # The table: the last 7 of 9 samples, the 10 biggest folders and any of the 3 that grew most.
 # ~/coding/.worktrees grows 10 GB a day; ~/coding/b1 to b9 stay put; ~/.claude/projects is small

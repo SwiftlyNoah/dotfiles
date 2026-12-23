@@ -3,11 +3,25 @@
 # grow (agent transcripts, code and worktrees, tool state, caches, Trash), kept 120 days.
 #
 #   mac-disk            the last 7 samples as a table, with the folders that grew most
-#   mac-disk --sample   measure now, save it as today's sample, then print the table
+#   mac-disk --sample   measure now, thin local snapshots when free space is low, save it as
+#                       today's sample, then print the table
 #
 # The daily launchd job in home.nix runs --sample and leaves its result in job health
 # (home/lib/job-health.zsh). It fails when free space fell more than 50 GB a day since the
 # previous sample, or is under 100 GB, and names the folders that grew most since then.
+#
+# Thinning (Noah, 2026-12-22): when --sample finds less than MAC_DISK_THIN_GB free (300 GB by
+# default; a value that is not a positive integer falls back to 300 with a note), it runs
+#
+#   sudo -n /usr/bin/tmutil thinlocalsnapshots / 300000000000 4
+#
+# once, which the sudoers rule AGENT_SPACE in configuration.nix allows without a password (-n
+# makes sudo refuse rather than ask), bounded by MAC_DISK_TIMEOUT (below), then measures free
+# space and the snapshot count again. free_kb and snapshots are then the values after thinning,
+# so the alerts judge what thinning left, and say so. The sample's thin object keeps both sides,
+# and a note when the thin failed (sudo -n refused, tmutil failed or timed out); job health
+# names a failed thin but fails only as the alerts above say. mac-disk without --sample never
+# thins.
 #
 # Each day is one file, ${MAC_DISK_DIR:-~/.local/state/mac-disk}/YYYY-MM-DD.json, holding one
 # JSON line; a second sample the same day replaces it. For example:
@@ -15,6 +29,19 @@
 #   {"v":1,"date":"2026-12-06","t":"2026-12-06T07:00:02-05:00","free_kb":576716800,
 #    "snapshots":4,"sizes_kb":{"~/.claude/projects":19922944,"~/coding/noah-os":1048576},
 #    "notes":{"~/coding/.worktrees":"timed out after 300 s"}}
+#
+# A sample that thinned also has, after notes (a reader of v 1 that ignores it loses nothing):
+#
+#   "thin":{"ran":true,"below_gb":300,"exit":0,"free_kb_before":262144000,
+#    "free_kb_after":304087040,"snapshots_before":4,"snapshots_after":1}
+#
+# with "note":"sudo -n refused (a password is required)" (or "timed out after 300 s", or what
+# tmutil said) when exit is not 0, and free_kb_after or snapshots_after null when they couldn't
+# be measured again. After MAC_DISK_TIMEOUT seconds timeout sends the thin TERM, and KILL 10 s
+# later. tmutil runs as root, so neither may reach it, but the KILL ends timeout itself and the
+# thin's output goes to a file rather than a pipe, so mac-disk waits at most MAC_DISK_TIMEOUT
+# + 10 s, records the thin as timed out and goes on; a tmutil that outlives that may still
+# finish its thinning after the job.
 #
 # The folders: ~/.claude/projects, each folder in ~/coding (hidden ones included) and in
 # ~/.local/state, ~/Library/Caches, ~/Library/Developer, ~/.cache, ~/me (its total only) and
@@ -30,7 +57,7 @@ source "${0:A:h:h}/lib/job-health.zsh"
 umask 077
 
 readonly dir=${MAC_DISK_DIR:-$HOME/.local/state/mac-disk} limit=${MAC_DISK_TIMEOUT:-300}
-readonly GB=1048576 KEEP_DAYS=120 DROP_GB_PER_DAY=50 MIN_FREE_GB=100 SHOW_DAYS=7
+readonly GB=1048576 KEEP_DAYS=120 DROP_GB_PER_DAY=50 MIN_FREE_GB=100 SHOW_DAYS=7 THIN_GB=300
 readonly day_files="[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json"
 
 # jq helpers for a list of samples, oldest first. A folder's change runs from its first
@@ -43,6 +70,9 @@ readonly jq_lib='
     change: (.value - first($s[] | .sizes_kb[$k] // (if (.notes // {})[$k] then empty else 0 end)))});
   def growers: growth | map(select(.change >= 104858)) | sort_by(-.change) | .[:3];
   def named: map("\(.key) \(.change | signed) GB") | join(", ");
+  def freed: (.free_kb_after // .free_kb_before) - .free_kb_before | num;
+  def thinned: if .note then "thinning failed: \(.note)"
+    else "thinning freed \(freed) GB (\(.snapshots_before // "-") to \(.snapshots_after // "-") local snapshots)" end;
 '
 
 usage() {
@@ -71,6 +101,7 @@ table() { # the last SHOW_DAYS samples, oldest first, with the folders that grew
       | @tsv),
     "",
     "grew most since \($s[0].date): \(if $top == [] then "nothing" else $top | named end)",
+    ($s[-1] | select(.thin) | "under \(.thin.below_gb) GB free on \(.date), \(.thin | thinned)"),
     ($s[-1].notes // {} | to_entries[] | "not measured in full on \($s[-1].date): \(.key) (\(.value))")
   ' $files)}")
   local -a cells
@@ -102,6 +133,73 @@ measure() { # folder: its size in sizes, or why not in notes
   fi
 }
 
+free_space() { # the kilobytes free on / in REPLY, empty when df doesn't say
+  local -a lines=(${(f)"$(df -k / 2>/dev/null)"}) fields
+  fields=(${=lines[2]:-})
+  REPLY=${fields[4]:-}
+  [[ $REPLY == <-> ]] || REPLY=
+}
+
+count_snapshots() { # the local Time Machine snapshots of / in REPLY, null when tmutil can't say
+  local listing
+  # Bounded like du: a thin cut off a moment ago may still hold Time Machine busy.
+  if listing=$(timeout -k 10 $limit tmutil listlocalsnapshots / 2>/dev/null); then
+    REPLY=${#${(M)${(f)listing}:#com.apple.TimeMachine.*}}
+  else
+    REPLY=null
+  fi
+}
+
+thin() { # below_gb: thin the local snapshots of / once, then set free, snapshots, thin and thin_note
+  local free_before=$free snapshots_before=$snapshots free_after=null out= out_file=$dir/.thin.$$.out
+  print -r -- "mac-disk: under $1 GB free, running sudo -n /usr/bin/tmutil thinlocalsnapshots / 300000000000 4"
+  # What it says goes to a file, never through $(...): a pipe keeps the shell waiting for every
+  # process that holds it, and tmutil runs as root, where neither timeout's TERM nor its KILL
+  # reaches. The KILL does end timeout itself (it signals its own process group), so this waits
+  # at most MAC_DISK_TIMEOUT + 10 s however long tmutil runs on.
+  zf_mkdir -p $dir
+  if ! { : >$out_file } 2>/dev/null; then
+    print -u2 -- "mac-disk: could not write $out_file, so what thinning says is not kept"
+    out_file=/dev/null
+  fi
+  timeout -k 10 $limit sudo -n /usr/bin/tmutil thinlocalsnapshots / 300000000000 4 </dev/null >$out_file 2>&1
+  local -i rc=$?
+  if [[ $out_file != /dev/null ]]; then
+    out=$(<$out_file)
+    zf_rm -f $out_file
+  fi
+  local -a said=(${(f)out})
+  (( $#said )) && print -rl -- "  "${^said}
+  if (( rc == 124 || rc == 137 )); then
+    thin_note="timed out after $limit s"
+  elif (( rc == 126 || rc == 127 )); then
+    thin_note="sudo could not run (exit $rc)"
+  elif (( rc )); then
+    local refused=${${(M)said:#sudo: *}[1]:-}
+    if [[ -n $refused ]]; then
+      thin_note="sudo -n refused (${refused#sudo: })"
+    else
+      thin_note="tmutil thinlocalsnapshots exited $rc${said:+ (${said[-1]})}"
+    fi
+  fi
+  (( $#thin_note > 160 )) && thin_note="${thin_note[1,157]}..."
+
+  free_space
+  if [[ -n $REPLY ]]; then
+    free=$REPLY free_after=$REPLY
+  else
+    print -u2 -- "mac-disk: df -k / gave no free space after thinning"
+  fi
+  count_snapshots
+  snapshots=$REPLY
+  thin=$(jq -nc --argjson below $1 --argjson rc $rc --argjson fb $free_before --argjson fa $free_after \
+    --argjson sb $snapshots_before --argjson sa $snapshots --arg note "$thin_note" '
+    {ran: true, below_gb: $below, exit: $rc, free_kb_before: $fb, free_kb_after: $fa,
+      snapshots_before: $sb, snapshots_after: $sa} + if $note == "" then {} else {note: $note} end') ||
+    thin=null
+  print -r -- "mac-disk: thinning exited $rc${thin_note:+: $thin_note}"
+}
+
 sample() {
   job_health_start mac-disk 1440 "$HOME/Library/Logs/mac-disk.log" # daily at 07:00 (home.nix)
   local day now format='%Y-%m-%dT%H:%M:%S%z'
@@ -109,25 +207,27 @@ sample() {
   strftime -s now $format $EPOCHSECONDS
   now=${now[1,-3]}:${now[-2,-1]}
 
-  local -a df_lines=(${(f)"$(df -k / 2>/dev/null)"}) fields
-  fields=(${=df_lines[2]:-})
-  local free=${fields[4]:-}
-  if [[ $free != <-> ]]; then
+  free_space
+  local free=$REPLY
+  if [[ -z $free ]]; then
     job_health_fail "df -k / gave no free space"
     print -u2 -- "mac-disk: df -k / gave no free space"
     exit 1
   fi
 
   local -A sizes notes
-  local folder snapshots=null listing
+  local folder snapshots thin=null thin_note= thin_gb=${MAC_DISK_THIN_GB:-$THIN_GB}
+  count_snapshots
+  snapshots=$REPLY
+  if [[ ! $thin_gb =~ '^[1-9][0-9]{0,8}$' ]]; then
+    print -u2 -- "mac-disk: MAC_DISK_THIN_GB=$thin_gb is not a positive integer, so thinning starts under $THIN_GB GB"
+    thin_gb=$THIN_GB
+  fi
+  (( free < thin_gb * GB )) && thin $thin_gb
   for folder in $HOME/{.claude/projects,coding/*,.local/state/*,Library/Caches,Library/Developer,.cache,me,.Trash}(ND-/); do
     measure $folder
   done
-  if listing=$(tmutil listlocalsnapshots / 2>/dev/null); then
-    snapshots=${#${(M)${(f)listing}:#com.apple.TimeMachine.*}}
-  else
-    notes[snapshots]="tmutil listlocalsnapshots / failed"
-  fi
+  [[ $snapshots == null ]] && notes[snapshots]="tmutil listlocalsnapshots / failed"
 
   local -a rows=()
   local key
@@ -136,11 +236,12 @@ sample() {
   local file=$dir/$day.json tmp=$dir/.$day.json.$$
   zf_mkdir -p $dir
   print -rl -- $rows | jq -Rnc --arg date $day --arg t $now --argjson free $free \
-    --argjson snapshots $snapshots '
+    --argjson snapshots $snapshots --argjson thin $thin '
     [inputs | split("\t")] as $rows | def pairs(kind; f):
       $rows | map(select(.[0] == kind) | {key: .[1], value: (.[2] | f)}) | sort_by(.key) | from_entries;
     {v: 1, date: $date, t: $t, free_kb: $free, snapshots: $snapshots,
-      sizes_kb: pairs("size"; tonumber), notes: pairs("note"; .)}' >$tmp && zf_mv -f $tmp $file || {
+      sizes_kb: pairs("size"; tonumber), notes: pairs("note"; .)}
+    + if $thin == null then {} else {thin: $thin} end' >$tmp && zf_mv -f $tmp $file || {
     zf_rm -f $tmp
     job_health_fail "could not write $file"
     exit 1
@@ -161,7 +262,18 @@ sample() {
   done
 
   local -i free_gb=$(( free / GB )) drop_kb=0 days=0
-  local summary="$free_gb GB free" failure= since change grew=
+  local summary="$free_gb GB free" failure= since change grew= after= thin_freed thin_said
+  # A thin that ran: the alerts judge the free space it left and say so; one that failed is
+  # named in the summary, and in the failure when the alerts fail anyway.
+  if [[ $thin != null ]]; then
+    IFS=$'\t' read -r thin_freed thin_said < <(jq -nr --argjson t $thin "$jq_lib"'$t | [freed, thinned] | @tsv')
+    if [[ -n $thin_note ]]; then
+      summary+=", $thin_said"
+    else
+      after=" after thinning freed $thin_freed GB"
+      summary+=" after $thin_said"
+    fi
+  fi
   if [[ -n $previous ]]; then
     since=${previous:t:r}
     strftime -r -s since_noon '%Y-%m-%d %H' "$since 12"
@@ -171,10 +283,11 @@ sample() {
     ' $previous $file)
     summary+=", $change GB since ${since[6,-1]}"
     (( drop_kb > DROP_GB_PER_DAY * GB * days )) &&
-      failure="free space fell ${change#-} GB since ${since[6,-1]}, to $free_gb GB"
+      failure="free space fell ${change#-} GB since ${since[6,-1]}, to $free_gb GB$after"
   fi
-  (( free_gb < MIN_FREE_GB )) && failure=${failure:-only $free_gb GB free}
+  (( free_gb < MIN_FREE_GB )) && failure=${failure:-only $free_gb GB free$after}
   (( $#notes )) && summary+=", $#notes not measured in full"
+  [[ -n $failure && -n $thin_note ]] && failure+="; $thin_said"
   [[ -n $failure && -n $grew ]] && failure+="; grew most: $grew"
 
   print -r -- "mac-disk ${now[1,10]} ${now[12,16]}: $summary"
