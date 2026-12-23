@@ -64,6 +64,34 @@ updates "FAIL  Automatic updates: AutomaticallyInstallMacOSUpdates is off" $on
 updates "FAIL  Automatic updates: ConfigDataInstall is off" \
   ${on:#ConfigDataInstall=*} AutomaticallyInstallMacOSUpdates=1
 
+time_machine() { # expected Time Machine line, what tmutil latestbackup prints, the Destinations dates
+  local want=$1 got
+  got=$(
+    local tm_latest=$2; shift 2; local -a dates=("$@")
+    tmutil() { [[ $1 == latestbackup && -n $tm_latest ]] && print -- $tm_latest; [[ $1 == latestbackup ]] || return 0; }
+    defaults() {
+      [[ $1 == read && $2 == /Library/Preferences/com.apple.TimeMachine && $3 == Destinations ]] || return 1
+      print -l -- "(" "    {" "        ReferenceLocalSnapshotDate = \"$(strftime %Y-%m-%d $EPOCHSECONDS) 23:59:59 +0000\";"
+      print -- "        SnapshotDates =         ("
+      local d; for d in $dates; print -- "            \"$d +0000\","
+      print -l -- "        );" "    }" ")"
+    }
+    run_mac_check
+  )
+  same $want ${(M)${(f)got}:#(PASS|FAIL)  Time Machine:*}
+}
+
+today=$(strftime %Y-%m-%d $EPOCHSECONDS)
+old_day=$(strftime %Y-%m-%d $(( EPOCHSECONDS - 10 * 86400 )))
+# Without Full Disk Access tmutil prints nothing: the preferences' newest backup counts, not the
+# local snapshot reference date.
+time_machine "PASS  Time Machine: last backup $today (0 days ago)" "" "$old_day 12:00:00" "$today 00:00:01"
+time_machine "FAIL  Time Machine: last backup $old_day (10 days ago)" "" "$old_day 12:00:00"
+time_machine "FAIL  Time Machine: no completed backup found (is the backup disk connected?)" ""
+# With Full Disk Access tmutil's own answer is used.
+time_machine "PASS  Time Machine: last backup $today (0 days ago)" \
+  "/Volumes/Time Machine/Backups.backupdb/x/$today-101500" "$old_day 12:00:00"
+
 notifications() { # expected Notifications line, then authorization, alerts, alert style
   local want=$1 got
   got=$(
