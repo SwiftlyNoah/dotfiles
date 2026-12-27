@@ -182,7 +182,7 @@
             '';
 
         # The zsh tests beside the scripts they check (home/bin/*.test.zsh, home/lib/*.test.zsh),
-        # and the guard hook's (home/.claude/hooks/guard.test.mjs); node also lets once.test.zsh
+        # and the Claude hooks' (home/.claude/hooks/*.test.mjs); node also lets once.test.zsh
         # run its guard cross checks. Each stubs the tools it calls (repo-push's pushes go to bare
         # repos it makes) and writes only to temp folders. The two that put themselves under
         # sandbox-exec by hand (mac-check.test.zsh and studio-watch.test.zsh) can't here, since
@@ -208,7 +208,7 @@
               for t in home/bin/*.test.zsh home/lib/*.test.zsh; do
                 zsh -f "$t"
               done
-              node --test home/.claude/hooks/guard.test.mjs
+              node --test home/.claude/hooks/guard.test.mjs home/.claude/hooks/herdr-cc-resume.test.mjs
               touch $out
             '';
 
