@@ -154,14 +154,17 @@ if command -v xcrun >/dev/null && "${0:A:h}/mac-system-owner" --me; then
 fi
 
 # `copies`: folders kept on an external disk as well, brought up to date whenever it is
-# connected. Nothing is deleted on either side.
+# connected. Nothing is deleted on either side. The copy runs at background priority
+# (taskpolicy -b: lowest CPU and throttled disk), because each hour's run otherwise pushed the
+# Studio's load to 15-20 for minutes, with Spotlight indexing what it rewrote, crowding the
+# desk's live feeds.
 local_config '.copies[]? | [.from, .to] | @tsv' | while IFS=$'\t' read -r from to; do
   from=$(local_path "$from") to=$(local_path "$to")
   volume=${(M)to##$volumes/[^/]##}
   [[ -d $from && -n $volume && -d $volume ]] || continue
   (( dry_run )) || volume_writable $volume || continue
   print -r -- "copy $from -> $to"
-  (( dry_run )) || { mkdir -p "$to" && rsync -a "$from/" "$to/"; } || job_health_fail "copying to $volume failed"
+  (( dry_run )) || { mkdir -p "$to" && taskpolicy -b rsync -a "$from/" "$to/"; } || job_health_fail "copying to $volume failed"
 done
 
 # `archive`: a disk for what isn't expected to be used again. Claude Code transcripts (and
