@@ -9,11 +9,17 @@
 local L = require("lilac")
 local U = require("util")
 local P = require("items.privacy")
+local R = require("room")
 
 local TODAY = U.home .. "/me/_system/today.json"
 local ROWS = 10
 -- How much of a title fits: less beside a MacBook's notch, where the right side is shared.
+-- Elsewhere the pill fits itself to the room the side pills leave (room.lua, fit below), from
+-- 10 to 48 characters, starting at 34.
+local TITLE_MIN, TITLE_MAX = 10, 48
 local TITLE = U.notch and 22 or 34
+-- Whether the title on the pill now was cut (so more room would show more of it).
+local cut = false
 -- Three missed 10 minute ticks.
 local STALE = 30 * 60
 local EXAM_DAYS = 7
@@ -60,8 +66,15 @@ end
 -- What the portal calls each severity.
 local SEVERITY = { high = "act now", medium = "soon", low = "heads up" }
 
+-- Where the pill sits: in the middle of the bar; beside a MacBook's notch, just right of it; and
+-- on a snug bar (room.lua: one display under 1440p), on the right beside the status pills, where
+-- it has the room between the app's menus and them (in the middle it had only twice the way
+-- from the middle to the nearest status pill, about 200 points of a 1920 point bar). items/init.lua
+-- loads it after the right side's pills then, so it is their innermost.
+local SIDE = U.notch and "e" or R.snug and "right" or "center"
+
 local function pill_part(name, props)
-  props.position = U.notch and "e" or "center"
+  props.position = SIDE
   props.drawing = false
   props.click_script = U.open("noahsmac://portal")
   return sbar.add("item", name, props)
@@ -69,29 +82,40 @@ end
 
 -- Each part's label ends L.inset from what follows, the next part or the pill's end, so the
 -- parts sit apart as groups whichever of them draw. Only the title is closer to its time.
-local now = pill_part("now", {
-  update_freq = 30,
-  icon = { string = L.glyph.next, color = L.c("foam") },
-  label = { color = L.c("bright") },
-  popup = { align = "center" },
-})
+-- Right items are laid out from the screen's edge inward, so on the right they are added last
+-- part first, to read in the same order.
+local parts = {
+  { "now", {
+    update_freq = 30,
+    icon = { string = L.glyph.next, color = L.c("foam") },
+    label = { color = L.c("bright") },
+    popup = { align = "center" },
+  } },
+  { "now.when", {
+    icon = { drawing = false },
+    label = { color = L.c("subtle") },
+  } },
+  { "now.exam", {
+    icon = { string = EXAM, color = L.c("gold"), padding_left = L.join },
+    label = { font = L.fonts.strong, color = L.c("gold") },
+  } },
+  { "now.concern", {
+    icon = { string = L.glyph.alert, color = L.c("love"), padding_left = L.join },
+    label = { font = L.fonts.strong, color = L.c("love") },
+  } },
+}
+local made = {}
+for i = 1, #parts do
+  local part = parts[SIDE == "right" and #parts + 1 - i or i]
+  made[part[1]] = pill_part(part[1], part[2])
+end
+local now, when, exam, concern = made["now"], made["now.when"], made["now.exam"], made["now.concern"]
 
-local when = pill_part("now.when", {
-  icon = { drawing = false },
-  label = { color = L.c("subtle") },
-})
-
-local exam = pill_part("now.exam", {
-  icon = { string = EXAM, color = L.c("gold"), padding_left = L.join },
-  label = { font = L.fonts.strong, color = L.c("gold") },
-})
-
-local concern = pill_part("now.concern", {
-  icon = { string = L.glyph.alert, color = L.c("love"), padding_left = L.join },
-  label = { font = L.fonts.strong, color = L.c("love") },
-})
-
-sbar.add("bracket", "now.pill", { now.name, when.name, exam.name, concern.name }, { background = L.pill })
+if SIDE == "right" then
+  L.bracket("now.pill", { now.name, when.name, exam.name, concern.name }, "right")
+else
+  sbar.add("bracket", "now.pill", { now.name, when.name, exam.name, concern.name }, { background = L.pill })
+end
 
 local rows = {}
 for i = 1, ROWS do
@@ -199,6 +223,7 @@ local function render()
   if current then
     icon, color = icon_for[current.kind] or L.glyph.event, L.c("foam")
     title = private and (PRIVATE_NOW[current.kind] or "Now") or U.cut(current.title, TITLE)
+    cut = not private and utf8.len(current.title or "") ~= nil and utf8.len(current.title) > TITLE
     sub = "until " .. U.clock(current.stop)
   elseif next_ then
     local soon = next_.start - t < 15 * 60
@@ -206,6 +231,7 @@ local function render()
     icon = today and (icon_for[next_.kind] or L.glyph.next) or L.glyph.moon
     color = soon and L.c("gold") or L.c("iris")
     title = private and (PRIVATE_NEXT[next_.kind] or "Next") or U.cut(next_.title, TITLE)
+    cut = not private and utf8.len(next_.title or "") ~= nil and utf8.len(next_.title) > TITLE
     sub = next_.start - t < 3 * 3600 and U.until_(next_.start, t)
       or (today and "at " or "") .. on_day(next_.start, t)
     if next_.kind == "deadline" then sub = "due " .. on_day(next_.start, t) end
@@ -320,7 +346,44 @@ local function refresh()
     end)
 end
 
+-- Fits the title to the room: once the pill and the pills either side have drawn, it measures
+-- the room the middle may take (room.lua) against the pill's width now, and takes the difference
+-- in characters of the label font off the title, or gives them back while it's cut. A change
+-- renders again and measures again, so it settles in a step or two; a measure that changes
+-- nothing ends it.
+local CHAR = L.text_width(1, 1, L.fonts.label.size)
+local render_only = render
+local fitting = 0
+local function fit(depth)
+  if U.notch then return end
+  fitting = fitting + 1
+  local mine = fitting
+  sbar.delay(0.25, function()
+    if mine ~= fitting then return end
+    local room, pill = R.center(), R.frame("now.pill")
+    if not room or not pill then return end
+    local slack = room - pill.w
+    local want = TITLE
+    if slack < 0 then
+      want = math.max(TITLE_MIN, TITLE - math.ceil(-slack / CHAR))
+    elseif cut and slack >= CHAR then
+      want = math.min(TITLE_MAX, TITLE + math.floor(slack / CHAR))
+    end
+    if want ~= TITLE and (depth or 0) < 3 then
+      TITLE = want
+      render_only()
+      fit((depth or 0) + 1)
+    end
+  end)
+end
+
+render = function()
+  render_only()
+  fit()
+end
+
 now:subscribe({ "routine", "forced" }, render)
+now:subscribe("bar_room", function() fit() end)
 now:subscribe({ "noah_today", "system_woke" }, refresh)
 local lit = L.interactive("now.pill", { now, when, exam, concern })
 U.hover(now, { now, when, exam, concern }, {

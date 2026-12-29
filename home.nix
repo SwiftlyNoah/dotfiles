@@ -250,9 +250,14 @@ in
   programs.sketchybar = {
     enable = lilacMoon;
     # Patched so the bar goes from one whole picture to the next: no squeezed text as a pill
-    # changes width, no white frames, and a popup that appears whole (the patch says how).
+    # changes width, no white frames, and a popup that appears whole (the patch says how). And with
+    # two displays, a popup opens under the pill the pointer is on, not on the display with the
+    # focused window (sketchybar-popup-follows-pointer.patch).
     package = pkgs.sketchybar.overrideAttrs (old: {
-      patches = (old.patches or [ ]) ++ [ ./patches/sketchybar-staged-frames.patch ];
+      patches = (old.patches or [ ]) ++ [
+        ./patches/sketchybar-staged-frames.patch
+        ./patches/sketchybar-popup-follows-pointer.patch
+      ];
     });
     configType = "lua";
     sbarLuaPackage = pkgs.sbarlua;

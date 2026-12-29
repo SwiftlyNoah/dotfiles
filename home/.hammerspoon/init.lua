@@ -1092,33 +1092,68 @@ end
 -- frame steps aside, as SketchyBar's band does there, and comes back as the app leaves full screen
 -- (syncFrames below).
 -- side + gap (16) is where the bar's outer pills start and end too (bar.lua's padding), so they
--- line up with the windows' edges.
-local FRAME = { top = 40, side = 10, radius = 16, gap = 6 }
+-- line up with the windows' edges. The radius is the windows' own (16) plus the gap, so the
+-- frame's corner runs parallel to a window's tucked into it.
+-- Screens side by side are one window onto the scene, as the wallpaper spans them (wallpaper/
+-- build.sh --span): an edge that meets another screen has no border and no rounded corners,
+-- so only the row's outer corners round, and the bezels are the only line down the middle.
+-- (Windows still keep side + gap from that edge, lined up with the pills.) A hairline of the
+-- moon's iris traces the inside edge, so the border reads the same over sky, lake or a window.
+local FRAME = { top = 40, side = 10, radius = 22, gap = 6, line = 0.16 }
 local function frameColor()
   local ok, palette = pcall(hs.json.read, HOME .. "/.dotfiles/palette.json")
-  local hex = ok and palette and palette.moon and palette.moon.base or "#1f1d30"
-  return { hex = hex, alpha = 0.66 } -- the band's color (home/.config/sketchybar/bar.lua)
+  local moon = ok and palette and palette.moon or {}
+  -- the band's color (home/.config/sketchybar/bar.lua), and the moon's iris for the hairline
+  return { hex = moon.base or "#1f1d30", alpha = 0.66, iris = moon.iris }
 end
 BarFrames = {}
 local syncFrames
+-- Which of a screen's left, right and bottom edges meet another screen along most of their
+-- length (a screen above meets the band, which is the bar's already).
+local function meets(screen)
+  local f, out = screen:fullFrame(), { left = false, right = false, bottom = false }
+  for _, other in ipairs(hs.screen.allScreens()) do
+    if other ~= screen then
+      local o = other:fullFrame()
+      local rows = math.min(f.y + f.h, o.y + o.h) - math.max(f.y, o.y)
+      local cols = math.min(f.x + f.w, o.x + o.w) - math.max(f.x, o.x)
+      if rows > f.h / 2 and math.abs(o.x + o.w - f.x) <= 1 then out.left = true end
+      if rows > f.h / 2 and math.abs(f.x + f.w - o.x) <= 1 then out.right = true end
+      if cols > f.w / 2 and math.abs(f.y + f.h - o.y) <= 1 then out.bottom = true end
+    end
+  end
+  return out
+end
+
 local function drawFrames()
   for _, f in ipairs(BarFrames) do f.canvas:delete() end
   BarFrames = {}
   if hs.fs.attributes(barPath) == nil then return end
   local color = frameColor()
+  local line = { hex = (color.iris or "#c4a7e7"), alpha = FRAME.line }
   for _, screen in ipairs(hs.screen.allScreens()) do
     local f = screen:fullFrame()
+    local m = meets(screen)
+    -- The opening: inset by the border on a free edge; on an edge that meets another screen, run
+    -- past it by the radius, so its corners round off screen and the edge stays square and open.
+    local over = FRAME.radius + 2
+    local x = m.left and -over or FRAME.side
+    local right = m.right and f.w + over or f.w - FRAME.side
+    local bottom = m.bottom and f.h + over or f.h - FRAME.side
+    local opening = { x = x, y = FRAME.top, w = right - x, h = bottom - FRAME.top }
+    local radii = { xRadius = FRAME.radius, yRadius = FRAME.radius }
     local c = hs.canvas.new(f)
     c:level(hs.canvas.windowLevels.status)
     c:behavior({ "canJoinAllSpaces", "stationary" })
     c:appendElements(
-      { type = "rectangle", action = "fill", fillColor = color },
+      { type = "rectangle", action = "fill", fillColor = { hex = color.hex, alpha = color.alpha } },
       -- The band itself is the bar's: leave its strip to it.
       { type = "rectangle", action = "fill", compositeRule = "clear",
         frame = { x = 0, y = 0, w = f.w, h = FRAME.top } },
-      { type = "rectangle", action = "fill", compositeRule = "clear",
-        roundedRectRadii = { xRadius = FRAME.radius, yRadius = FRAME.radius },
-        frame = { x = FRAME.side, y = FRAME.top, w = f.w - 2 * FRAME.side, h = f.h - FRAME.top - FRAME.side } }
+      { type = "rectangle", action = "fill", compositeRule = "clear", roundedRectRadii = radii, frame = opening },
+      -- The hairline, half a point inside the opening so it draws whole on the pixel grid.
+      { type = "rectangle", action = "stroke", strokeWidth = 1, strokeColor = line, roundedRectRadii = radii,
+        frame = { x = opening.x + 0.5, y = opening.y + 0.5, w = opening.w - 1, h = opening.h - 1 } }
     )
     BarFrames[#BarFrames + 1] = { canvas = c, screen = screen, shown = false }
   end

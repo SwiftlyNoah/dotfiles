@@ -114,6 +114,24 @@ function S.load(opts)
     return handle(name)
   end
   sbar.set = set
+  -- A custom event, sent to its listeners once the handler running now returns, as SketchyBar
+  -- sends it back through the config's event loop.
+  function sbar.trigger(event, vars)
+    W.queue[#W.queue + 1] = function() W.fire(event, vars) end
+  end
+  -- What --query answers: the displays (opts.displays, SketchyBar's list; none, an error, as
+  -- while the screen is locked) and an item's frames (W.frames[name], by display), else nothing.
+  W.displays, W.frames = opts.displays, opts.frames or {}
+  function sbar.query(what)
+    if what == "displays" then
+      if not W.displays then error("no displays") end
+      return W.displays
+    end
+    local item = W.items[what]
+    if not item then error("no item " .. tostring(what)) end
+    return { geometry = { drawing = item.props.drawing == false and "off" or "on" },
+             bounding_rects = W.frames[what] or {}, popup = item.props.popup }
+  end
   function sbar.remove(name)
     W.items[name] = nil
     for i, n in ipairs(W.order) do
@@ -230,7 +248,7 @@ function S.load(opts)
   io.stderr = { write = function(self, ...) W.stderr = W.stderr .. table.concat({ ... }) return self end }
   package.path = real.path
   for name in pairs(package.loaded) do
-    if name == "bar" or name == "lilac" or name == "util" or name == "menus" or name == "api" or name == "items" or name:match("^items%.")
+    if name == "bar" or name == "lilac" or name == "util" or name == "menus" or name == "room" or name == "api" or name == "items" or name:match("^items%.")
       or name == "sketchybar" or name == "icon_map" then
       package.loaded[name] = nil
     end

@@ -16,6 +16,7 @@ M.moon = {
   pine = "#3e8fb0",
   foam = "#9ccfd8",
   iris = "#c4a7e7",
+  low = "#2a283e",
   high = "#56526e",
   selection = "#4a3f66",
 }
@@ -157,10 +158,12 @@ M.severity = { high = "love", medium = "gold", low = "foam" }
 -- The design page ("Lilac Moon design language.html") draws each with CSS linear() sampled
 -- from these same functions, so what it shows is what the bar does.
 M.motion = {
-  hover_in = { curve = "sin", frames = 6 }, -- 100 ms: the pointer arrives on a pill or chip
-  hover_out = { curve = "sin", frames = 12 }, -- 200 ms: it leaves, softer than it came
-  press = { curve = "sin", frames = 3 }, -- 50 ms: a click lands
-  release = { curve = "sin", frames = 9 }, -- 150 ms: and lets go
+  -- As macOS's menu bar: what the pointer touches lights in the very frame it arrives (a fade in
+  -- trails the pointer, and reads as lag), and lets go quickly, a little softer than it came.
+  hover_in = { curve = "sin", frames = 0 }, -- a cut: the pointer arrives on a pill or chip
+  hover_out = { curve = "sin", frames = 4 }, -- 67 ms: it leaves
+  press = { curve = "sin", frames = 0 }, -- a cut: a click lands
+  release = { curve = "sin", frames = 4 }, -- 67 ms: and lets go
   open = { curve = "circ", frames = 0 }, -- a cut: a popup appears at once, as a menu does
   close = { curve = "linear", frames = 0 }, -- a cut: and leaves at once
   change = { curve = "tanh", frames = 15 }, -- 250 ms: an item's color or size changes in place
@@ -176,7 +179,9 @@ M.motion = {
   --   away     off the bar and every popup, before the open one closes
   --   swap     a handoff hides the last popup this long after the next one draws: 0, as the
   --            patched SketchyBar shows the next in the very frame the last one leaves
-  delay = { intent = 0.08, leave = 0.3, neutral = 0.15, away = 0.25, swap = 0 },
+  -- intent: 50 ms, the shortest that still lets a sweep across the bar open nothing (measured
+  -- end to end at 50 to 60 ms more, two frames of SketchyBar's own).
+  delay = { intent = 0.05, leave = 0.3, neutral = 0.15, away = 0.25, swap = 0 },
 }
 
 -- Whether macOS asks for less motion (Accessibility, Display, Reduce motion): then every

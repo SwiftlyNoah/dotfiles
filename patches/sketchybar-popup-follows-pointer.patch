@@ -1,0 +1,128 @@
+diff --git a/src/bar.c b/src/bar.c
+index b3c725c..ff253fd 100644
+--- a/src/bar.c
++++ b/src/bar.c
+@@ -34,14 +34,14 @@ bool bar_draws_item(struct bar* bar, struct bar_item* bar_item) {
+     if (bar_item->position == POSITION_POPUP
+         && (!bar_item->parent
+             || !bar_item->parent->popup.drawing
+-            || (bar->adid != g_bar_manager.active_adid)))
++            || (bar->adid != bar_manager_popup_adid(&g_bar_manager))))
+       return false;
+ 
+     return true;
+ }
+ 
+ static void bar_calculate_popup_anchor_for_bar_item(struct bar* bar, struct bar_item* bar_item) {
+-  if (bar->adid != g_bar_manager.active_adid) return;
++  if (bar->adid != bar_manager_popup_adid(&g_bar_manager)) return;
+   struct window* window = bar_item_get_window(bar_item, bar->adid);
+ 
+   if (!bar_item->popup.overrides_cell_size) {
+@@ -180,7 +180,7 @@ void bar_draw(struct bar* bar, bool forced, bool threaded) {
+ 
+     bar_item_append_associated_bar(bar_item, bar->adid);
+ 
+-    if (bar_item->popup.drawing && bar->adid == g_bar_manager.active_adid)
++    if (bar_item->popup.drawing && bar->adid == bar_manager_popup_adid(&g_bar_manager))
+       popup_draw(&bar_item->popup);
+ 
+     if (g_bar_manager.bar_needs_update) {
+diff --git a/src/bar_manager.c b/src/bar_manager.c
+index c461cf5..8c09b5d 100644
+--- a/src/bar_manager.c
++++ b/src/bar_manager.c
+@@ -40,6 +40,7 @@ void bar_manager_init(struct bar_manager* bar_manager) {
+   bar_manager->notch_offset = 0;
+   bar_manager->notch_display_height = 0;
+   bar_manager->active_adid = display_active_display_adid();
++  bar_manager->popup_adid = 0;
+   bar_manager->might_need_clipping = false;
+ 
+   bar_manager->sticky = true;
+@@ -452,7 +453,7 @@ static bool bar_manager_needs_stage(struct bar_manager* bar_manager) {
+       if (window_on_screen(window) && window->needs_resize) return true;
+       struct popup* popup = &bar_item->popup;
+       if (popup->drawing && popup->num_items > 0
+-          && bar->adid == bar_manager->active_adid) {
++          && bar->adid == bar_manager_popup_adid(bar_manager)) {
+         if (!popup->window.id || !window_on_screen(&popup->window)
+             || popup->window.needs_resize) return true;
+       }
+@@ -1044,6 +1045,24 @@ void bar_manager_handle_space_change(struct bar_manager* bar_manager, bool force
+   env_vars_destroy(&env_vars);
+ }
+ 
++// Popups open on the display under the pointer, not the one with the focused window: with two
++// displays, a pill hovered on one bar opened its popup on the other.
++uint32_t bar_manager_popup_adid(struct bar_manager* bar_manager) {
++  if (bar_manager->popup_adid > 0 && bar_manager->popup_adid <= bar_manager->bar_count)
++    return bar_manager->popup_adid;
++  return bar_manager->active_adid;
++}
++
++void bar_manager_pointer_on_display(struct bar_manager* bar_manager, uint32_t adid) {
++  if (adid == 0 || adid == bar_manager_popup_adid(bar_manager)) {
++    bar_manager->popup_adid = adid ? adid : bar_manager->popup_adid;
++    return;
++  }
++  bar_manager->popup_adid = adid;
++  // Every open popup moves across, as on a change of the active display.
++  bar_manager_refresh(bar_manager, true, false);
++}
++
+ void bar_manager_poll_active_display(struct bar_manager* bar_manager) {
+   uint32_t aadid = display_active_display_adid();
+   if (aadid != bar_manager->active_adid) {
+diff --git a/src/bar_manager.h b/src/bar_manager.h
+index 4a39824..b10cda8 100644
+--- a/src/bar_manager.h
++++ b/src/bar_manager.h
+@@ -37,6 +37,9 @@ struct bar_manager {
+   uint32_t notch_offset;
+   uint32_t notch_display_height;
+   uint32_t active_adid;
++  // The display whose bar the pointer last entered: popups open there (0: none yet, so the
++  // active display, as before).
++  uint32_t popup_adid;
+   uint32_t window_level;
+ 
+   struct bar** bars;
+@@ -86,6 +89,8 @@ bool bar_manager_set_notch_display_height(struct bar_manager* bar_manager, uint3
+ void bar_manager_sort(struct bar_manager* bar_manager, struct bar_item** ordering, uint32_t count);
+ 
+ struct bar_item* bar_manager_get_item_by_point(struct bar_manager* bar_manager, CGPoint point, struct window** window_out);
++uint32_t bar_manager_popup_adid(struct bar_manager* bar_manager);
++void bar_manager_pointer_on_display(struct bar_manager* bar_manager, uint32_t adid);
+ struct bar* bar_manager_get_bar_by_point(struct bar_manager* bar_manager, CGPoint point);
+ struct popup* bar_manager_get_popup_by_point(struct bar_manager* bar_manager, CGPoint point);
+ struct bar_item* bar_manager_get_item_by_wid(struct bar_manager* bar_manager, uint32_t wid, struct window** window_out);
+diff --git a/src/event.c b/src/event.c
+index 7244dbf..9cc1c46 100644
+--- a/src/event.c
++++ b/src/event.c
+@@ -141,6 +141,11 @@ static void event_mouse_entered(void* context) {
+   if (hover_late()) return;
+   uint32_t wid = get_wid_from_cg_event(context);
+ 
++  // A bar or a pill entered: its display is where popups open from now on.
++  struct bar* under = bar_manager_get_bar_by_point(&g_bar_manager,
++                                                   CGEventGetLocation(context));
++  if (under) bar_manager_pointer_on_display(&g_bar_manager, under->adid);
++
+   struct bar* bar = bar_manager_get_bar_by_wid(&g_bar_manager, wid);
+   if (bar) {
+     // Handle global mouse entered event
+diff --git a/src/popup.c b/src/popup.c
+index 69065ea..211d4cb 100644
+--- a/src/popup.c
++++ b/src/popup.c
+@@ -74,7 +74,7 @@ static void popup_order_windows(struct popup* popup) {
+ }
+ 
+ static void popup_calculate_popup_anchor_for_bar_item(struct popup* popup, struct bar_item* bar_item, struct bar* bar) {
+-  if (popup->adid != g_bar_manager.active_adid) return;
++  if (popup->adid != bar_manager_popup_adid(&g_bar_manager)) return;
+   struct window* window = bar_item_get_window(bar_item, popup->adid);
+ 
+   if (!bar_item->popup.overrides_cell_size)

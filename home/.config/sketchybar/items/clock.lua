@@ -1,6 +1,8 @@
 -- The clock: "Sun Dec 6  2:25:57 AM", the time bright and the date and seconds quieter beside
--- it. A click opens the portal's Today.
+-- it; on a snug bar (room.lua) "Sun Dec 6  2:25 AM", the seconds' room given to the now pill. A
+-- click opens the portal's Today.
 local L = require("lilac")
+local R = require("room")
 local U = require("util")
 
 -- Right items are added from the screen's edge inward: the seconds first, then the time. They
@@ -29,7 +31,7 @@ local function tick()
     icon = { string = os.date("%a %b ") .. tonumber(os.date("%d")) },
     label = { string = tonumber(os.date("%I")) .. os.date(":%M") },
   })
-  seconds:set({ label = { string = os.date(":%S %p") } })
+  seconds:set({ label = { string = os.date(R.snug and " %p" or ":%S %p") } })
 end
 
 time:subscribe({ "routine", "forced", "system_woke" }, tick)
