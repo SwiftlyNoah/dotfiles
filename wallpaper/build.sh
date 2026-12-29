@@ -64,8 +64,8 @@ build_span() { # build_span KEY
   KEY=$1
   WIDTHS=$(printf '%s\n' "$KEY" | tr '+' '\n' | cut -dx -f1 | tr '\n' ' ')
   H=$(printf '%s\n' "$KEY" | cut -d+ -f1 | cut -dx -f2)
-  N=$(printf '%s\n' $WIDTHS | wc -l | tr -d ' ')
-  TOTAL=$(( $(printf '%s\n' $WIDTHS | paste -sd+ - | bc) + SEAM * (N - 1) ))
+  N=$(printf '%s\n' "$KEY" | tr '+' '\n' | wc -l | tr -d ' ')
+  TOTAL=$(( $(printf '%s\n' "$KEY" | tr '+' '\n' | cut -dx -f1 | paste -sd+ - | bc) + SEAM * (N - 1) ))
   FRAMES_DIR=${TMPDIR:-/tmp}/lilac-moon-dynamic/span-$KEY
   rm -rf "$FRAMES_DIR"
   uv run render.py --width "$TOTAL" --height "$H" --out "$FRAMES_DIR"
