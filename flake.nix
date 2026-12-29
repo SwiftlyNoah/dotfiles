@@ -13,7 +13,7 @@
     # workflow moves this to Homebrew's latest release. (The store path names nix-homebrew's
     # own pin, such as brew-7.0.15-patched, whatever source it gets.)
     brew-src = {
-      url = "github:Homebrew/brew/7.0.23";
+      url = "github:Homebrew/brew/7.0.24";
       flake = false;
     };
     nix-homebrew.inputs.brew-src.follows = "brew-src";
