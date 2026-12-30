@@ -285,6 +285,12 @@ expect "bar restarts SketchyBar through launchd, checks its band and has Hammers
 expect "bar says what it ran, that the bar is back and that Hammerspoon answered"
 [[ $(logged) =~ "^$stamp bar: launchctl kickstart -k gui/$UID/$bar: ok$nl$stamp bar: SketchyBar is back$nl$stamp bar: hs -q -t 5 -c 'BarPrivacy\\.push\\(true\\)': ok\$" ]]
 expect "bar logs the restart, the bar's return and the nudge"
+fresh; mkdir -p $tmp/home/.local/state; : >$tmp/home/.local/state/bar-off; run bar --dry-run
+[[ $out == "$dry${nl}would run: /bin/rm -f $tmp/home/.local/state/bar-off${nl}would run: launchctl kickstart -k"* && -e $tmp/home/.local/state/bar-off ]]
+expect "bar --dry-run shows it would end a bar off, and leaves the file"
+run bar
+(( st == 0 )) && [[ ! -e $tmp/home/.local/state/bar-off && $out == "running: /bin/rm -f $tmp/home/.local/state/bar-off${nl}running: launchctl kickstart -k"* ]]
+expect "bar ends a bar off (its file) before it starts the bar"
 
 swift_ago() { print -r -- "{\"restarts\":[1.5,$(( EPOCHSECONDS - 978307200 - $1 )).25],\"gaveUp\":null}"; }
 fresh; swift_ago 20 >$guard_file; run bar

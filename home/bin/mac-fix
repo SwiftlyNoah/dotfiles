@@ -9,7 +9,8 @@
 #   mac-fix bluetooth pair <name>   connects a device by its name (any part of it, in any case);
 #                                   one that is paired but won't connect, or isn't paired, is
 #                                   looked for nearby and paired fresh
-#   mac-fix bar                     restarts SketchyBar, then checks on Noah's Mac and Hammerspoon
+#   mac-fix bar                     restarts SketchyBar (ending a `bar off`), then checks on Noah's
+#                                   Mac and Hammerspoon
 #   mac-fix audio                   restarts coreaudiod, the sound daemon
 #   mac-fix browser                 agent-browser-doctor --fix: 1Password in the shared browsers
 #
@@ -334,6 +335,10 @@ bar() {
   integer ago aqua try up
   session=$(launchctl managername 2>/dev/null)
   [[ $session == Aqua ]] && aqua=1
+  # Bringing the bar back ends a `bar off` too (home/bin/bar): its file would keep it stopped.
+  if [[ -e $HOME/.local/state/bar-off ]]; then
+    act 5 /bin/rm -f $HOME/.local/state/bar-off || return 1
+  fi
   if recent; then
     print -r -- "$by restarted the bar $ago seconds ago. Give it a minute; if it's still gone, run mac-fix bar again."
     note "held off: $by restarted SketchyBar $ago s ago"
