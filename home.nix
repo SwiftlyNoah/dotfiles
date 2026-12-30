@@ -242,6 +242,9 @@ in
       };
   };
 
+  # `bar off` and `bar on` (bar.nix).
+  imports = [ ./bar.nix ];
+
   # The Lilac Moon bar: SketchyBar, configured in Lua (home/.config/sketchybar, linked live
   # above), started at login and kept running. It's drawn over the menu bar, which macOS never
   # hides (_HIHideMenuBar), so the menu bar is never seen. The app font's icon map sits beside

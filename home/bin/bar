@@ -1,0 +1,43 @@
+#!/bin/zsh
+# Turns the Lilac Moon bar (SketchyBar) off and on. Off lasts through reboots and rebuilds until
+# `bar on`: macOS's own menu bar shows in its place, with Noah's Mac's moon in it.
+#
+#   bar off      stops the bar and keeps it stopped
+#   bar on       starts it again (mac-fix bar, which also checks on Noah's Mac and Hammerspoon)
+#   bar          says whether it is on or off
+#
+# Off is a file, ~/.local/state/bar-off. While it is there, the bar's launch agent (home.nix,
+# barOff) neither keeps SketchyBar alive nor starts it at login, Noah's Mac's guard leaves it alone
+# (Bar.swift), and Hammerspoon's watchdog already leaves a stopped bar alone. Removing it is all
+# `on` takes; mac-fix bar then starts the bar at once instead of within launchd's ten seconds.
+emulate -L zsh
+setopt err_return no_unset
+
+readonly off=$HOME/.local/state/bar-off
+readonly job=gui/$UID/org.nix-community.home.sketchybar
+
+case ${1-} in
+  off)
+    mkdir -p ${off:h}
+    : >>$off
+    # A SketchyBar from before this rebuild is kept alive whatever the file says: bootout stops it
+    # either way, and `bar on` loads it again.
+    if launchctl print $job >/dev/null 2>&1; then
+      launchctl bootout $job 2>/dev/null || launchctl kill TERM $job >/dev/null 2>&1 || true
+    fi
+    print -r -- "The bar is off. 'bar on' brings it back."
+    ;;
+  on)
+    rm -f $off
+    exec ${0:A:h}/mac-fix bar
+    ;;
+  '')
+    if [[ -e $off ]]; then print -r -- "off ('bar on' brings it back)"
+    else print -r -- "on"
+    fi
+    ;;
+  *)
+    print -ru2 -- "usage: bar [on|off]"
+    return 2
+    ;;
+esac

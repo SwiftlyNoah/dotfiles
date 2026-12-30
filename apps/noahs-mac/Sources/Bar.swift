@@ -10,11 +10,17 @@ import Foundation
 
 enum Bar {
   /// SketchyBar as home-manager installs it, looked up each time it's needed (a stat), so a bar
-  /// installed or removed while this app runs is noticed; nil on a Mac or account without it.
+  /// installed or removed while this app runs is noticed; nil on a Mac or account without it, and
+  /// while Noah turned the bar off (`bar off`, home/bin/bar), so the guard leaves it stopped and
+  /// this app's own menu bar item shows.
   static var sketchybar: String? {
+    if FileManager.default.fileExists(atPath: off) { return nil }
     let path = "/etc/profiles/per-user/\(NSUserName())/bin/sketchybar"
     return FileManager.default.isExecutableFile(atPath: path) ? path : nil
   }
+
+  /// The file `bar off` makes and `bar on` removes (home.nix's barOff).
+  static let off = NSHomeDirectory() + "/.local/state/bar-off"
 
   /// The event's variables: STATE is plain, tinted or wind_down; COLOR is "#rrggbb" for tinted
   /// and empty otherwise.
