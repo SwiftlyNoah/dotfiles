@@ -636,4 +636,14 @@ test("rehearsal: once loaded, every popup opens far below the screen and closes,
   eq(W.items.users.props.popup.y_offset, 6, "where it belongs")
 end)
 
+test("rehearsal: a popup an earlier run left off screen (a reload mid rehearsal) comes back home", function()
+  local W = S.load({ env = { BAR_REHEARSE = "1" } })
+  local M = package.loaded.menus
+  W.items.awake.props.popup.y_offset = M.OFFSCREEN
+  W.items.moon.props.popup.y_offset = M.OFFSCREEN
+  W.advance(2.6)
+  eq(W.items.awake.props.popup.y_offset, 6, "awake's popup home")
+  eq(W.items.moon.props.popup.y_offset, 6, "the moon's popup home")
+end)
+
 S.done()

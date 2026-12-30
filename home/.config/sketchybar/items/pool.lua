@@ -16,6 +16,7 @@ local L = require("lilac")
 local U = require("util")
 local M = require("menus")
 local P = require("items.privacy")
+local R = require("room")
 
 local ASK = 300 -- seconds without an event before the bar asks for one
 local STALE = 600 -- seconds without one before what the pill says is old
@@ -61,6 +62,7 @@ local function read(env)
 end
 
 local ev, heard, born = nil, nil, os.time()
+local shown -- the pill's text now, so a change of width tells the middle (room.lua)
 
 local function fill(pct)
   if pct >= 85 then return "rose" elseif pct >= 60 then return "gold" end
@@ -74,9 +76,11 @@ local function lane(e)
   return P.text(e.account ~= "" and e.account or "Teammate", "Teammate")
 end
 
+-- On a narrow display (room.lua's snug) the pill says less: no "of 5h", and the lane only when
+-- it isn't mine. The popup still says it all.
 local function room(e)
   if e.state == "full" then return e.resets and ("full until " .. U.clock(e.resets)) or "full" end
-  return e.pct and (e.pct .. "% of 5h") or "?"
+  return e.pct and (e.pct .. (R.snug and "%" or "% of 5h")) or "?"
 end
 
 local function pill(stale)
@@ -84,17 +88,22 @@ local function pill(stale)
     pool:set({ icon = { color = L.c("subtle") }, label = { string = stale and "?" or "…", color = L.c("subtle") } })
     return
   end
-  local text = ev.state == "switching" and "Moving…" or (lane(ev) .. " · " .. room(ev))
+  local text = ev.state == "switching" and "Moving…"
+    or ((R.snug and not ev.moved) and room(ev) or (lane(ev) .. " · " .. room(ev)))
   local alerts = ev.alerts or 0
-  if ev.needs > 0 then text = text .. ", " .. ev.needs .. " waiting" end
-  if alerts > 0 then text = text .. ", " .. count(alerts, "pool alert") end
+  local also = R.snug and L.sep or ", "
+  if ev.needs > 0 then text = text .. also .. ev.needs .. " waiting" end
+  if alerts > 0 then text = text .. also .. count(alerts, R.snug and "alert" or "pool alert") end
   local full = ev.state == "full"
   local unread = not ev.pct and not full and ev.state ~= "switching"
   local color = (stale or unread) and "subtle" or full and "rose"
     or (ev.moved or ev.state == "switching" or ev.needs > 0 or alerts > 0) and "gold" or "text"
   local star = stale and "subtle" or full and "rose" or ev.state == "switching" and "gold"
     or ev.pct and fill(ev.pct) or "subtle"
+  local was = shown
+  shown = text
   pool:set({ icon = { color = L.c(star) }, label = { string = text, color = L.c(color) } })
+  if was ~= text then R.changed() end
 end
 
 -- The popup: the same event in words, so it can never disagree with the pill.

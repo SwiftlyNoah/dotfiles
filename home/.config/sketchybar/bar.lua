@@ -17,7 +17,10 @@ sbar.bar({
   -- Translucent and blurred, like WezTerm: the wallpaper's lilac glows through, and the blur
   -- leaves nothing of the menu bar under it to read. Hammerspoon carries the same color down the
   -- screen's sides and bottom as a frame (drawFrames in home/.hammerspoon/init.lua).
-  color = L.c("base", 0.66),
+  -- Low, not base: Hammerspoon draws the frame's base in a calibrated color space that shows it
+  -- as light as low (measured: #1f1d30 shows as #29283e), and the band must be the frame's own
+  -- tone, or it reads as a darker strip across the top of one frame.
+  color = L.c("low", 0.66),
   blur_radius = 60,
   border_width = 0,
   shadow = false,

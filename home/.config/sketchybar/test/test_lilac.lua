@@ -17,10 +17,12 @@ test("every motion is a SketchyBar curve in whole frames, quick enough to feel i
       assert(m.frames <= 18, name .. ": " .. m.frames .. " frames is slower than the bar should feel")
     end
   end
-  -- Arriving is quicker than leaving; a press is the quickest of all.
-  assert(L.motion.hover_in.frames < L.motion.hover_out.frames, "hover in is slower than hover out")
-  assert(L.motion.press.frames < L.motion.hover_in.frames, "a press is slower than a hover")
-  eq(L.seconds("hover_in"), 0.1, "hover in, in seconds")
+  -- As macOS's menu bar: arriving and pressing light in the very frame (a fade in trails the
+  -- pointer); only letting go animates, quickly.
+  eq(L.motion.hover_in.frames, 0, "hover in is a cut")
+  eq(L.motion.press.frames, 0, "a press is a cut")
+  assert(L.motion.hover_out.frames > 0 and L.motion.hover_out.frames <= 6, "hover out is short")
+  eq(L.seconds("hover_out"), 4 / 60, "hover out, in seconds")
   for _, k in ipairs({ "intent", "leave", "neutral", "away", "swap" }) do
     assert(type(L.motion.delay[k]) == "number" and L.motion.delay[k] >= 0, "delay " .. k)
   end
@@ -29,10 +31,10 @@ end)
 test("animate runs its sets in the named motion, and cuts with no frames or reduce motion", function()
   local before = #W.animations
   local ran = 0
-  L.animate("hover_in", function() ran = ran + 1 end)
+  L.animate("hover_out", function() ran = ran + 1 end)
   eq(#W.animations, before + 1, "animations")
   eq(W.animations[#W.animations].curve, "sin", "curve")
-  eq(W.animations[#W.animations].frames, 6, "frames")
+  eq(W.animations[#W.animations].frames, 4, "frames")
   L.animate("close", function() ran = ran + 1 end)
   eq(#W.animations, before + 1, "a zero frame motion animates nothing")
   L.reduce_motion = true
@@ -85,7 +87,7 @@ test("a pill hovers as one across its members, opens, presses and rests again", 
   local n = #W.animations
   W.fire("mouse.entered", nil, "t.a")
   eq(bg().color, L.state.hover.color, "hovered")
-  eq(W.animations[#W.animations].curve, L.motion.hover_in.curve, "hover in's curve")
+  eq(#W.animations, n, "hover in is a cut: nothing animates")
   -- From one member to the other: the exit and the entry don't flicker it back to rest.
   W.fire("mouse.entered", nil, "t.b")
   W.fire("mouse.exited", nil, "t.a")

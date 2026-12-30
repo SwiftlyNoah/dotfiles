@@ -40,8 +40,11 @@ to the chimes.
 - **A wallpaper that follows the sun:** [`wallpaper/`](wallpaper) paints a lilac crescent
   over a pine lake in twelve frames, from midnight through dawn, day, sunset and blue hour,
   and packs them into one dynamic wallpaper. macOS shows the frame that matches where the
-  sun really is, so the lake goes dark at the actual dusk, in any season. Every display
-  gets one built for its size, on its own: plug in a new monitor and Hammerspoon has it
+  sun really is, so the lake goes dark at the actual dusk, in any season. Displays standing
+  side by side share one panorama (`./build.sh --span`): the pines frame the row's outer
+  corners, the cabin's lamp is on the left display and the moon on the right, and the strip
+  the bezels hide is left out, so the shoreline carries on across the gap. Any other display
+  gets one built for its size. All on its own: plug in a new monitor and Hammerspoon has it
   wearing Lilac Moon about a minute later. `wallpaper/deskmat.py` paints the same night lake
   as the print file for the desk mat.
 - **Noah's Mac in the menu bar** (the moon, [`apps/noahs-mac`](apps/noahs-mac)): my room's
@@ -64,6 +67,12 @@ to the chimes.
   corners, so the desktop sits inside it, with pills on the band. Every pill's popup opens as the
   pointer rests on it and hands off to the next pill's at once, as the system menu bar's menus do,
   and stays open while the pointer is in it; a click pins one ([`menus.lua`](home/.config/sketchybar/menus.lua)).
+  With two displays each bar has a role ([`room.lua`](home/.config/sketchybar/room.lua)): the
+  main one carries the day (what's now, exams, concerns, people, Awake, the clipboard), the
+  other the machines (the pool, the Studio, the alerts), both the moon, their Spaces, Controls
+  and the clock, and the app's menus ride on the display with the focused window. A popup opens
+  under the pill the pointer is on, on either display (a SketchyBar patch), and the now pill
+  fits its title to the room the pills either side leave.
   Nothing redraws that didn't change: every set sends only what changed, and every subscription
   adds to the others ([`api.lua`](home/.config/sketchybar/api.lua)).
   The moon (Noah's Mac's, with its menu) and any Focus, the Spaces as colored chips once there are two or more,
@@ -291,7 +300,8 @@ fine way to start.
   path, that may have a GitHub remote; `null`, or an `owner` of `null`, pushes nothing), what
   `mac-backup` backs up and where (`backup`, below; `null` for no backups), and
   the folders whose data must never leave this Mac, where `claude-deepseek` refuses to start
-  (`privateFolders`), and the folders Finder's sidebar lists under Favorites, in order
+  (`privateFolders`), and the folders inside them where it may run all the same
+  (`deepseekFolders`), and the folders Finder's sidebar lists under Favorites, in order
   (`sidebarFolders`, a leading `~` for home; empty leaves the sidebar alone),
   the theme (`theme`: Lilac Moon is mine, so another account names another palette in
   `palette.json`, such as `"arcus"`, and its WezTerm, herdr and status line are recolored into it

@@ -309,7 +309,11 @@ function M.rehearse_bar()
     function(seconds, fn) sbar.delay(seconds, fn) end,
     function(name)
       local ok, q = pcall(sbar.query, name)
-      return ok and type(q) == "table" and q.popup and tonumber(q.popup.y_offset) or 6
+      local y = ok and type(q) == "table" and q.popup and tonumber(q.popup.y_offset) or nil
+      -- Off screen already is never home: a config run again over the items of one cut short
+      -- mid rehearsal (a reload) would read it as home, and every popup would open out of sight.
+      if not y or y >= M.OFFSCREEN / 2 then y = 6 end
+      return y
     end)
 end
 

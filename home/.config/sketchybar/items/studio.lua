@@ -6,6 +6,7 @@
 -- who is using it; click to pin it open and set the fans (fan-speed, apps/fan-control): a speed,
 -- for how long, or back to automatic.
 local L = require("lilac")
+local R = require("room")
 local U = require("util")
 local P = require("items.privacy")
 
@@ -192,7 +193,8 @@ end
 local free -- { kb, of, pct } from the last df
 local function show_disk()
   local low = free ~= nil and free.pct < LOW_DISK
-  disk:set({ drawing = low, label = { string = low and (size(free.kb) .. " free") or "" } })
+  -- On a snug bar (room.lua) the figure alone: the gold and the disk glyph already say it's low.
+  disk:set({ drawing = low, label = { string = low and (size(free.kb) .. (R.snug and "" or " free")) or "" } })
 end
 
 local last -- the last read, shown again when private mode changes
